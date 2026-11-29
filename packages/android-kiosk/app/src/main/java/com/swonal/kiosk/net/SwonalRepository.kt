@@ -1,5 +1,6 @@
 package com.swonal.kiosk.net
 
+import android.os.SystemClock
 import com.swonal.kiosk.audio.SwonalSoundEngine
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.countDirtySyncRows
@@ -12,6 +13,7 @@ import com.swonal.kiosk.music.LocalSpotifyController
 import com.swonal.kiosk.social.LocalNostrSwocialEngine
 import com.swonal.kiosk.util.PlaintextTestCipher
 import com.swonal.kiosk.util.SecretCipher
+import com.swonal.kiosk.util.WeightOffConfirmation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -476,6 +478,22 @@ class SwonalRepository(
     private val started = AtomicBoolean(false)
     private val logSetInFlight = AtomicBoolean(false)
     private val lastEnableTapMs = AtomicLong(0L)
+
+    /**
+     * elapsedRealtime until which engaging is refused because Quick Preferences → Restart /
+     * Shut Down is taking the device down. Every kiosk engage path (load dial, phone/Companion
+     * through EmbeddedSwonalServer) goes through [toggleWeight], which checks this.
+     * It expires by itself so a power command that never takes the device down can't keep
+     * the motor locked out.
+     */
+    private val powerActionEngageBlockUntilMs = AtomicLong(0L)
+
+    /**
+     * True while the screen is asleep (Quick Preferences → Sleep or the inactivity timeout).
+     * Weight is always off while asleep, so [toggleWeight] refuses to engage until a wake.
+     */
+    @Volatile
+    private var engageBlockedWhileAsleep = false
     private val autoSelectedLibrespot = AtomicBoolean(false)
 
     @Volatile
@@ -1357,6 +1375,20 @@ class SwonalRepository(
             return
         }
 
+        if (isEngageBlockedForPowerAction()) {
+            val message = if (com.swonal.kiosk.util.DevicePower.lockedUntilReboot.get()) {
+                com.swonal.kiosk.util.DevicePower.LOCKED_UNTIL_REBOOT_MESSAGE
+            } else {
+                "Tonal is restarting or shutting down"
+            }
+            _effectsFlow.tryEmit(KioskEffect.ShowMessage(message))
+            return
+        }
+        if (engageBlockedWhileAsleep) {
+            _effectsFlow.tryEmit(KioskEffect.ShowMessage("Tonal is asleep. Tap the screen to wake it, then engage weight."))
+            return
+        }
+
         val ui = _uiStateFlow.value
         if (ui.authRequired) {
             _effectsFlow.tryEmit(KioskEffect.ShowMessage("Unlock Swonal before engaging weight"))
@@ -1404,6 +1436,65 @@ class SwonalRepository(
         }
         if (!isWeightCurrentlyEngaged()) {
             toggleWeight()
+        }
+    }
+
+    /**
+     * Refuse kiosk engage requests until [clearPowerActionEngageBlock] or
+     * [blockEngageForPowerAction] replaces it. Held while a restart / shut down confirms weight
+     * is off (bounded by that confirmation's own timeout).
+     */
+    fun holdEngageBlockForPowerAction() {
+        powerActionEngageBlockUntilMs.set(Long.MAX_VALUE)
+    }
+
+    /** Refuse kiosk engage requests for [durationMs] while the device goes down. */
+    fun blockEngageForPowerAction(durationMs: Long = POWER_ACTION_ENGAGE_BLOCK_MS) {
+        powerActionEngageBlockUntilMs.set(SystemClock.elapsedRealtime() + durationMs)
+    }
+
+    fun clearPowerActionEngageBlock() {
+        powerActionEngageBlockUntilMs.set(0L)
+    }
+
+    fun setEngageBlockedWhileAsleep(blocked: Boolean) {
+        engageBlockedWhileAsleep = blocked
+    }
+
+    fun isEngageBlockedForPowerAction(): Boolean =
+        SystemClock.elapsedRealtime() < powerActionEngageBlockUntilMs.get()
+
+    /**
+     * Disengages, then waits up to [timeoutMs] for telemetry from this Tonal's own daemon,
+     * received *after* the request, to report weight off (see [WeightOffConfirmation]). Unlike
+     * [disableWeightAndAwait], neither a successful send nor a cached / default "off" frame counts
+     * as proof, and server-relayed frames never do. Fails with
+     * [WeightOffConfirmation.Result.NO_RESPONSE] if the local daemon didn't acknowledge the request.
+     */
+    suspend fun disableWeightAndConfirmOff(timeoutMs: Long = 3_000L): WeightOffConfirmation.Result {
+        // Best effort only: the server may not be connected to this Tonal's daemon.
+        sendWs(buildJsonObject { put("type", "disable_weight") })
+        val localSent = localDaemon.disableWeightAcknowledged()
+        // Baseline once the daemon has acknowledged applying the disable: only frames after it count.
+        val localBefore = localDaemon.telemetrySnapshot().frames
+        if (!localSent) {
+            return if (isWeightCurrentlyEngaged()) {
+                WeightOffConfirmation.Result.STILL_ENGAGED
+            } else {
+                WeightOffConfirmation.Result.NO_RESPONSE
+            }
+        }
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (true) {
+            val now = localDaemon.telemetrySnapshot()
+            val result = WeightOffConfirmation.evaluate(
+                newLocalFrames = now.frames - localBefore,
+                consecutiveLocalOffFrames = now.offRun,
+                engagedNow = isWeightCurrentlyEngaged(),
+                timedOut = SystemClock.elapsedRealtime() >= deadline
+            )
+            if (result != null) return result
+            delay(50L)
         }
     }
 
@@ -2518,6 +2609,16 @@ class SwonalRepository(
     companion object {
         const val MAX_COACH_DELTA_LB = 20.0
         private const val PROMPT_SET_CHANGED = "The set changed while the rep prompt was open. Nothing was logged."
+
+        /** Covers a slow framework shutdown; cleared early if the power action is aborted or fails. */
+        const val POWER_ACTION_ENGAGE_BLOCK_MS = 60_000L
+
+        /**
+         * Engage block while the root restart / shut down command runs. Outlasts
+         * DevicePower.COMMAND_TIMEOUT_MS (90 s); after that the power action either releases it (quick
+         * failure) or holds it until reboot. The daemon maintenance lock is held throughout anyway.
+         */
+        const val POWER_COMMAND_ENGAGE_BLOCK_MS = 180_000L
 
         fun findLibrespotDevice(devices: List<MusicDevice>): MusicDevice? {
             return devices.firstOrNull {
