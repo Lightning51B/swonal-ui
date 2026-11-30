@@ -1,6 +1,7 @@
 package com.swonal.kiosk.engine
 
 import com.swonal.kiosk.db.SwonalDatabase
+import com.swonal.kiosk.model.Accessories
 import com.swonal.kiosk.model.AppStateResponse
 import com.swonal.kiosk.model.ArmPositionSets
 import com.swonal.kiosk.model.AuthStatus
@@ -81,14 +82,20 @@ class LocalWorkoutEngine(
 
     fun getSessionState(): SharedSessionState = synchronized(stateLock) { sessionState }
 
-    private fun updateSessionState(transform: SharedSessionState.() -> SharedSessionState): SharedSessionState {
-        val next = synchronized(stateLock) {
+    /** Tests only: runs between a session-state change and its publication. */
+    @Volatile
+    internal var beforeSessionStatePublishForTest: (() -> Unit)? = null
+
+    private fun updateSessionState(transform: SharedSessionState.() -> SharedSessionState): SharedSessionState =
+        // Published under the same lock as the change, so updates reach the flow in the order they
+        // were made: a slow update can't publish its older state over a newer one (e.g. an old
+        // session's completion over a new routine's session). Setting a StateFlow never blocks.
+        synchronized(stateLock) {
             sessionState = sessionState.transform()
+            beforeSessionStatePublishForTest?.invoke()
+            _sessionStateFlow.value = sessionState
             sessionState
         }
-        _sessionStateFlow.value = next
-        return next
-    }
 
     suspend fun getAppState(daemonConnected: Boolean): AppStateResponse {
         val users = db.listUsers()
@@ -204,6 +211,20 @@ class LocalWorkoutEngine(
 
     suspend fun getDemoPip(userId: String): Boolean = db.getDemoPip(userId)
     suspend fun setDemoPip(userId: String, enabled: Boolean): Boolean = db.setDemoPip(userId, enabled)
+
+    /** The lifter's default attachment (HANDLES / BAR / ROPE), or null to use each exercise's own. */
+    suspend fun getPreferredAccessory(userId: String): String? =
+        Accessories.normalize(db.getSetting(preferredAccessoryKey(userId)))
+
+    /** Saves the lifter's default attachment; null or an unknown value clears it. */
+    suspend fun setPreferredAccessory(userId: String, accessory: String?): String? {
+        val clean = Accessories.normalize(accessory)
+        if (clean == null) db.deleteSetting(preferredAccessoryKey(userId))
+        else db.setSetting(preferredAccessoryKey(userId), clean)
+        return clean
+    }
+
+    private fun preferredAccessoryKey(userId: String) = "$SETTING_PREFERRED_ACCESSORY_PREFIX$userId"
 
     // --- Exercises CRUD ---
 
@@ -452,9 +473,18 @@ class LocalWorkoutEngine(
         )
     }
 
+    /**
+     * Stops [sessionId] being the active session, if it still is; a newer session started since
+     * stays active. Synchronous, so a caller can leave a session in the same step as its own state.
+     */
+    fun clearActiveSessionIf(sessionId: String): SharedSessionState = updateSessionState {
+        if (activeSessionId == sessionId) copy(activeSessionId = null, activeExerciseId = null, restTimerEndsAt = null) else this
+    }
+
     suspend fun completeSession(sessionId: String): WorkoutSession? {
         val completed = db.markSessionCompleted(sessionId) ?: return null
-        updateSessionState { copy(activeSessionId = null, activeExerciseId = null, restTimerEndsAt = null) }
+        // Only if it is still the active one: completing an old session never clears a newer one.
+        clearActiveSessionIf(sessionId)
         onSessionEvent(
             "workout_completed",
             buildJsonObject {
@@ -730,5 +760,6 @@ class LocalWorkoutEngine(
         const val SETTING_SYNC_CURSOR_MS = "last_sync_cursor_ms"
         const val SETTING_INITIAL_SERVER_IMPORT_DONE = "initial_server_import_done"
         const val MAX_EXERCISE_NOTES_LENGTH = 500
+        const val SETTING_PREFERRED_ACCESSORY_PREFIX = "preferred_accessory:"
     }
 }

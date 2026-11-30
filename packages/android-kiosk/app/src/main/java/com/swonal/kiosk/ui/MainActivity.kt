@@ -1306,7 +1306,8 @@ class MainActivity : AppCompatActivity() {
             if (ui.sessionState.activeSessionId != null) View.VISIBLE else View.GONE
 
         val nextStep = ui.nextStep
-        val nextEx = ui.nextExercise
+        // In Work-In the next set is the next partner's, so preview their attachment.
+        val nextEx = ui.nextExercise?.let { ex -> ex.copy(accessory = ui.accessoryFor(ex, nextStep, ui.nextLifterId)) }
         if (nextStep != null && nextEx != null) {
             binding.tvUpNextTitle.text = nextEx.name
             binding.tvUpNextMeta.visibility = View.VISIBLE
@@ -1431,7 +1432,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderArmAlignmentBadgeIfChanged(frame: TelemetryFrame, ui: KioskUiState) {
-        val ex = ui.activeExercise ?: run {
+        val current = ui.activeExercise ?: run {
             // No exercise (e.g. a routine step whose exercise is missing): don't leave the previous
             // movement's targets and aligned colors next to "Exercise not found".
             if (lastArmSyncKey != NO_ARM_TARGET_KEY) {
@@ -1452,6 +1453,8 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
+        // Judge the attachment against the routine item's / lifter's pick, not just the catalog default.
+        val ex = current.copy(accessory = ui.accessoryFor(current, ui.currentStep))
         val alignment = ArmAlignmentHelper.evaluate(frame, ex)
         val arms = frame.armPositions
 
@@ -1557,7 +1560,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderAccessoryButtonsIfChanged(activeAccessory: String) {
         val ui = app.repository.uiStateFlow.value
         val exId = ui.activeExercise?.id.orEmpty()
-        val targetAcc = ui.activeExercise?.accessory?.uppercase(Locale.US) ?: "HANDLES"
+        val targetAcc = ui.activeAccessory ?: "HANDLES"
         val norm = activeAccessory.uppercase(Locale.US)
         val isConfirmed = confirmedAccessoryExerciseId == exId && confirmedAccessoryName == targetAcc
         val cacheKey = "$exId|$targetAcc|$norm|$isConfirmed"
