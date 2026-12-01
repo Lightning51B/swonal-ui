@@ -50,7 +50,8 @@ class LocalWorkoutEngine(
     private val daemonSetWeight: (weightLb: Double, profile: String, modifierPct: Int) -> Unit = { _, _, _ -> },
     private val daemonResetReps: () -> Unit = {},
     private val onSessionEvent: (eventType: String, payload: JsonObject) -> Unit = { _, _ -> },
-    private val onSessionCompletedHook: (session: WorkoutSession) -> Unit = {}
+    /** Called after a session is completed; [wasActive] says whether it was the active workout. */
+    private val onSessionCompletedHook: (session: WorkoutSession, wasActive: Boolean) -> Unit = { _, _ -> }
 ) {
     private val stateLock = Any()
 
@@ -525,7 +526,13 @@ class LocalWorkoutEngine(
     suspend fun completeSession(sessionId: String): WorkoutSession? {
         val completed = db.markSessionCompleted(sessionId) ?: return null
         // Only if it is still the active one: completing an old session never clears a newer one.
-        clearActiveSessionIf(sessionId)
+        // [wasActive] is read in the same locked step as the clear: the hook can't tell afterwards, and
+        // the repository's copy of the session state may already show no active session when it runs.
+        val wasActive = synchronized(stateLock) {
+            val active = sessionState.activeSessionId == completed.id
+            clearActiveSessionIf(sessionId)
+            active
+        }
         onSessionEvent(
             "workout_completed",
             buildJsonObject {
@@ -536,7 +543,7 @@ class LocalWorkoutEngine(
                 put("setsCount", completed.setLogs.size)
             }
         )
-        onSessionCompletedHook(completed)
+        onSessionCompletedHook(completed, wasActive)
         return completed
     }
 

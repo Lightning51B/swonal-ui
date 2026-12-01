@@ -57,10 +57,14 @@ class LogSetDuringLockCheckTest {
                 return newFixedLengthResponse(Response.Status.OK, "application/json", """{"ok":true}""")
             }
 
+            // Live weight-off telemetry: the "No reps counted" prompt opens only once live telemetry
+            // shows the weight off. The keepalive ping is answered with it, so the socket stays up.
             override fun openWebSocket(handshake: IHTTPSession): WebSocket = object : WebSocket(handshake) {
-                override fun onOpen() = Unit
+                override fun onOpen() = send(WEIGHT_OFF_FRAME)
                 override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, initiatedByRemote: Boolean) = Unit
-                override fun onMessage(message: WebSocketFrame?) = Unit
+                override fun onMessage(message: WebSocketFrame?) {
+                    if (message?.textPayload?.contains("\"ping\"") == true) send(WEIGHT_OFF_FRAME)
+                }
                 override fun onPong(pong: WebSocketFrame?) = Unit
                 override fun onException(exception: IOException?) = Unit
             }
@@ -113,6 +117,7 @@ class LogSetDuringLockCheckTest {
     fun `a tap while the lock is being checked opens the prompt, and its confirm logs the set`() {
         repo.start()
         awaitTrue("startup lock check running") { repo.uiStateFlow.value.authChecking }
+        awaitTrue("live weight-off telemetry") { localDaemon.connected.value && localDaemon.lastLocalTelemetry.value != null }
 
         repo.logCompletedSet() // nothing counted: asks
         awaitTrue("ConfirmReps effect") { effects.any { it is KioskEffect.ConfirmReps } }
@@ -176,6 +181,7 @@ class LogSetDuringLockCheckTest {
     }
 
     private companion object {
+        const val WEIGHT_OFF_FRAME = """{"type":"telemetry","weight_enabled":false,"rep_count":0}"""
         val SEED = """
             {
               "users": [

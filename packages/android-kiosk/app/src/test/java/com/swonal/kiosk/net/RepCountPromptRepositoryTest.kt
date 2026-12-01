@@ -98,7 +98,13 @@ class RepCountPromptRepositoryTest {
                     if (dropWsAfterFrames) close(WebSocketFrame.CloseCode.GoingAway, "gone", false)
                 }
                 override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, initiatedByRemote: Boolean) = Unit
-                override fun onMessage(message: WebSocketFrame?) = Unit
+                override fun onMessage(message: WebSocketFrame?) {
+                    // Answer the client's keepalive ping with the latest frame, as the daemon's
+                    // telemetry stream would, so the socket is not dropped as stalled.
+                    if (message?.textPayload?.contains("\"ping\"") == true && !dropWsAfterFrames) {
+                        wsFrames.lastOrNull()?.let { send(it) }
+                    }
+                }
                 override fun onPong(pong: WebSocketFrame?) = Unit
                 override fun onException(exception: IOException?) = Unit
             }
@@ -117,14 +123,29 @@ class RepCountPromptRepositoryTest {
         uiAliveCheck = { true }
     )
 
-    /** A repository on [repoScope]; its effects and logged sets are collected on [scope]. */
-    private fun newRepo(repoScope: CoroutineScope, daemon: LocalDaemonFailSafeClient): SwonalRepository {
+    /** The local daemon socket is up and its telemetry shows the weight off (what the prompt needs). */
+    private fun connectWeightOff(daemon: LocalDaemonFailSafeClient = localDaemon) {
+        wsFrames = listOf(telemetry(repCount = 0, weightEnabled = false))
+        daemon.start()
+        awaitTrue("weight-off telemetry") { daemon.connected.value && daemon.lastLocalTelemetry.value != null }
+    }
+
+    /**
+     * A repository on [repoScope]; its effects and logged sets are collected on [scope]. With
+     * [serverUrl], it is in server sync with that server.
+     */
+    private fun newRepo(repoScope: CoroutineScope, daemon: LocalDaemonFailSafeClient, serverUrl: String? = null): SwonalRepository {
         val tempDir = Files.createTempDirectory("swonal-rep-prompt-test-").toFile()
         val prefs = SwonalPreferences(testContext(tempDir))
         prefs.localDaemonUrl = "http://127.0.0.1:${mockDaemon.listeningPort}"
+        if (serverUrl != null) {
+            prefs.syncMode = SyncMode.SERVER_SYNC
+            prefs.syncServerUrl = serverUrl
+        }
         val r = SwonalRepository(
             prefs = prefs,
             scope = repoScope,
+            apiClientOverride = serverUrl?.let { url -> SwonalApiClient(baseUrlProvider = { url }) },
             localDaemonOverride = daemon,
             localDbPath = ":memory:",
             seedCatalogJson = SEED,
@@ -155,6 +176,7 @@ class RepCountPromptRepositoryTest {
 
     @Test
     fun `nothing counted - releases the weight, asks, and logs nothing`() {
+        connectWeightOff()
         disableDelayMs = 300L // a slow release: the prompt must still wait for it
         repo.logCompletedSet()
         awaitTrue("ConfirmReps effect") { effects.any { it is KioskEffect.ConfirmReps } }
@@ -163,6 +185,157 @@ class RepCountPromptRepositoryTest {
         assertFalse(promptOpenBeforeRelease.get(), "prompt opened before the daemon released the weight")
         Thread.sleep(200)
         assertTrue(loggedReps.isEmpty())
+    }
+
+    @Test
+    fun `no telemetry yet - no prompt, the default frame is not a confirmed release`() {
+        // The daemon answers the disable request, but no telemetry has arrived from it or the server:
+        // the repository's initial frame reads "weight off" only because it is the default.
+        repo.logCompletedSet()
+        awaitTrue("message about the missing telemetry") {
+            effects.any { it is KioskEffect.ShowMessage && it.message.contains("no motor telemetry") }
+        }
+        // Not "Tap WEIGHT OFF": with the weight reading off, that toggle would try to engage it.
+        assertTrue(effects.none { it is KioskEffect.ShowMessage && it.message.contains("Tap WEIGHT OFF") })
+        assertTrue(disableCalls.get() >= 1, "release attempted")
+        assertTrue(effects.none { it is KioskEffect.ConfirmReps }, "prompt opened without weight-off telemetry")
+        assertTrue(loggedReps.isEmpty())
+    }
+
+    @Test
+    fun `server telemetry alone confirms the release`() {
+        // The local daemon socket is down; the server's link is up and relays weight-off frames.
+        FakeServer().use { server ->
+            val daemon = deadLocalDaemon()
+            try {
+                val r = newRepo(scope, daemon, server.baseUrl)
+                r.start()
+                awaitLiveServerTelemetry(r, server)
+                assertFalse(daemon.connected.value, "the local daemon socket must be down")
+                r.logCompletedSet()
+                awaitTrue("ConfirmReps effect") { effects.any { it is KioskEffect.ConfirmReps } }
+                assertTrue(effects.none { it is KioskEffect.ShowMessage && it.message.contains("no motor telemetry") })
+            } finally {
+                daemon.stop()
+            }
+        }
+    }
+
+    @Test
+    fun `stale server telemetry does not`() {
+        FakeServer().use { server ->
+            val daemon = deadLocalDaemon()
+            try {
+                val r = newRepo(scope, daemon, server.baseUrl)
+                r.start()
+                awaitLiveServerTelemetry(r, server)
+                // The server stops relaying telemetry but keeps its link up (it answers pings).
+                server.streamTelemetry.set(false)
+                Thread.sleep(3_000L) // past TELEMETRY_LIVE_MS (2.5 s)
+                assertTrue(r.uiStateFlow.value.wsConnected, "the server link dropped, so this tests nothing")
+                assertTrue(r.uiStateFlow.value.daemonConnected)
+                r.logCompletedSet()
+                awaitTrue("message about the missing telemetry") {
+                    effects.any { it is KioskEffect.ShowMessage && it.message.contains("no motor telemetry") }
+                }
+                assertTrue(effects.none { it is KioskEffect.ConfirmReps }, "prompt opened on stale server telemetry")
+            } finally {
+                daemon.stop()
+            }
+        }
+    }
+
+    /**
+     * Waits until [r]'s server link is up, says the daemon is connected, and has handled a full
+     * telemetry frame from [server] since then.
+     */
+    private fun awaitLiveServerTelemetry(r: SwonalRepository, server: FakeServer) {
+        awaitTrue("server frames on the kiosk") { r.uiStateFlow.value.wsConnected && r.telemetryFlow.value.targetWeightLb >= 100.0 }
+        // The kiosk's refreshAppState() on connect can overwrite the daemon_status sent on open (it
+        // reads daemonConnected before a suspending read and writes it back after), so say it again.
+        // A daemon_status clears the telemetry stamp; frames sent after it stamp it again.
+        val seq = server.announceDaemon()
+        awaitTrue("daemon connected and a frame after it handled") {
+            r.uiStateFlow.value.daemonConnected && r.telemetryFlow.value.targetWeightLb >= 100.0 + seq + 2
+        }
+    }
+
+    /** A local daemon client pointed at a port nothing listens on: its socket never connects. */
+    private fun deadLocalDaemon(): LocalDaemonFailSafeClient {
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        return LocalDaemonFailSafeClient(daemonBaseUrlProvider = { "http://127.0.0.1:$port" }, scope = scope, uiAliveCheck = { true })
+    }
+
+    /**
+     * A fake Swonal server. Its `/ws` link says the daemon is connected and answers the kiosk's pings
+     * (so the link stays up), and while [streamTelemetry] is set it relays a weight-off telemetry
+     * frame every 40 ms, as the real server does. Each frame's target weight is 100 + its sequence
+     * number, so a test can tell which frames the kiosk has handled. Anything else gets 404.
+     */
+    private class FakeServer : AutoCloseable {
+        val streamTelemetry = AtomicBoolean(true)
+        private val seq = AtomicInteger(0)
+        private val sockets = CopyOnWriteArrayList<okhttp3.WebSocket>()
+        private val running = AtomicBoolean(true)
+        private val server = okhttp3.mockwebserver.MockWebServer()
+        /** Held while frames or a daemon_status are sent, so [announceDaemon] knows which frames came before it. */
+        private val sendLock = Any()
+        private val ticker = Thread {
+            while (running.get()) {
+                if (streamTelemetry.get()) {
+                    synchronized(sendLock) {
+                        val n = seq.incrementAndGet()
+                        val frame = """{"type":"telemetry","weight_enabled":false,"rep_count":0,"target_weight_lb":${100 + n}}"""
+                        sockets.forEach { it.send(frame) }
+                    }
+                }
+                Thread.sleep(40)
+            }
+        }.apply { isDaemon = true }
+
+        init {
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+                    if (!request.getHeader("Upgrade").equals("websocket", ignoreCase = true) ||
+                        request.path?.substringBefore('?') != "/ws"
+                    ) {
+                        return okhttp3.mockwebserver.MockResponse().setResponseCode(404)
+                    }
+                    return okhttp3.mockwebserver.MockResponse().withWebSocketUpgrade(object : okhttp3.WebSocketListener() {
+                        override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
+                            webSocket.send(DAEMON_CONNECTED)
+                            sockets += webSocket
+                        }
+                        override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+                            if (text.contains("\"ping\"")) webSocket.send("""{"type":"pong"}""")
+                        }
+                        override fun onClosed(webSocket: okhttp3.WebSocket, code: Int, reason: String) { sockets -= webSocket }
+                        override fun onFailure(webSocket: okhttp3.WebSocket, t: Throwable, response: okhttp3.Response?) { sockets -= webSocket }
+                    })
+                }
+            }
+            server.start()
+            ticker.start()
+        }
+
+        val baseUrl: String get() = "http://127.0.0.1:${server.port}"
+
+        /** Sends daemon_status (connected) again; returns the sequence number of the last frame before it. */
+        fun announceDaemon(): Int = synchronized(sendLock) {
+            sockets.forEach { it.send(DAEMON_CONNECTED) }
+            seq.get()
+        }
+
+        override fun close() {
+            running.set(false)
+            ticker.join(2_000)
+            sockets.forEach { runCatching { it.close(1000, "done") } }
+            runCatching { server.shutdown() }
+        }
+
+        private companion object {
+            const val DAEMON_CONNECTED = """{"type":"daemon_status","connected":true}"""
+        }
     }
 
     @Test
@@ -218,15 +391,19 @@ class RepCountPromptRepositoryTest {
 
     @Test
     fun `confirmed count is logged for the set that opened the prompt`() {
+        connectWeightOff()
         repo.logCompletedSet()
         awaitTrue("ConfirmReps effect") { effects.any { it is KioskEffect.ConfirmReps } }
         repo.confirmRepCount(8)
         awaitTrue("set logged") { loggedReps.isNotEmpty() }
         assertEquals(listOf(8), loggedReps)
+        // The kiosk's own log closes nothing: the prompt already closed itself on Log Set.
+        assertTrue(effects.none { it is KioskEffect.DismissRepPrompt })
     }
 
     @Test
     fun `confirmed count is not logged after the exercise changed`() {
+        connectWeightOff()
         repo.logCompletedSet()
         awaitTrue("ConfirmReps effect") { effects.any { it is KioskEffect.ConfirmReps } }
         val ui = repo.uiStateFlow.value
@@ -242,6 +419,7 @@ class RepCountPromptRepositoryTest {
 
     @Test
     fun `confirmed count is not logged after the workout ended`() {
+        connectWeightOff()
         repo.logCompletedSet(5) // first set: creates the session
         awaitTrue("first set logged") { loggedReps == listOf(5) }
         val sessionId = repo.uiStateFlow.value.sessionState.activeSessionId
@@ -254,6 +432,8 @@ class RepCountPromptRepositoryTest {
             repo.localEngine.completeSession(sessionId!!)
             repo.refreshAppState()
         }
+        // The modal prompt is told to close (it covers WEIGHT OFF).
+        awaitTrue("prompt dismissed") { effects.any { it is KioskEffect.DismissRepPrompt } }
         repo.confirmRepCount(8)
         awaitTrue("message saying nothing was logged") {
             effects.any { it is KioskEffect.ShowMessage && it.message.contains("Nothing was logged") }
@@ -264,6 +444,7 @@ class RepCountPromptRepositoryTest {
 
     @Test
     fun `confirmed count is not logged after the companion logged the set`() {
+        connectWeightOff()
         repo.logCompletedSet()
         awaitTrue("ConfirmReps effect") { effects.any { it is KioskEffect.ConfirmReps } }
         // The companion logs this set through the kiosk's engine (EmbeddedApiRouter's sets route).
@@ -276,6 +457,7 @@ class RepCountPromptRepositoryTest {
             )
             repo.refreshAppState()
         }
+        awaitTrue("prompt dismissed") { effects.any { it is KioskEffect.DismissRepPrompt } }
         repo.confirmRepCount(8)
         awaitTrue("message saying nothing was logged") {
             effects.any { it is KioskEffect.ShowMessage && it.message.contains("Nothing was logged") }
@@ -333,11 +515,226 @@ class RepCountPromptRepositoryTest {
         }
     }
 
+    @Test
+    fun `completing the workout elsewhere drops the held count`() {
+        repo.logCompletedSet(5) // first set: creates the session
+        awaitTrue("first set logged") { loggedReps == listOf(5) }
+        val sessionId = repo.uiStateFlow.value.sessionState.activeSessionId!!
+        // 4 more reps, weight off: the V1 reads 0 in that frame and the kiosk holds 4.
+        listOf(0 to true, 2 to true, 4 to true, 0 to false).forEach { (reps, on) ->
+            repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = on, repCount = reps))
+        }
+        assertEquals(4, repo.setRepCountFlow.value)
+
+        // The companion finishes the workout through the kiosk's engine (EmbeddedApiRouter's complete
+        // route). No telemetry frame or app-state refresh follows yet.
+        runBlocking { repo.localEngine.completeSession(sessionId) }
+        assertEquals(0, repo.setRepCountFlow.value, "the unlogged reps of the finished workout are still held")
+
+        connectWeightOff()
+        runBlocking { repo.refreshAppState() }
+        repo.logCompletedSet()
+        awaitTrue("ConfirmReps effect") { effects.any { it is KioskEffect.ConfirmReps } }
+        Thread.sleep(200)
+        assertEquals(listOf(5), loggedReps, "the finished workout's reps were logged into a new one")
+    }
+
+    @Test
+    fun `a set logged through the engine while the kiosk is locked ends the held set`() {
+        repo.logCompletedSet(5) // first set: creates the session
+        awaitTrue("first set logged") { loggedReps == listOf(5) }
+        val sessionId = repo.uiStateFlow.value.sessionState.activeSessionId!!
+        listOf(0 to true, 2 to true, 4 to true, 0 to false).forEach { (reps, on) ->
+            repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = on, repCount = reps))
+        }
+        assertEquals(4, repo.setRepCountFlow.value)
+        // Passcode on, localhost not trusted: the kiosk locks.
+        runBlocking {
+            repo.localEngine.configureAuth(enabled = true, passcode = "2468", trustLocalhost = false)
+            repo.bootstrapAndConnect()
+        }
+        assertTrue(repo.uiStateFlow.value.authRequired)
+
+        // The companion logs this set through the kiosk's engine.
+        runBlocking {
+            repo.localEngine.logSet(
+                sessionId = sessionId, userId = "u-alex", exerciseId = repo.uiStateFlow.value.activeExercise!!.id,
+                setNumber = 2, weightLb = 25.0, repsCompleted = 4
+            )
+        }
+        assertEquals(0, repo.setRepCountFlow.value, "the companion's set is still held, so it could be logged again")
+    }
+
+    @Test
+    fun `companion finishing the workout closes the prompt once the session state is mirrored`() {
+        // On the Tonal the repository runs start(), whose collector copies the engine's session state into
+        // the UI state. An unconfined scope runs that collector the moment the engine clears the active
+        // session, as it can on the device, before the engine's completion hook runs (r5 device check 6).
+        val unconfinedScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val daemon = newLocalDaemon(scope)
+        try {
+            val r = newRepo(unconfinedScope, daemon)
+            r.start()
+            connectWeightOff(daemon)
+            r.logCompletedSet(5) // first set: creates the session
+            awaitTrue("first set logged") { loggedReps == listOf(5) }
+            val sessionId = r.uiStateFlow.value.sessionState.activeSessionId
+            assertTrue(sessionId != null)
+
+            r.logCompletedSet()
+            awaitTrue("ConfirmReps effect") { effects.any { it is KioskEffect.ConfirmReps } }
+            // The companion finishes the workout (EmbeddedApiRouter's complete route). No app-state refresh.
+            runBlocking { r.localEngine.completeSession(sessionId!!) }
+            assertEquals(null, r.uiStateFlow.value.sessionState.activeSessionId, "mirror not updated yet")
+            awaitTrue("prompt dismissed") { effects.any { it is KioskEffect.DismissRepPrompt } }
+        } finally {
+            daemon.stop()
+            unconfinedScope.cancel()
+        }
+    }
+
+    @Test
+    fun `the kiosk's own finish drops the held count and closes the prompt`() {
+        connectWeightOff()
+        repo.logCompletedSet(5) // first set: creates the session
+        awaitTrue("first set logged") { loggedReps == listOf(5) }
+        val sessionId = repo.uiStateFlow.value.sessionState.activeSessionId!!
+        repo.logCompletedSet()
+        awaitTrue("ConfirmReps effect") { effects.any { it is KioskEffect.ConfirmReps } }
+        listOf(0 to true, 3 to true, 0 to false).forEach { (reps, on) ->
+            repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = on, repCount = reps))
+        }
+        assertEquals(3, repo.setRepCountFlow.value)
+
+        // The finish leaves the session before completing it (#31), so the engine's completion hook sees
+        // a session that is no longer active; the finish itself must still end the set.
+        repo.finishWorkout()
+        awaitTrue("workout summary") {
+            effects.any { it is KioskEffect.ShowWorkoutSummary && it.session.id == sessionId }
+        }
+        awaitTrue("prompt dismissed") { effects.any { it is KioskEffect.DismissRepPrompt } }
+        assertEquals(0, repo.setRepCountFlow.value, "the finished workout's reps are still held")
+        assertEquals(listOf(5), loggedReps)
+    }
+
+    @Test
+    fun `completing a session that is not the active one keeps the held count`() {
+        repo.logCompletedSet(5) // first set: creates the active session
+        awaitTrue("first set logged") { loggedReps == listOf(5) }
+        listOf(0 to true, 2 to true, 4 to true, 0 to false).forEach { (reps, on) ->
+            repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = on, repCount = reps))
+        }
+        // An older, still-open session (e.g. Sam's) is completed from the companion.
+        runBlocking {
+            val other = repo.localDb.createSession("u-sam", null)
+            repo.localEngine.completeSession(other.id)
+        }
+        assertEquals(4, repo.setRepCountFlow.value, "another session's completion dropped the current set")
+    }
+
+    @Test
+    fun `confirmation queued before the set was logged elsewhere logs nothing`() {
+        val executor = Executors.newSingleThreadExecutor()
+        val gatedScope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
+        val daemon = newLocalDaemon(gatedScope)
+        try {
+            val r = newRepo(gatedScope, daemon)
+            connectWeightOff(daemon)
+            r.logCompletedSet()
+            awaitTrue("ConfirmReps effect") { effects.any { it is KioskEffect.ConfirmReps } }
+            val release = holdThread(gatedScope)
+
+            r.confirmRepCount(8) // queued behind the held thread
+            // Before it runs, the companion logs this set through the kiosk's engine.
+            runBlocking {
+                val exerciseId = r.uiStateFlow.value.activeExercise!!.id
+                val session = r.localEngine.createSession("u-alex", null)
+                r.localEngine.logSet(
+                    sessionId = session.id, userId = "u-alex", exerciseId = exerciseId,
+                    setNumber = 1, weightLb = 25.0, repsCompleted = 6
+                )
+            }
+            release.countDown()
+
+            awaitTrue("message saying nothing was logged") {
+                effects.any { it is KioskEffect.ShowMessage && it.message.contains("Nothing was logged") }
+            }
+            Thread.sleep(200)
+            assertTrue(loggedReps.isEmpty(), "the set was logged twice: $loggedReps")
+        } finally {
+            daemon.stop()
+            gatedScope.cancel()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `auto-logged reps are not logged into a workout that replaced theirs`() {
+        val executor = Executors.newSingleThreadExecutor()
+        val gatedScope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
+        try {
+            val r = newRepo(gatedScope, newLocalDaemon(gatedScope))
+            r.startWorkoutTemplate(twoStepRoutine())
+            awaitTrue("routine started") { r.uiStateFlow.value.sessionState.activeSessionId != null }
+            val first = r.uiStateFlow.value.sessionState.activeSessionId
+            val release = holdThread(gatedScope)
+
+            // 3 bench reps (the step's target), weight off: queues the auto-log.
+            listOf(0 to true, 2 to true, 3 to true, 0 to false).forEach { (reps, on) ->
+                r.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = on, repCount = reps))
+            }
+            // Before it runs, another workout replaces this one (e.g. started from the companion).
+            // Same user, step and exercise, so the set key alone cannot tell.
+            runBlocking {
+                r.localEngine.createSession("u-alex", null)
+                r.refreshAppState()
+            }
+            assertTrue(r.uiStateFlow.value.sessionState.activeSessionId != first)
+            assertEquals("ex-bench", r.uiStateFlow.value.activeExerciseId)
+            release.countDown()
+
+            awaitTrue("message saying nothing was logged") {
+                effects.any { it is KioskEffect.ShowMessage && it.message.contains("before it was auto-logged") }
+            }
+            Thread.sleep(200)
+            assertTrue(loggedReps.isEmpty(), "reps were logged into the replacement workout: $loggedReps")
+        } finally {
+            gatedScope.cancel()
+            executor.shutdownNow()
+        }
+    }
+
+    /** Blocks [gatedScope]'s only thread until the returned latch is released. */
+    private fun holdThread(gatedScope: CoroutineScope): CountDownLatch {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        gatedScope.launch {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        return release
+    }
+
+    private fun twoStepRoutine() = WorkoutTemplate(
+        id = "t-test", userId = "u-alex", name = "Test",
+        blocks = listOf(
+            WorkoutBlock(
+                items = listOf(
+                    WorkoutBlockItem("ex-bench", sets = 1, targetReps = 3),
+                    WorkoutBlockItem("ex-row", sets = 1, targetReps = 3)
+                )
+            )
+        )
+    )
+
     private fun telemetry(repCount: Int, weightEnabled: Boolean): String =
         """{"type":"telemetry","weight_enabled":$weightEnabled,"rep_count":$repCount}"""
 
+    // 15 s, not 5: under a loaded machine (parallel Gradle runs) the user switch in "reps counted for one
+    // user are not logged for the next" took over 5 s and failed the full suite. Passing waits return at once.
     private fun awaitTrue(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 5_000L
+        val deadline = System.currentTimeMillis() + 15_000L
         while (System.currentTimeMillis() < deadline) {
             if (condition()) return
             Thread.sleep(20)
