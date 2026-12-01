@@ -169,6 +169,29 @@ async def _invoke_controller(fn: Callable[..., Any], *args: Any, **kwargs: Any) 
     return result
 
 
+async def _finish_even_if_cancelled(awaitable: Any) -> Any:
+    """Await `awaitable` to the end, even if the caller is cancelled meanwhile, then re-raise
+    the cancellation. For controller calls running in a worker thread, which cancelling can't
+    stop: the caller keeps holding its lock until the thread has returned."""
+    fut = asyncio.ensure_future(awaitable)
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(fut)
+            break
+        except asyncio.CancelledError:
+            if fut.cancelled():
+                raise
+            cancelled = True  # wait on; the next pass returns once it is done
+        except Exception:
+            if cancelled:
+                raise asyncio.CancelledError()
+            raise
+    if cancelled:
+        raise asyncio.CancelledError()
+    return result
+
+
 class MotorLoadRefused(ValueError):
     """A ``require_disengaged`` load (weight / mode / attachment) was refused.
 
@@ -259,6 +282,20 @@ class ButtonEngageRefused(RuntimeError):
         self.active_accessory = active_accessory
 
 
+class DisengageNotConfirmedError(RuntimeError):
+    """The link came up, but the board did not confirm resistance off after the disengage.
+
+    The bridge is left in FAULT with weight_enabled True; telemetry, the watchdog and
+    disable_resistance() keep working, and a later initialize() tries again.
+    """
+
+
+class LinkLostDuringBringUpError(RuntimeError):
+    """The motor link was lost (or its reader stopped) during a bring-up on that link.
+
+    The bridge is left in FAULT with _link_lost set, so the telemetry loop reconnects the way it
+    does after any link loss (new link, disengage first and confirmed).
+    """
 
 class _LatchSampleTap:
     """Collects the board's enable latch from every motor telemetry frame while capturing.
@@ -305,6 +342,7 @@ class _LatchSampleTap:
         with self._lock:
             samples, self._samples = self._samples, []
         return samples
+
 
 class MotorBridge:
     """Manages communication with Tonal V1 Luminary Micro controller or offline mock."""
@@ -376,9 +414,19 @@ class MotorBridge:
         self.last_heartbeat = time.monotonic()
         self.last_interaction = time.monotonic()
         self._cmd_lock = asyncio.Lock()
+        # WEIGHT OFF during a bring-up on a usable link (see disable_resistance()): while
+        # _bring_up_link_unlocked() holds _cmd_lock, disable_resistance() (and a toggle that turns
+        # the weight off) sends its disengage without waiting for the lock. The bring-up waits for
+        # those writes before it releases the lock. Each one bumps _off_epoch, and so does a
+        # bring-up that disengaged, so an enable that was already waiting for the lock is refused
+        # when it gets it instead of undoing the off.
+        self._bring_up_active = False
+        self._bring_up_offs: list = []
+        self._off_epoch = 0
         self._telemetry_callbacks: list[Callable[[dict], Any]] = []
         self._loop_task: Optional[asyncio.Task] = None
         self._controller = controller
+        self._frame_callback_ctrl: Any = None  # the controller _on_swolectl_frame is registered on
         self._arm_cache_path = Path(
             config.get("daemon", {}).get(
                 "arm_cache_path", "/data/local/swonal-arm-positions.json"
@@ -693,41 +741,161 @@ class MotorBridge:
                 self._loop_task = asyncio.create_task(self._mock_telemetry_loop())
             return
 
-        if self._link_lost:
-            # release_port() clears this, so it is only still set if initialize() runs during an
-            # outage (e.g. /api/mode/custom while reconnecting) or the old handle failed to close.
-            # Don't just clear it: that would reuse the dead handle, or open a new link without a
-            # disengage while weight_enabled may still be True. Reconnect the way the telemetry
-            # loop does (close, reopen, disengage first), which clears the flag on success.
-            if await self._try_reconnect():
-                # _try_reconnect() also returns True when the flag was cleared while it waited for
-                # _cmd_lock. release_port() (Stock handoff) clears it too, but leaves no controller
-                # and no telemetry loop: that is not a reconnect, so don't report success.
-                if self._controller is None:
-                    raise RuntimeError(
-                        "Motor board link lost: port was released during reconnect; no controller open"
-                    )
-                return
-            raise RuntimeError("Motor board link lost: reconnect failed (see log)")
+        if not self._link_lost:
+            async with self._cmd_lock:
+                if not self._link_lost:
+                    await self._bring_up_link_unlocked()
+                    return
+            # The telemetry loop declared link loss while we waited for _cmd_lock: reconnect.
 
-        # weight_enabled True here can mean "possibly on" (FAULT after a failed enable or
-        # disengage write on a link that stayed up). Then the first motor command is a disengage
-        # the board must confirm, as on a reconnect, before bring_up() reports IDLE_WEIGHT_OFF.
-        # If it isn't confirmed, FAULT and the flag stay, so the uncommanded-engage guard keeps
-        # retrying.
-        possibly_on = self.weight_enabled
+        # release_port() clears _link_lost, so it is only still set if initialize() runs during an
+        # outage (e.g. /api/mode/custom while reconnecting) or the old handle failed to close.
+        # Don't just clear it: that would reuse the dead handle, or open a new link without a
+        # disengage while weight_enabled may still be True. Reconnect the way the telemetry
+        # loop does (close, reopen, disengage first), which clears the flag on success.
+        if await self._try_reconnect():
+            # _try_reconnect() also returns True when the flag was cleared while it waited for
+            # _cmd_lock. release_port() (Stock handoff) clears it too, but leaves no controller
+            # and no telemetry loop: that is not a reconnect, so don't report success.
+            if self._controller is None:
+                raise RuntimeError(
+                    "Motor board link lost: port was released during reconnect; no controller open"
+                )
+            if self.state == "FAULT":
+                # A read-only reconnect keeps a link whose latch reads on or unknown, but stays in
+                # FAULT with the weight counted as possibly on. Link and telemetry are kept; this
+                # is not a success. (Another caller's reconnect can also have ended in FAULT.)
+                if not self._motor_commands_allowed():
+                    raise DisengageNotConfirmedError(
+                        "Motor board link restored, but its latch is not reported off "
+                        "(read-only: no disengage can be sent)"
+                    )
+                raise DisengageNotConfirmedError(
+                    "Motor board link restored, but the motor is still in FAULT"
+                )
+            return
+        raise RuntimeError("Motor board link lost: reconnect failed (see log)")
+
+    async def _bring_up_link_unlocked(self) -> None:
+        """Open the controller if needed and bring it up (caller holds _cmd_lock, link not lost).
+
+        Runs at daemon startup, on Stock -> Custom, and on re-init (/api/mode/custom while already
+        in custom mode, on the live link). Unless the daemon already knows the weight is off (an
+        idle link with weight_enabled False), the weight may be on: at startup or after the Stock
+        app drove the motor nobody knows, and FAULT means a disengage or enable write failed. So
+        send a disengage first and wait for the board to report resistance off, as the reconnect
+        does, before saying IDLE_WEIGHT_OFF. If that fails, the link is still brought up (so
+        telemetry, the watchdog and WEIGHT OFF keep working) but the bridge ends in FAULT with
+        weight_enabled True and raises DisengageNotConfirmedError. A later initialize() retries.
+        """
+        was_state = self.state
+        possibly_on = self.weight_enabled or was_state != "IDLE_WEIGHT_OFF"
         self.port = self._detect_port()
         logger.info("Connecting to physical Tonal motor on %s", self.port)
+        disengage_error: Optional[BaseException] = None
+        off_error: Optional[BaseException] = None
+        checked = True  # False: read-only, no disengage could be sent
+        self._bring_up_offs = []
+        self._bring_up_active = True  # from here WEIGHT OFF doesn't wait for _cmd_lock
         try:
-            if self._controller is None:
-                self._controller = self._make_controller(self.port)
-            await self.bring_up(disable_first=possibly_on)
+            try:
+                if self._controller is None:
+                    self._controller = self._make_controller(self.port)
+                await self._bring_up_handshake()
+                if possibly_on:
+                    try:
+                        checked = await self._send_disengage_after_reconnect()
+                    except Exception as exc:
+                        # Logged here too: if the rest of the bring-up then fails, only that is
+                        # raised.
+                        logger.critical(
+                            "Motor bring-up from %s: disengage NOT confirmed: %s", was_state, exc
+                        )
+                        disengage_error = exc
+                        self.weight_enabled = True  # not confirmed off: counts as possibly on
+                        self.state = "FAULT"
+                # IDLE_WEIGHT_OFF is only published at the end, once the drain below has found no
+                # failed WEIGHT OFF and the checks after it pass. A WEIGHT OFF that fails during
+                # the bring-up sets FAULT, and nothing here overwrites it.
+                await self._bring_up_finish(publish_idle=False)
+                if possibly_on:
+                    # Not shown off yet: FAULT while the drain below may wait on a WEIGHT OFF
+                    # still in flight, so /health and the uncommanded-engage guard never take
+                    # this bring-up for idle. (A bring-up that started idle with the weight off
+                    # keeps that state.)
+                    self.state = "FAULT"
+            finally:
+                # Before anything is committed or the lock is released: no more WEIGHT OFF past
+                # the lock, and every one already sent has finished.
+                off_error = await self._end_bring_up_offs()
+                if possibly_on:
+                    # This bring-up turned the weight off. An enable (or a toggle, pressed while
+                    # the weight still read on) that has waited for the lock since must not
+                    # engage it now.
+                    self._off_epoch += 1
+            if not self._link_lost and self._controller_link_dead():
+                # The telemetry loop would notice a dead reader, but at startup it has only just
+                # been created, and poll_arm_sensors() swallows write errors. Check the reader
+                # before trusting the result, as the reconnect does, and hand the link to the
+                # reconnect (which disengages first): neither success nor "not confirmed".
+                await self._on_link_lost("serial reader stopped during bring-up")
+            if self._link_lost:
+                # Declared by the telemetry loop (it doesn't take _cmd_lock) during the bring-up,
+                # or just above.
+                raise LinkLostDuringBringUpError(
+                    "Motor board link lost during bring-up (reconnecting; the reconnect disengages first)"
+                )
         except Exception as exc:
             logger.error("Failed to bind motor controller hardware: %s", exc)
             self.state = "FAULT"
             raise
+        except asyncio.CancelledError:
+            # E.g. daemon shutdown during the bring-up. Every WEIGHT OFF sent past the lock has
+            # finished (see _end_bring_up_offs()), but nothing here is confirmed: never report
+            # this bring-up as idle with the weight off.
+            logger.error("Motor bring-up cancelled; staying in FAULT")
+            self.state = "FAULT"
+            if possibly_on:
+                self.weight_enabled = True
+            raise
+        if off_error is not None and disengage_error is None:
+            # A WEIGHT OFF sent during the bring-up failed. It may have been asked for because the
+            # board latched on after any confirmation above, so don't report the weight off.
+            logger.critical("Motor bring-up from %s: WEIGHT OFF sent meanwhile FAILED: %s", was_state, off_error)
+            disengage_error = off_error
+        if disengage_error is not None:
+            self.state = "FAULT"  # already, unless the bring-up started idle: keep it explicit
+            self.weight_enabled = True  # not confirmed off (a WEIGHT OFF meanwhile proves nothing)
+            logger.critical(
+                "Staying in FAULT with the weight counted as possibly on; enables are refused. "
+                "WEIGHT OFF retries the disengage; Switch to Custom Mode checks again."
+            )
+            raise DisengageNotConfirmedError(
+                "Motor board did not confirm resistance off: %s" % disengage_error
+            ) from disengage_error
+        if possibly_on and not checked and not self._read_only_latch_off():
+            # Read-only: nothing was sent or checked, and the board's own latch doesn't read off.
+            self.state = "FAULT"
+            self.weight_enabled = True
+            logger.critical(
+                "Motor bring-up from %s (read-only: no disengage sent): the board's latch is on "
+                "or unknown, so staying in FAULT with the weight counted as possibly on.",
+                was_state,
+            )
+            raise DisengageNotConfirmedError(
+                "Motor board latch not reported off (read-only: no disengage can be sent)"
+            )
+        self.state = "IDLE_WEIGHT_OFF"
         if possibly_on:
-            self.weight_enabled = False  # confirmed off; no await since bring_up() said IDLE
+            self._mark_disengaged()
+            if checked:
+                logger.warning("Motor bring-up from %s: board reports resistance off.", was_state)
+            else:
+                logger.warning(
+                    "Motor bring-up from %s (read-only: no disengage sent; the board's latch "
+                    "reads off).",
+                    was_state,
+                )
 
     def _detect_port(self) -> str:
         """Configured serial port, else the first /dev/ttyACM* (the board re-enumerates on reset)."""
@@ -762,34 +930,61 @@ class MotorBridge:
         safety = SafetyPolicy(**safety_kwargs)
         return Controller(port=port, safety=safety)
 
-    async def bring_up(self, disable_first: bool = False) -> None:
-        """Verify board/firmware revision and start hardware telemetry polling."""
+    async def bring_up(self, disable_first: bool = False) -> bool:
+        """Verify board/firmware revision and start hardware telemetry polling.
+
+        With disable_first, returns whether the board confirmed resistance off (False only for a
+        read-only daemon, which can't send the disengage); otherwise True.
+        """
         if self.mock_mode:
             self.state = "IDLE_WEIGHT_OFF"
-            return
+            return True
+        await self._bring_up_handshake()
+        confirmed = True
+        if disable_first:
+            # Reconnect after a link loss: the board should have dropped resistance when it reset
+            # its link, but never assume it. The first motor command on a new link is a disengage.
+            confirmed = await self._send_disengage_after_reconnect()
+        await self._bring_up_finish()
+        return confirmed
 
+    async def _bring_up_handshake(self) -> None:
+        """Board/firmware check and swolectl's bring-up (no motor command)."""
         expected_board = self.config.get("serial", {}).get(
             "expected_board", "501-0100_rev004"
         )
         expected_fw = self.config.get("serial", {}).get("expected_firmware", "5.2.18.0")
 
+        # Both wait for the board's replies in a worker thread. If the bring-up is cancelled,
+        # wait for that thread before the lock is released: a later bring-up on the same
+        # controller must not interleave its handshake with this one (bounded by swolectl's
+        # per-step timeouts).
         if hasattr(self._controller, "get_board_info") and callable(self._controller.get_board_info):
-            board_info = await _invoke_controller(self._controller.get_board_info)
+            board_info = await _finish_even_if_cancelled(
+                _invoke_controller(self._controller.get_board_info)
+            )
             if board_info.board != expected_board or board_info.firmware != expected_fw:
                 self.state = "FAULT"
                 raise RuntimeError(
                     f"Firmware mismatch: Detected {board_info.board} {board_info.firmware}"
                 )
 
-        await _invoke_controller(self._controller.bring_up)
-        if disable_first:
-            # Reconnect after a link loss: the board should have dropped resistance when it reset
-            # its link, but never assume it. The first motor command on a new link is a disengage.
-            await self._send_disengage_after_reconnect()
-        if hasattr(self._controller, "add_frame_callback") and callable(
-            self._controller.add_frame_callback
+        await _finish_even_if_cancelled(_invoke_controller(self._controller.bring_up))
+
+    async def _bring_up_finish(self, publish_idle: bool = True) -> None:
+        """Frame callback, arm-sensor queries, announced-firmware check, telemetry loop.
+
+        With publish_idle False the state is left to the caller, which publishes IDLE_WEIGHT_OFF
+        only once the whole bring-up has succeeded."""
+        expected_fw = self.config.get("serial", {}).get("expected_firmware", "5.2.18.0")
+        if (
+            self._frame_callback_ctrl is not self._controller
+            and hasattr(self._controller, "add_frame_callback")
+            and callable(self._controller.add_frame_callback)
         ):
+            # Once per controller: re-init on the same live controller must not add it again.
             self._controller.add_frame_callback(self._on_swolectl_frame)
+            self._frame_callback_ctrl = self._controller
         await self.poll_arm_sensors()
 
         announcement = getattr(self._controller, "last_announcement", None)
@@ -801,7 +996,8 @@ class MotorBridge:
                     f"Firmware mismatch: Detected {detected_fw} (expected {expected_fw})"
                 )
 
-        self.state = "IDLE_WEIGHT_OFF"
+        if publish_idle:
+            self.state = "IDLE_WEIGHT_OFF"
         if self._loop_task is None or self._loop_task.done():
             self._loop_task = asyncio.create_task(self._hardware_telemetry_loop())
 
@@ -1021,7 +1217,9 @@ class MotorBridge:
         """Engage motor resistance (serialized under command lock)."""
         if self._link_lost and not self.mock_mode:  # refuse now, don't queue behind a reconnect
             raise RuntimeError("Cannot enable resistance: motor board link lost (reconnecting)")
+        epoch = self._off_epoch
         async with self._cmd_lock:
+            self._refuse_enable_after_weight_off(epoch)
             await self._enable_resistance_unlocked()
 
     async def _disable_resistance_unlocked(self) -> None:
@@ -1055,15 +1253,100 @@ class MotorBridge:
             self.state = "IDLE_WEIGHT_OFF"
 
     async def disable_resistance(self) -> None:
-        """Zero and disengage motor resistance (serialized under command lock)."""
-        # Unlike enable/toggle/set_target, this deliberately does NOT fail fast on _link_lost before
-        # taking the lock. If a reconnect holds the lock, waiting lets it finish (bounded by
-        # bring_up()'s per-step timeouts, 3 s each, plus LINK_DISENGAGE_CONFIRM_SEC while it waits
-        # for the board to report resistance off), so a disengage during an outage is then sent
-        # on the new link and confirmed instead of refused. If the link is still down once we
-        # hold the lock, _disable_resistance_unlocked() raises.
+        """Zero and disengage motor resistance (serialized under command lock).
+
+        Used by WEIGHT OFF (REST, WebSocket, the emergency_stop button) and by every cutoff:
+        heartbeat watchdog, bar tilt, inactivity, uncommanded engage.
+        """
+        if self._can_preempt_bring_up():
+            # A bring-up (startup, Stock -> Custom, re-init) holds _cmd_lock on a link that can
+            # still take writes. Its handshake can wait seconds for a frame, then up to
+            # LINK_DISENGAGE_CONFIRM_SEC for the board to report off: don't queue behind it.
+            await self._disengage_during_bring_up()
+            return
+        # Otherwise wait for the lock. Unlike enable/toggle/set_target, this deliberately does NOT
+        # fail fast on _link_lost first. If a reconnect holds the lock, waiting lets it finish
+        # (bounded by bring_up()'s per-step timeouts, 3 s each, plus LINK_DISENGAGE_CONFIRM_SEC
+        # while it waits for the board to report resistance off), so a disengage during an outage
+        # is then sent on the new link and confirmed instead of refused: the old link is dead and
+        # the board drops resistance by itself when it stops hearing the host. If the link is
+        # still down once we hold the lock, _disable_resistance_unlocked() raises.
         async with self._cmd_lock:
             await self._disable_resistance_unlocked()
+
+    def _can_preempt_bring_up(self) -> bool:
+        """True while _bring_up_link_unlocked() holds _cmd_lock and the controller can be written
+        to (open, link not lost). Before swolectl has opened a fresh port there is nothing to send
+        on, so WEIGHT OFF waits for the lock as before."""
+        ctrl = self._controller
+        return (
+            self._bring_up_active
+            and not self.mock_mode
+            and not self._link_lost
+            and ctrl is not None
+            and bool(getattr(ctrl, "is_open", True))
+        )
+
+    async def _disengage_during_bring_up(self) -> None:
+        """Send the disengage now, without _cmd_lock (see _can_preempt_bring_up()).
+
+        Safe without the lock because the bring-up holds it: no enable and no controller
+        replacement (reconnect, release_port) can run meanwhile; swolectl serializes the bytes of
+        concurrent writes (its _write_lock), and a disengage waits for no reply, so it doesn't
+        disturb the handshake. The bring-up waits for this write before releasing the lock, and
+        a failure keeps it in FAULT. Bumping _off_epoch refuses enables queued before this.
+        """
+        self._off_epoch += 1
+        off = asyncio.ensure_future(self._disable_resistance_unlocked())
+        self._bring_up_offs.append(off)
+        # Shielded: if the caller gives up (e.g. a closed request), the write still completes
+        # and the bring-up still waits for it and sees its result.
+        await asyncio.shield(off)
+
+    async def _end_bring_up_offs(self) -> Optional[BaseException]:
+        """Stop letting WEIGHT OFF past the lock and wait for those already sent. Returns the
+        first failure, if any. No await between the last check and clearing the flag, so none
+        can slip in after it.
+
+        If the bring-up is cancelled meanwhile (e.g. daemon shutdown), the writes still finish
+        and are still waited for, so the caller keeps _cmd_lock until they have; then
+        CancelledError is raised."""
+        error: Optional[BaseException] = None
+        cancelled = False
+        try:
+            while self._bring_up_offs:
+                offs, self._bring_up_offs = self._bring_up_offs, []
+                # Shielded: cancelling a plain gather would cancel the off tasks, whose executor
+                # writes run on without their bookkeeping.
+                gathered = asyncio.gather(*offs, return_exceptions=True)
+                while True:
+                    try:
+                        results = await asyncio.shield(gathered)
+                        break
+                    except asyncio.CancelledError:
+                        if gathered.cancelled():
+                            raise
+                        cancelled = True  # wait on; the next pass returns once they are done
+                for result in results:
+                    if isinstance(result, BaseException) and error is None:
+                        error = result
+        finally:
+            self._bring_up_active = False
+        if cancelled:
+            if error is not None:
+                self.weight_enabled = True  # a failed WEIGHT OFF: possibly on (as below)
+            raise asyncio.CancelledError()
+        return error
+
+    def _refuse_enable_after_weight_off(self, epoch: int) -> None:
+        """Raise if the weight was turned off after this enable was asked for, by a WEIGHT OFF
+        that went past the lock during a bring-up or by the bring-up's own disengage: the enable
+        was waiting for that lock, and engaging now would undo the off."""
+        if self._off_epoch != epoch:
+            raise RuntimeError(
+                "Cannot enable resistance: the weight was turned off (WEIGHT OFF or the motor "
+                "bring-up's disengage) while this enable waited; ask again"
+            )
 
     async def set_maintenance_lock(self, locked: bool) -> dict:
         """Engage/release maintenance lock (immediately disengages weight and blocks all engagement paths)."""
@@ -1088,14 +1371,21 @@ class MotorBridge:
         """
         if self._link_lost and not self.mock_mode:  # refuse now, don't queue behind a reconnect
             raise RuntimeError("Cannot toggle resistance: motor board link lost (reconnecting)")
+        if self.weight_enabled and self._can_preempt_bring_up():
+            # A toggle that turns the weight off is a WEIGHT OFF: don't queue it behind the
+            # bring-up, where it would find the weight already off and engage it instead.
+            await self._disengage_during_bring_up()
+            return self.weight_enabled
         if from_button and not self.weight_enabled:
             self._check_button_engage_allowed()
+        epoch = self._off_epoch
         async with self._cmd_lock:
             if self.weight_enabled:
                 await self._disable_resistance_unlocked()
             else:
                 if from_button:
                     self._check_button_engage_allowed()
+                self._refuse_enable_after_weight_off(epoch)
                 await self._enable_resistance_unlocked()
             return self.weight_enabled
 
@@ -1361,6 +1651,7 @@ class MotorBridge:
             not self.bar_tilt_enabled
             or not self.weight_enabled
             or self.active_accessory != "BAR"
+            or self._read_only_link()
         ):
             self._bar_tilt_start_time = None
             return False
@@ -1390,7 +1681,7 @@ class MotorBridge:
         """Emergency disable resistance if client heartbeat expired (monotonic clock)."""
         now = time.monotonic()
         if now - self.last_heartbeat > self.watchdog_timeout_sec:
-            if self.weight_enabled:
+            if self.weight_enabled and not self._read_only_link():
                 logger.warning("Heartbeat missed! Emergency disabling resistance.")
                 await self.disable_resistance()
                 self._emit_event(
@@ -1408,7 +1699,7 @@ class MotorBridge:
     ) -> bool:
         """Auto-disengage resistance if cables remain stationary for `inactivity_cutoff_sec` (default 45s)."""
         now = time.monotonic()
-        if not self.weight_enabled or self.inactivity_cutoff_sec <= 0:
+        if not self.weight_enabled or self.inactivity_cutoff_sec <= 0 or self._read_only_link():
             self._last_cable_activity_ts = now
             self._last_activity_cable_pos = None
             return False
@@ -1522,7 +1813,13 @@ class MotorBridge:
         self._latch_tap = tap
         return tap
 
-    async def _send_disengage_after_reconnect(self) -> None:
+    async def _send_disengage_after_reconnect(self) -> bool:
+        """Send a disengage and wait for the board to confirm it (raises if it doesn't).
+
+        Returns False, without raising, only for a read-only daemon whose disengage swolectl
+        refused: nothing was sent and nothing was checked, which is not "confirmed off" (see
+        _read_only_latch_off()). True when the board confirmed resistance off.
+        """
         ctrl = self._controller
         tap = self._latch_tap_for(ctrl)
         try:
@@ -1531,11 +1828,11 @@ class MotorBridge:
             elif hasattr(ctrl, "disable_power") and callable(ctrl.disable_power):
                 await _invoke_controller(ctrl.disable_power)
         except Exception as exc:
-            if bool(self.config.get("safety", {}).get("allow_motor_commands", True)):
+            if self._motor_commands_allowed():
                 raise
             # Read-only daemon: swolectl's SafetyPolicy refuses disable too; nothing to send.
-            logger.warning("Read-only: no disengage sent after reconnect (%s)", exc)
-            return
+            logger.warning("Read-only: no disengage sent (%s)", exc)
+            return False
         # A completed write is not proof the board applied it. Wait for its own feedback, from
         # samples received after the write returned: one that arrived while it was pending
         # says nothing about it.
@@ -1547,7 +1844,32 @@ class MotorBridge:
         finally:
             if tap is not None:
                 tap.stop()
+        return True
 
+    def _motor_commands_allowed(self) -> bool:
+        return bool(self.config.get("safety", {}).get("allow_motor_commands", True))
+
+    def _read_only_link(self) -> bool:
+        """A hardware link on which swolectl's SafetyPolicy refuses every motor command, disable
+        included. The automatic cutoffs (watchdog, bar tilt, inactivity) send nothing there: their
+        disable would only raise, every telemetry tick, and stop the frames from being published.
+        FAULT and weight_enabled ("possibly on") are left as they are."""
+        return not self.mock_mode and not self._motor_commands_allowed()
+
+    def _read_only_latch_off(self) -> bool:
+        """After a read-only bring-up or reconnect (no disengage could be sent): True only if the
+        board's own enable latch reads off in its newest telemetry sample. On, or no sample yet,
+        is not reported as off."""
+        sample = getattr(self._controller, "telemetry", None)
+        return getattr(sample, "device_enabled", None) is False
+
+    def _mark_disengaged(self) -> None:
+        """After bring_up(disable_first=True) succeeded: weight off, safety timers restarted."""
+        self.weight_enabled = False
+        self._bar_tilt_start_time = None
+        self._last_cable_activity_ts = time.monotonic()
+        self._last_activity_cable_pos = None
+        self._prev_cable_pos = None
     async def _wait_for_board_resistance_off(
         self, ctrl: Any, before: Any, tap: Optional[_LatchSampleTap] = None
     ) -> None:
@@ -1628,7 +1950,7 @@ class MotorBridge:
             try:
                 self._controller = self._make_controller(port)
                 self.port = port
-                await self.bring_up(disable_first=True)
+                confirmed = await self.bring_up(disable_first=True)
                 if self._controller_link_dead():
                     # poll_arm_sensors() swallows write errors, so check the new reader directly.
                     raise RuntimeError("serial reader stopped during reconnect bring-up")
@@ -1642,18 +1964,25 @@ class MotorBridge:
                         pass
                 self.state = "FAULT"
                 return False
-            self.weight_enabled = False
             self._link_lost = False
             self._link_io_errors = 0
-            self._bar_tilt_start_time = None
-            self._last_cable_activity_ts = time.monotonic()
-            self._last_activity_cable_pos = None
-            self._prev_cable_pos = None
+            self._mark_disengaged()
+            if not confirmed and not self._read_only_latch_off():
+                # Read-only: no disengage was sent, and the board's own latch doesn't read off.
+                # Keep the link (retrying it would change nothing) but don't report the weight off.
+                self.weight_enabled = True
+                self.state = "FAULT"
         # With motor commands allowed, bring_up(disable_first=True) only returns once the board
         # reported resistance off. A read-only daemon cannot send a disengage, so don't claim one.
-        disengaged = bool(self.config.get("safety", {}).get("allow_motor_commands", True))
+        disengaged = confirmed
         if disengaged:
             logger.warning("Motor board link restored on %s; board reports resistance off.", port)
+        elif self.state == "FAULT":
+            logger.critical(
+                "Motor board link restored on %s (read-only: no disengage sent); the board's latch "
+                "is on or unknown, so staying in FAULT.",
+                port,
+            )
         else:
             logger.warning("Motor board link restored on %s (read-only: no disengage sent).", port)
         self._emit_event(

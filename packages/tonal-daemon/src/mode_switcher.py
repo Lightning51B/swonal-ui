@@ -6,7 +6,9 @@ import logging
 import shlex
 import subprocess
 from urllib.parse import urlparse
-from typing import Any, Dict
+from typing import Any, Dict, Optional
+
+from src.motor_bridge import DisengageNotConfirmedError, LinkLostDuringBringUpError
 
 logger = logging.getLogger("tonal-daemon.switcher")
 
@@ -117,8 +119,15 @@ class ModeSwitcher:
             # 2. Wait for system USB lock release
             await asyncio.sleep(1.0)
 
-            # 3. Acquire serial controller
-            await self.motor_bridge.initialize()
+            # 3. Acquire serial controller. If the board didn't confirm resistance off (the link is
+            #    still up and the motor held in FAULT), or the link was lost during the bring-up
+            #    (FAULT; the telemetry loop reconnects, disengage first): finish the handoff so the
+            #    kiosk is back on screen (it can retry), then report the error.
+            held: Optional[RuntimeError] = None
+            try:
+                await self.motor_bridge.initialize()
+            except (DisengageNotConfirmedError, LinkLostDuringBringUpError) as exc:
+                held = exc
 
             # 4. Re-establish BLE background listeners
             await self.ble_manager.start()
@@ -130,11 +139,31 @@ class ModeSwitcher:
                 f"am start -n {SWONAL_KIOSK_COMPONENT} || "
                 f"am start -a android.intent.action.VIEW -d {shlex.quote(safe_url)} com.android.chrome"
             )
-            proc_launch = await asyncio.create_subprocess_exec(
-                "su", "-c", inner_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-            )
-            await proc_launch.communicate()
+            relaunch_failed: Optional[str] = None
+            try:
+                proc_launch = await asyncio.create_subprocess_exec(
+                    "su", "-c", inner_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                )
+                _out, launch_err = await proc_launch.communicate()
+            except Exception as exc:
+                if held is None:
+                    raise
+                relaunch_failed = "kiosk relaunch failed (%s)" % exc
+            else:
+                if proc_launch.returncode != 0:
+                    detail = (launch_err or b"").decode("utf-8", "replace").strip()
+                    relaunch_failed = "kiosk relaunch failed (exit %s)%s" % (
+                        proc_launch.returncode,
+                        ": " + detail if detail else "",
+                    )
 
+            if held is not None:
+                if relaunch_failed is not None:
+                    # Stock is already stopped, so neither interface is on screen: say so as well.
+                    logger.error("Motor held in FAULT (%s) and %s", held, relaunch_failed)
+                    return {"status": "error", "message": "%s; %s" % (held, relaunch_failed)}
+                logger.error("Custom mode is up, but the motor is held in FAULT: %s", held)
+                return {"status": "error", "message": str(held)}
             return {"status": "success", "mode": "CUSTOM"}
         except Exception as exc:
             logger.error("Failure during transition to custom mode: %s", exc)
