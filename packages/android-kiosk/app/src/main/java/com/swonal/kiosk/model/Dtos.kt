@@ -125,7 +125,10 @@ data class Exercise(
     /** Acceptable positions (see ArmPositionSets); empty = only the recommended value. */
     val allowedHeights: List<Int> = emptyList(),
     val allowedRotations: List<Int> = emptyList(),
-    val allowedAngles: List<Int> = emptyList()
+    val allowedAngles: List<Int> = emptyList(),
+    /** Built-in catalog key (packages/catalog); null = the user's own exercise. */
+    val catalogKey: String? = null,
+    val catalogRev: Int? = null
 )
 
 @Serializable
