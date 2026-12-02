@@ -324,7 +324,9 @@ class _LatchSampleTap:
             if not self._capturing:
                 return
             sample = getattr(self._controller, "telemetry", None)
-            self._samples.append((time.monotonic(), getattr(sample, "device_enabled", None)))
+            self._samples.append(
+                (time.monotonic(), getattr(sample, "device_enabled", None), sample)
+            )
 
     def start(self) -> None:
         """Capture from now on, dropping anything seen before."""
@@ -338,7 +340,8 @@ class _LatchSampleTap:
             self._samples = []
 
     def drain(self) -> list:
-        """(received_at, latch) of the frames received since the last drain, oldest first."""
+        """(received_at, latch, sample) of the frames received since the last drain, oldest
+        first. `sample` is the MotorTelemetry object the callback read."""
         with self._lock:
             samples, self._samples = self._samples, []
         return samples
@@ -421,6 +424,11 @@ class MotorBridge:
         # bring-up that disengaged, so an enable that was already waiting for the lock is refused
         # when it gets it instead of undoing the off.
         self._bring_up_active = False
+        # True from the start of a bring-up that will send its own disengage to end an engagement
+        # the daemon commanded (e.g. a re-init from ACTIVE_WEIGHT_ON) until that disengage has
+        # been confirmed or has failed, or a WEIGHT OFF has been sent meanwhile: until then the
+        # uncommanded-engage guard leaves the latch to it.
+        self._bring_up_disengaging = False
         self._bring_up_offs: list = []
         self._off_epoch = 0
         self._telemetry_callbacks: list[Callable[[dict], Any]] = []
@@ -789,14 +797,45 @@ class MotorBridge:
         weight_enabled True and raises DisengageNotConfirmedError. A later initialize() retries.
         """
         was_state = self.state
-        possibly_on = self.weight_enabled or was_state != "IDLE_WEIGHT_OFF"
+        # IDLE_WEIGHT_OFF with weight_enabled False is only the daemon's record: on a live link
+        # the board's own latch must read off in its newest sample too (it can latch on by
+        # itself, e.g. a handle button the firmware handles). Otherwise the weight may be on.
+        possibly_on = (
+            self.weight_enabled
+            or was_state != "IDLE_WEIGHT_OFF"
+            or not self._read_only_latch_off()
+        )
         self.port = self._detect_port()
         logger.info("Connecting to physical Tonal motor on %s", self.port)
         disengage_error: Optional[BaseException] = None
         off_error: Optional[BaseException] = None
         checked = True  # False: read-only, no disengage could be sent
+        confirmed_off = False  # this bring-up's own disengage was confirmed by the board
+        # The guard's own test of a commanded engagement (see _check_uncommanded_engage()), taken
+        # before FAULT below would turn it into an uncommanded one.
+        was_commanded_on = self.weight_enabled and was_state != "FAULT"
+        if possibly_on:
+            # Not shown off until this bring-up has confirmed it: FAULT from before the first
+            # await until IDLE_WEIGHT_OFF is published at the end. A WEIGHT OFF that goes past the
+            # lock meanwhile keeps FAULT (its write returning is no latch reading), so neither its
+            # reply nor /health reads idle, and the uncommanded-engage guard treats a latch that
+            # reads on as uncommanded.
+            self.state = "FAULT"
+            if self._hardware_reports_engaged():
+                # The board reads its latch on (e.g. it latched on by itself while the daemon
+                # recorded the weight off): count the weight as on until this bring-up confirms
+                # it off, as its failure paths do. A button press meanwhile is then a WEIGHT OFF
+                # (toggle_resistance()), not an engage request.
+                self.weight_enabled = True
+        # Whether the weight counted as on when this bring-up started: if it fails before it
+        # has confirmed the weight off, it is counted on again (see the failure branch below).
+        counted_on = self.weight_enabled
         self._bring_up_offs = []
         self._bring_up_active = True  # from here WEIGHT OFF doesn't wait for _cmd_lock
+        # Only an engagement the daemon commanded is left to this bring-up's own disengage. A
+        # latch that was already uncommanded (on while recorded off, or in FAULT) stays the
+        # guard's, during the handshake too.
+        self._bring_up_disengaging = possibly_on and was_commanded_on
         try:
             try:
                 if self._controller is None:
@@ -805,6 +844,7 @@ class MotorBridge:
                 if possibly_on:
                     try:
                         checked = await self._send_disengage_after_reconnect()
+                        confirmed_off = checked
                     except Exception as exc:
                         # Logged here too: if the rest of the bring-up then fails, only that is
                         # raised.
@@ -814,17 +854,14 @@ class MotorBridge:
                         disengage_error = exc
                         self.weight_enabled = True  # not confirmed off: counts as possibly on
                         self.state = "FAULT"
+                self._bring_up_disengaging = False  # the guard watches the latch again
                 # IDLE_WEIGHT_OFF is only published at the end, once the drain below has found no
                 # failed WEIGHT OFF and the checks after it pass. A WEIGHT OFF that fails during
-                # the bring-up sets FAULT, and nothing here overwrites it.
+                # the bring-up sets FAULT, and nothing here overwrites it. (A bring-up that started
+                # idle with the weight off keeps that state; one that may find it on is in FAULT.)
                 await self._bring_up_finish(publish_idle=False)
-                if possibly_on:
-                    # Not shown off yet: FAULT while the drain below may wait on a WEIGHT OFF
-                    # still in flight, so /health and the uncommanded-engage guard never take
-                    # this bring-up for idle. (A bring-up that started idle with the weight off
-                    # keeps that state.)
-                    self.state = "FAULT"
             finally:
+                self._bring_up_disengaging = False  # also when the handshake raised
                 # Before anything is committed or the lock is released: no more WEIGHT OFF past
                 # the lock, and every one already sent has finished.
                 off_error = await self._end_bring_up_offs()
@@ -848,6 +885,17 @@ class MotorBridge:
         except Exception as exc:
             logger.error("Failed to bind motor controller hardware: %s", exc)
             self.state = "FAULT"
+            if off_error is not None or (
+                possibly_on
+                and ((counted_on and not confirmed_off) or self._hardware_reports_engaged())
+            ):
+                # Possibly on: a WEIGHT OFF sent meanwhile failed; or the weight counted as on
+                # when this bring-up started and it didn't confirm it off (a WEIGHT OFF whose
+                # write returned meanwhile cleared weight_enabled, but a returned write is no
+                # latch reading); or the board reads the latch on. A bring-up that started with
+                # the weight recorded off (e.g. from Stock) and found no latch on keeps it off,
+                # as before.
+                self.weight_enabled = True
             raise
         except asyncio.CancelledError:
             # E.g. daemon shutdown during the bring-up. Every WEIGHT OFF sent past the lock has
@@ -1006,32 +1054,29 @@ class MotorBridge:
         if self.mock_mode or self._controller is None:
             return
         if hasattr(self._controller, "send_raw") and callable(self._controller.send_raw):
+            send_raw = self._controller.send_raw
+
+            async def send(*args: Any, **kwargs: Any) -> None:
+                # Each write runs in a worker thread. If the caller (a bring-up holding
+                # _cmd_lock) is cancelled, wait for the write in flight to return, then stop:
+                # CancelledError ends the sequence, so no further query is sent.
+                await _finish_even_if_cancelled(_invoke_controller(send_raw, *args, **kwargs))
+
             try:
                 msg_1005 = bytes.fromhex("a5 3a 00 00 66 00 01 00 02 00 01 00")
-                await _invoke_controller(self._controller.send_raw, 0x0000, b"", destination=1)
-                await _invoke_controller(
-                    self._controller.send_raw, 0x1005, msg_1005, destination=9
-                )
-                await _invoke_controller(self._controller.send_raw, 0x0001, b"", destination=1)
+                await send(0x0000, b"", destination=1)
+                await send(0x1005, msg_1005, destination=9)
+                await send(0x0001, b"", destination=1)
                 await asyncio.sleep(0.05)
-                await _invoke_controller(self._controller.send_raw, 0x0001, b"", destination=1)
+                await send(0x0001, b"", destination=1)
                 await asyncio.sleep(0.05)
-                await _invoke_controller(self._controller.send_raw, 0x0002, b"", destination=1)
-                await _invoke_controller(self._controller.send_raw, 0x0002, b"", destination=1)
-                await _invoke_controller(
-                    self._controller.send_raw, 0x1026, struct.pack("<H", 9), destination=9
-                )
-                await _invoke_controller(
-                    self._controller.send_raw, 0x1026, struct.pack("<H", 2), destination=2
-                )
+                await send(0x0002, b"", destination=1)
+                await send(0x0002, b"", destination=1)
+                await send(0x1026, struct.pack("<H", 9), destination=9)
+                await send(0x1026, struct.pack("<H", 2), destination=2)
                 # Enable automatic Smart Handle / Bar discovery & link on nRF52 Bobble hub (router src=2 & dest=9)
                 for ble_dest in (2, 9):
-                    await _invoke_controller(
-                        self._controller.send_raw,
-                        MSG_BLE_CONTROL,
-                        bytes([1, 1, 1, 1, 1, 1]),
-                        destination=ble_dest,
-                    )
+                    await send(MSG_BLE_CONTROL, bytes([1, 1, 1, 1, 1, 1]), destination=ble_dest)
             except Exception as exc:
                 logger.debug("Arm sensor query skipped: %s", exc)
 
@@ -1295,8 +1340,13 @@ class MotorBridge:
         concurrent writes (its _write_lock), and a disengage waits for no reply, so it doesn't
         disturb the handshake. The bring-up waits for this write before releasing the lock, and
         a failure keeps it in FAULT. Bumping _off_epoch refuses enables queued before this.
+
+        It also ends a commanded engagement that the bring-up was going to disengage itself: the
+        weight was asked off, so a latch that still reads on after this is the guard's again
+        (as outside a bring-up), not left to the bring-up's own disengage after the handshake.
         """
         self._off_epoch += 1
+        self._bring_up_disengaging = False
         off = asyncio.ensure_future(self._disable_resistance_unlocked())
         self._bring_up_offs.append(off)
         # Shielded: if the caller gives up (e.g. a closed request), the write still completes
@@ -1360,6 +1410,13 @@ class MotorBridge:
                 "state": self.state,
             }
 
+    def _toggle_turns_off(self) -> bool:
+        """A toggle turns the weight off while it is on, and in FAULT (where enables are refused
+        anyway) while the board reads its latch on: a WEIGHT OFF whose write returned clears
+        weight_enabled, but that is no latch reading, so a second press must not be taken for an
+        engage request."""
+        return self.weight_enabled or (self.state == "FAULT" and self._hardware_reports_engaged())
+
     async def toggle_resistance(self, from_button: bool = False) -> bool:
         """Toggle weight ON/OFF and return resulting enabled state.
 
@@ -1371,16 +1428,16 @@ class MotorBridge:
         """
         if self._link_lost and not self.mock_mode:  # refuse now, don't queue behind a reconnect
             raise RuntimeError("Cannot toggle resistance: motor board link lost (reconnecting)")
-        if self.weight_enabled and self._can_preempt_bring_up():
+        if self._toggle_turns_off() and self._can_preempt_bring_up():
             # A toggle that turns the weight off is a WEIGHT OFF: don't queue it behind the
             # bring-up, where it would find the weight already off and engage it instead.
             await self._disengage_during_bring_up()
             return self.weight_enabled
-        if from_button and not self.weight_enabled:
+        if from_button and not self._toggle_turns_off():
             self._check_button_engage_allowed()
         epoch = self._off_epoch
         async with self._cmd_lock:
-            if self.weight_enabled:
+            if self._toggle_turns_off():
                 await self._disable_resistance_unlocked()
             else:
                 if from_button:
@@ -1823,10 +1880,12 @@ class MotorBridge:
         ctrl = self._controller
         tap = self._latch_tap_for(ctrl)
         try:
+            # The write runs in a worker thread: if the caller is cancelled, keep its lock until
+            # the write has returned. The confirmation wait below stays cancellable.
             if hasattr(ctrl, "disable_resistance") and callable(ctrl.disable_resistance):
-                await _invoke_controller(ctrl.disable_resistance)
+                await _finish_even_if_cancelled(_invoke_controller(ctrl.disable_resistance))
             elif hasattr(ctrl, "disable_power") and callable(ctrl.disable_power):
-                await _invoke_controller(ctrl.disable_power)
+                await _finish_even_if_cancelled(_invoke_controller(ctrl.disable_power))
         except Exception as exc:
             if self._motor_commands_allowed():
                 raise
@@ -1857,9 +1916,9 @@ class MotorBridge:
         return not self.mock_mode and not self._motor_commands_allowed()
 
     def _read_only_latch_off(self) -> bool:
-        """After a read-only bring-up or reconnect (no disengage could be sent): True only if the
-        board's own enable latch reads off in its newest telemetry sample. On, or no sample yet,
-        is not reported as off."""
+        """True only if the board's own enable latch reads off in its newest telemetry sample. On,
+        or no sample yet, is not reported as off. Used after a read-only bring-up or reconnect (no
+        disengage could be sent), and before a bring-up decides it needn't send one."""
         sample = getattr(self._controller, "telemetry", None)
         return getattr(sample, "device_enabled", None) is False
 
@@ -1901,7 +1960,14 @@ class MotorBridge:
                 last = sample
                 # No receipt time without the tap: the poll time is the closest bound we have.
                 polled = [(now, getattr(sample, "device_enabled", None))]
-            tapped = tap.drain() if tap is not None else []
+            # The baseline (`before`, read right after the write) says nothing about the write.
+            # swolectl stores a frame before it calls the tap, so the baseline's own callback can
+            # still arrive after the capture started: drop it.
+            tapped = (
+                [(t, latch) for t, latch, s in tap.drain() if before is None or s is not before]
+                if tap is not None
+                else []
+            )
             if tapped and not tap_live:
                 tap_live = True
                 # The frames polled so far can come again in this first tapped batch (swolectl
@@ -2016,7 +2082,18 @@ class MotorBridge:
         """
         now = time.monotonic()
         commanded_on = self.weight_enabled and self.state != "FAULT"
-        if not hw_enabled or commanded_on or self.mock_mode or self.state == "STOCK_MODE":
+        if (
+            not hw_enabled
+            or commanded_on
+            or self.mock_mode
+            or self.state == "STOCK_MODE"
+            # A bring-up that ends a commanded engagement (a re-init from ACTIVE_WEIGHT_ON) reads
+            # FAULT and sends its own disengage, which it confirms: until that is done, the latch
+            # it is turning off is not uncommanded. Any other time, including the rest of that
+            # bring-up and a bring-up that finds a latch on that nobody commanded, the guard
+            # watches the latch.
+            or self._bring_up_disengaging
+        ):
             self._uncommanded_latch_since = None
             return False
         if now - self._last_enable_cmd_ts < self.ENABLE_CMD_SETTLE_SEC:

@@ -1,6 +1,7 @@
 """Unit and integration tests for packages/tonal-daemon."""
 
 import asyncio
+import subprocess
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,6 +12,7 @@ import pytest
 from src.ble_handles import BLEHandleManager
 import src.main as daemon_main
 from src.mode_switcher import ModeSwitcher
+import src.mode_switcher as mode_switcher_mod
 from src.motor_bridge import (
     ANGLE_FOLDED,
     MSG_ARM_POSITION,
@@ -668,6 +670,881 @@ async def test_ble_start_during_disconnect_all_keeps_its_listeners(monkeypatch):
     assert sorted(started) == ["AA:AA", "AA:AA", "BB:BB", "BB:BB"]
     await manager.disconnect_all()
     assert all(t.done() for t in live)
+
+
+def _switcher_with_ble_listeners(monkeypatch, order: list):
+    """A ModeSwitcher on real-hardware paths with a fake motor bridge and a BLE manager whose
+    listeners take 0.2 s to unwind when cancelled. `order` records listener ends and
+    release_port() calls."""
+    cfg = make_test_config(mock_mode=False)
+    cfg["bluetooth"] = {"handle_left_mac": "AA:AA", "bar_control_mac": "BB:BB"}
+    ble = BLEHandleManager(cfg, lambda _: None, mock_mode=False)
+
+    async def listen(mac):
+        try:
+            while True:
+                await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.2)  # a BLE disconnect takes a while to unwind
+            order.append("listener stopped")
+            raise
+
+    monkeypatch.setattr(ble, "_connect_and_listen", listen)
+
+    async def release_port():
+        order.append("release_port")
+
+    motor = SimpleNamespace(
+        mock_mode=False,
+        weight_enabled=False,
+        disable_resistance=AsyncMock(),
+        release_port=release_port,
+        initialize=AsyncMock(),
+    )
+    return ModeSwitcher(motor, ble, "http://192.168.1.50:3000"), ble
+
+
+def _ok_subprocess() -> MagicMock:
+    proc = MagicMock()
+    proc.returncode = 0
+    proc.communicate = AsyncMock(return_value=(b"", b""))
+    return proc
+
+
+async def test_overlapping_switches_to_stock_both_wait_for_the_ble_teardown(monkeypatch):
+    """Two Switch to Stock requests at once run one after the other: neither releases the serial
+    port before the BLE listeners have stopped."""
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    await ble.start()
+    await asyncio.sleep(0)
+    proc = _ok_subprocess()
+    with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=proc)):
+        first = asyncio.ensure_future(switcher.switch_to_stock())
+        await asyncio.sleep(0)
+        second = asyncio.ensure_future(switcher.switch_to_stock())
+        results = await asyncio.gather(first, second)
+    assert [r["status"] for r in results] == ["success", "success"]
+    assert order == ["listener stopped", "listener stopped", "release_port", "release_port"]
+
+
+@pytest.mark.parametrize("first", ["custom", "custom_motor_fault", "stock"])
+async def test_crossing_stock_and_custom_switches_end_in_the_last_ones_state(monkeypatch, first):
+    """A Switch to Custom and a Switch to Stock that cross run one after the other, so the BLE
+    listeners end as the later request left them: running after Custom, stopped after Stock.
+    That includes a Custom switch whose motor re-init fails: it still restarts BLE and relaunches
+    the kiosk before it reports the fault, and only then does the Stock switch run."""
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    if first == "custom_motor_fault":
+        switcher.motor_bridge.initialize = AsyncMock(
+            side_effect=motor_bridge_mod.DisengageNotConfirmedError("not confirmed")
+        )
+        first = "custom"
+        expected = ["error", "success"]
+    else:
+        expected = ["success", "success"]
+    await ble.start()
+    await asyncio.sleep(0)
+    proc = _ok_subprocess()
+    switches = {"custom": switcher.switch_to_custom, "stock": switcher.switch_to_stock}
+    last = "stock" if first == "custom" else "custom"
+    try:
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=proc)), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=proc)
+        ):
+            a = asyncio.ensure_future(switches[first]())
+            await asyncio.sleep(0)
+            b = asyncio.ensure_future(switches[last]())
+            results = await asyncio.gather(a, b)
+        assert [r["status"] for r in results] == expected
+        live = [t for t in ble._tasks if not t.done()]
+        if last == "custom":
+            assert len(live) == 2 and sorted(ble._task_by_mac) == ["AA:AA", "BB:BB"]
+        else:
+            assert live == [] and ble._task_by_mac == {}
+            # Stock released the port only after both listeners had stopped.
+            assert order == ["listener stopped", "listener stopped", "release_port"]
+    finally:
+        await ble.disconnect_all()
+
+
+async def test_a_hung_su_command_times_out_and_the_next_switch_runs(monkeypatch):
+    """A switch holds the transition lock, so a hung su must not block every later switch: it is
+    killed after SU_COMMAND_TIMEOUT_SEC, the switch reports the error, and the next one runs."""
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    hung = _hung_subprocess()
+    with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=hung)):
+        res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=3.0)
+    assert res["status"] == "error" and "did not finish within" in res["message"]
+    hung.kill.assert_called_once()
+    assert hung.returncode == -9  # reaped
+    assert not switcher._transition_lock.locked()
+    with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())):
+        res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=3.0)
+    assert res["status"] == "success"
+
+
+async def _wait_for_as_in_python_3_8_6_to_3_11(aw, timeout):
+    """asyncio.wait_for() as from Python 3.8.6 until 3.12 (simplified): cancelled while the
+    awaited future has just completed, it returns that result instead of raising."""
+    loop = asyncio.get_running_loop()
+    fut = asyncio.ensure_future(aw)
+    waiter = loop.create_future()
+
+    def release(_fut=None):
+        if not waiter.done():
+            waiter.set_result(None)
+
+    handle = loop.call_later(timeout, release)
+    fut.add_done_callback(release)
+    try:
+        try:
+            await waiter
+        except asyncio.CancelledError:
+            if fut.done():
+                return fut.result()
+            fut.remove_done_callback(release)
+            fut.cancel()
+            await asyncio.wait({fut})
+            raise
+        if fut.done():
+            return fut.result()
+        fut.remove_done_callback(release)
+        fut.cancel()
+        await asyncio.wait({fut})
+        raise asyncio.TimeoutError()
+    finally:
+        handle.cancel()
+
+
+async def test_a_switch_cancelled_as_its_su_command_finishes_is_still_cancelled(monkeypatch):
+    """A Switch to Custom cancelled (e.g. daemon shutdown) in the same loop step as its Stock
+    teardown finishes stays cancelled: it doesn't go on to bring the motor up. Run with the
+    asyncio.wait_for() of Python 3.8.6 to 3.11, which returned the result then."""
+    monkeypatch.setattr(asyncio, "wait_for", _wait_for_as_in_python_3_8_6_to_3_11)
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    finish = asyncio.Event()
+
+    async def communicate():
+        await finish.wait()
+        return (b"", b"")
+
+    teardown = MagicMock()
+    teardown.returncode = 0
+    teardown.stdout, teardown.stderr = asyncio.StreamReader(), asyncio.StreamReader()
+    teardown.stdout.feed_eof()
+    teardown.stderr.feed_eof()
+    teardown.kill = MagicMock(side_effect=ProcessLookupError)  # it has exited
+    teardown.communicate = AsyncMock(side_effect=communicate)
+    try:
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=teardown)), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=_ok_subprocess())
+        ):
+            custom = asyncio.ensure_future(switcher.switch_to_custom())
+            assert await _wait_for(lambda: teardown.communicate.called)
+            await asyncio.sleep(0.02)  # waiting for the teardown
+            finish.set()  # the teardown finishes ...
+            custom.cancel()  # ... in the loop step the switch is cancelled
+            await asyncio.wait({custom}, timeout=5.0)
+        assert custom.cancelled()
+        switcher.motor_bridge.initialize.assert_not_awaited()
+        assert not switcher._transition_lock.locked()
+    finally:
+        await _let_cut_short_commands_finish(switcher)
+        await ble.disconnect_all()
+
+
+def _fake_proc(root, own_pid: int, holder: bool) -> int:
+    """A /proc tree: our own process and an idle one have the motor port open or nothing, a
+    third (the stock motor service) has it open if `holder`, and one has no fd dir (vanished).
+    Returns the third one's pid. The other pids are derived from `own_pid`, so they never collide
+    with it."""
+    import os as _os
+
+    def process(pid, links, cmdline=b""):
+        fd = root / str(pid) / "fd"
+        fd.mkdir(parents=True)
+        for i, target in enumerate(links):
+            _os.symlink(target, fd / str(i))
+        (root / str(pid) / "cmdline").write_bytes(cmdline)
+
+    service = own_pid + 2
+    process(own_pid, ["/dev/ttyACM0", "socket:[1]"])  # the daemon itself: never counted
+    process(own_pid + 1, ["/dev/null", "pipe:[2]"])
+    process(
+        service,
+        ["/dev/ttyACM0"] if holder else ["/dev/null"],
+        b"com.riptlabs.mcb.service --rewritten-arg\0--some-arg\0",
+    )
+    (root / str(own_pid + 3)).mkdir()  # exited while listed: no fd dir
+    (root / "self").mkdir()
+    return service
+
+
+def test_motor_port_holders_reads_the_fd_links(tmp_path):
+    """Holders are named by pid and the first word of their command line only (its arguments can
+    hold anything, and the result goes back in the HTTP error)."""
+    import os as _os
+
+    service = _fake_proc(tmp_path, _os.getpid(), holder=True)
+    assert mode_switcher_mod._motor_port_holders(["/dev/ttyACM0"], str(tmp_path), _os.getpid()) == [
+        f"{service} (com.riptlabs.mcb.service)"
+    ]
+    free = tmp_path / "free"
+    free.mkdir()
+    _fake_proc(free, _os.getpid(), holder=False)
+    assert mode_switcher_mod._motor_port_holders(["/dev/ttyACM0"], str(free), _os.getpid()) == []
+
+
+async def test_a_cut_short_command_is_tracked_until_its_pipes_close(tmp_path):
+    """A real subprocess: its direct child (as the su client) is killed and reaped at once, while
+    a background child it started (as the command Magisk runs) keeps the pipes open until the
+    test releases it. The cleanup returns while that child still waits; the recorded future
+    completes once it has exited."""
+    import shlex
+
+    release = tmp_path / "release"
+    proc = await asyncio.create_subprocess_shell(
+        "(while [ ! -e %s ]; do sleep 0.05; done) & exec sleep 100" % shlex.quote(str(release)),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    unfinished: list = []
+    cleanup = asyncio.ensure_future(
+        mode_switcher_mod._communicate_bounded(proc, "test command", 0.2, unfinished)
+    )
+    try:
+        # Returns on the killed client's exit, not on the pipes, which stay open until released.
+        await asyncio.wait({cleanup}, timeout=10.0)
+        assert cleanup.done()
+        with pytest.raises(mode_switcher_mod.SuCommandTimeout):
+            cleanup.result()
+        assert proc.returncode is not None
+        [(what, fut)] = unfinished
+        assert what == "test command" and not fut.done()  # the background child holds the pipes
+        release.touch()
+        await asyncio.wait_for(fut, 10.0)
+    finally:
+        release.touch()
+        await asyncio.wait({cleanup}, timeout=5.0)
+        if proc.returncode is None:
+            proc.kill()
+
+
+async def test_an_fd_link_that_cannot_be_read_leaves_the_motor_port_unchecked(
+    monkeypatch, tmp_path
+):
+    """An fd link that can't be read (EACCES) may be the stock motor service's: the check can't
+    tell, so the port counts as held."""
+    import errno as _errno
+    import os as _os
+
+    service = _fake_proc(tmp_path, _os.getpid(), holder=False)
+    real_readlink = _os.readlink
+
+    def readlink(path, *args, **kwargs):
+        if str(path).startswith(str(tmp_path / str(service))):
+            raise PermissionError(_errno.EACCES, "Permission denied", str(path))
+        return real_readlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(mode_switcher_mod.os, "readlink", readlink)
+    with pytest.raises(PermissionError):
+        mode_switcher_mod._motor_port_holders(["/dev/ttyACM0"], str(tmp_path), _os.getpid())
+    monkeypatch.setattr(mode_switcher_mod, "PROC_ROOT", str(tmp_path))
+    problem = await mode_switcher_mod._motor_port_still_held(["/dev/ttyACM0"])
+    assert problem is not None and "could not check whether it is free" in problem
+
+
+async def _let_cut_short_commands_finish(switcher, *procs) -> None:
+    """Test cleanup: the commands the killed su clients of `procs` started exit (both pipes at
+    EOF), and the switcher's pipe tasks for them complete, so none is left pending."""
+    for proc in procs:
+        proc.stdout.feed_eof()
+        proc.stderr.feed_eof()
+    futs = [fut for _what, fut in switcher._unfinished]
+    if futs:
+        await asyncio.wait(futs, timeout=1.0)
+
+
+@pytest.mark.parametrize("cut", ["timed_out", "cancelled", "cancelled_while_reaping"])
+async def test_a_stock_launch_cut_short_keeps_the_motor_port_closed_until_it_has_finished(
+    monkeypatch, cut
+):
+    """Killing a timed-out (or cancelled) Stock launch's su client doesn't stop the command it
+    started, which can still start Stock. A cancelled launch's su client is killed and reaped
+    before the switch ends too, also when the cancellation comes while a timed-out one is being
+    reaped. While that command still holds its pipes, Switch to Custom runs the teardown, BLE
+    and the kiosk as usual but leaves the motor port closed and says why. Once the command has
+    finished, the next Switch to Custom opens it."""
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    ble_start = AsyncMock(wraps=ble.start)
+    monkeypatch.setattr(ble, "start", ble_start)
+    launch = _hung_subprocess(
+        command_runs_on=True, exits_after=1.0 if cut == "cancelled_while_reaping" else 0.0
+    )
+    try:
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=launch)):
+            if cut == "timed_out":
+                res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=3.0)
+                assert res["status"] == "error" and "did not finish within" in res["message"]
+            else:
+                stock = asyncio.ensure_future(switcher.switch_to_stock())
+                if cut == "cancelled":
+                    assert await _wait_for(lambda: launch.communicate.called)
+                    await asyncio.sleep(0.02)  # waiting in communicate()
+                else:
+                    # Timed out: the su client is killed, and the switch waits for it to exit.
+                    assert await _wait_for(lambda: launch.kill.called)
+                    await asyncio.sleep(0.05)
+                    assert launch.returncode is None
+                stock.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await stock
+        launch.kill.assert_called_once()
+        assert launch.returncode == -9  # reaped before the switch ended
+        assert not switcher._transition_lock.locked()
+
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=_ok_subprocess())
+        ) as kiosk:
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=5.0)
+        assert res["status"] == "error"
+        assert "Stock app launch that was cut short is still running" in res["message"]
+        switcher.motor_bridge.initialize.assert_not_awaited()
+        assert ble_start.await_count == 1
+        assert kiosk.call_count == 1  # the kiosk is back on screen
+
+        launch.stdout.feed_eof()  # the command su started has exited
+        launch.stderr.feed_eof()
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=_ok_subprocess())
+        ):
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=5.0)
+        assert res["status"] == "success"
+        switcher.motor_bridge.initialize.assert_awaited_once()
+    finally:
+        await _let_cut_short_commands_finish(switcher, launch)
+        await ble.disconnect_all()
+
+
+async def test_a_stock_launch_cut_short_that_ends_during_the_teardown_still_keeps_the_port_closed(
+    monkeypatch,
+):
+    """The command of a Stock launch cut short has to be over before Switch to Custom's teardown
+    runs: if it ends during the teardown, its last step (`monkey`) may have started Stock again
+    after the teardown stopped it, so the motor port stays closed for this switch."""
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    launch = _hung_subprocess(command_runs_on=True)
+    try:
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=launch)):
+            res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=3.0)
+        assert res["status"] == "error"
+
+        teardown = _ok_subprocess()
+
+        async def teardown_runs():
+            launch.stdout.feed_eof()  # the stale launch ends while the teardown runs
+            launch.stderr.feed_eof()
+            await asyncio.sleep(0.05)
+            return (b"", b"")
+
+        teardown.communicate = AsyncMock(side_effect=teardown_runs)
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=teardown)), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=_ok_subprocess())
+        ):
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=5.0)
+        assert res["status"] == "error"
+        assert "Stock app launch that was cut short is still running" in res["message"]
+        switcher.motor_bridge.initialize.assert_not_awaited()
+    finally:
+        await _let_cut_short_commands_finish(switcher, launch)
+        await ble.disconnect_all()
+
+
+@pytest.mark.parametrize("port", ["free", "held", "check_fails", "teardown_runs_on"])
+async def test_a_hung_stock_teardown_does_not_stop_the_switch_to_custom(monkeypatch, tmp_path, port):
+    """A hung Stock teardown is killed after STOCK_TEARDOWN_TIMEOUT_SEC. If its command has
+    finished and no other process has the motor port open, the switch goes on as before. If one
+    does (the stock motor service), or that can't be checked, or the command the killed su
+    started is still running (Stock may not be stopped yet), the motor link is not opened, but
+    BLE and the kiosk still come back and the switch reports why."""
+    import os as _os
+
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(mode_switcher_mod, "STOCK_TEARDOWN_TIMEOUT_SEC", 0.3)
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    service = None
+    if port == "check_fails":
+        monkeypatch.setattr(mode_switcher_mod, "PROC_ROOT", str(tmp_path / "no-proc-here"))
+    else:
+        service = _fake_proc(tmp_path, _os.getpid(), holder=(port == "held"))
+        monkeypatch.setattr(mode_switcher_mod, "PROC_ROOT", str(tmp_path))
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    ble_start = AsyncMock(wraps=ble.start)
+    monkeypatch.setattr(ble, "start", ble_start)
+    hung = _hung_subprocess(command_runs_on=(port == "teardown_runs_on"))
+    try:
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=hung)), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=_ok_subprocess())
+        ) as launch:
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=5.0)
+        hung.kill.assert_called_once()
+        assert ble_start.await_count == 1
+        assert launch.call_count == 1  # the kiosk is back on screen either way
+        if port == "free":
+            assert res["status"] == "success"
+            switcher.motor_bridge.initialize.assert_awaited_once()
+            return
+        assert res["status"] == "error"
+        switcher.motor_bridge.initialize.assert_not_awaited()
+        if port == "held":
+            assert f"still held by pid {service} (com.riptlabs.mcb.service)" in res["message"]
+        elif port == "teardown_runs_on":
+            assert "Stock app teardown that was cut short is still running" in res["message"]
+        else:
+            assert "could not check whether it is free" in res["message"]
+    finally:
+        await _let_cut_short_commands_finish(switcher, hung)
+        await ble.disconnect_all()
+
+
+@pytest.mark.parametrize("cut", ["teardown", "kiosk_launch"])
+async def test_a_custom_switch_command_cut_short_holds_the_switch_to_stock_until_it_has_finished(
+    monkeypatch, cut
+):
+    """A Stock teardown or kiosk launch of a Switch to Custom that was cut short can still run
+    after it: a late `am force-stop` would stop the Stock app a later Switch to Stock launched, a
+    late `am start` would bring the kiosk over it. While that command still holds its pipes,
+    Switch to Stock turns the weight off, then stops with an error before BLE or the motor port
+    is released and without launching Stock. Once it has finished, the next one goes through."""
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(mode_switcher_mod, "STOCK_TEARDOWN_TIMEOUT_SEC", 0.3)
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    hung = _hung_subprocess(command_runs_on=True)
+    teardown = hung if cut == "teardown" else _ok_subprocess()
+    kiosk = hung if cut == "kiosk_launch" else _ok_subprocess()
+    try:
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=teardown)), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=kiosk)
+        ):
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=5.0)
+        assert res["status"] == "error"
+        hung.kill.assert_called_once()
+        assert len([t for t in ble._tasks if not t.done()]) == 2
+
+        switcher.motor_bridge.disable_resistance.reset_mock()
+        with patch(
+            "asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())
+        ) as stock_launch:
+            res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=3.0)
+        assert res["status"] == "error"
+        what = "Stock app teardown" if cut == "teardown" else "kiosk launch"
+        assert f"the {what} that was cut short is still running" in res["message"]
+        # The weight is off: zeroed first, and again after the wait.
+        assert switcher.motor_bridge.disable_resistance.await_count == 2
+        stock_launch.assert_not_called()
+        assert "release_port" not in order
+        assert len([t for t in ble._tasks if not t.done()]) == 2  # BLE is still up
+
+        hung.stdout.feed_eof()  # the command su started has exited
+        hung.stderr.feed_eof()
+        with patch(
+            "asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())
+        ) as stock_launch:
+            res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=3.0)
+        assert res["status"] == "success"
+        assert stock_launch.call_count == 1
+        assert order[-1] == "release_port"
+    finally:
+        await _let_cut_short_commands_finish(switcher, hung)
+        await ble.disconnect_all()
+
+
+async def test_a_switch_to_stock_that_waited_for_an_earlier_command_zeroes_the_weight_again(
+    monkeypatch,
+):
+    """Switch to Stock waits for a cut-short command after it has zeroed the weight, while the
+    kiosk is still up, so the weight could be turned on meanwhile. When the command finishes
+    during the wait, the weight is zeroed again before BLE and the motor port are released."""
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(mode_switcher_mod, "STOCK_TEARDOWN_TIMEOUT_SEC", 0.3)
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    hung = _hung_subprocess(command_runs_on=True)
+    try:
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=hung)), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=_ok_subprocess())
+        ):
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=5.0)
+        assert res["status"] == "error"  # the teardown is still running
+
+        monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 3.0)
+        switcher.motor_bridge.disable_resistance = AsyncMock(
+            side_effect=lambda: order.append("weight off")
+        )
+
+        def teardown_finishes():
+            order.append("teardown finished")
+            hung.stdout.feed_eof()
+            hung.stderr.feed_eof()
+
+        asyncio.get_running_loop().call_later(0.2, teardown_finishes)
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())):
+            res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=5.0)
+        assert res["status"] == "success"
+        assert order == [
+            "weight off",
+            "teardown finished",
+            "weight off",
+            "listener stopped",
+            "listener stopped",
+            "release_port",
+        ]
+    finally:
+        await _let_cut_short_commands_finish(switcher, hung)
+        await ble.disconnect_all()
+
+
+@pytest.mark.parametrize("second_off", ["works", "fails"])
+async def test_a_switch_to_stock_refused_after_its_wait_turns_the_weight_off_again_first(
+    monkeypatch, second_off
+):
+    """The weight can be turned on while Switch to Stock waits for a cut-short command (the kiosk
+    is still up). If the command is still running at the end of the wait, the switch zeroes the
+    weight again before it refuses, so its "turned the weight off" holds. If that disengage fails
+    with the weight on, it reports that failure instead, and never says the weight is off."""
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(mode_switcher_mod, "STOCK_TEARDOWN_TIMEOUT_SEC", 0.3)
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    motor = switcher.motor_bridge
+    hung = _hung_subprocess(command_runs_on=True)
+    try:
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=hung)), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=_ok_subprocess())
+        ):
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=5.0)
+        assert res["status"] == "error"  # the teardown is still running
+
+        monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.5)
+        offs = [0]
+
+        async def disable_resistance():
+            offs[0] += 1
+            if offs[0] == 2 and second_off == "fails":
+                order.append("weight off failed")
+                raise RuntimeError("disengage write failed")
+            motor.weight_enabled = False
+            order.append("weight off")
+
+        motor.disable_resistance = disable_resistance
+
+        def weight_on():  # e.g. an enable from the kiosk during the wait
+            motor.weight_enabled = True
+            order.append("weight on")
+
+        asyncio.get_running_loop().call_later(0.2, weight_on)
+        with patch(
+            "asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())
+        ) as stock_launch:
+            res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=5.0)
+        assert res["status"] == "error"
+        stock_launch.assert_not_called()
+        assert "release_port" not in order
+        if second_off == "works":
+            assert order == ["weight off", "weight on", "weight off"]
+            assert "still running" in res["message"]
+            assert "stopped before releasing anything" in res["message"]
+            assert motor.weight_enabled is False
+        else:
+            assert order == ["weight off", "weight on", "weight off failed"]
+            assert "disengage write failed" in res["message"]
+            assert "weight off" not in res["message"]
+    finally:
+        await _let_cut_short_commands_finish(switcher, hung)
+        await ble.disconnect_all()
+
+
+@pytest.mark.parametrize(
+    "off", ["works", "latch_stays_on", "fails", "fails_with_the_latch_on_unrecorded"]
+)
+async def test_a_custom_switch_that_leaves_the_port_closed_turns_a_live_controllers_weight_off(
+    monkeypatch, off
+):
+    """Switch to Custom while already in Custom, with the weight on: if this switch leaves the
+    motor port closed (here a Stock teardown cut short still runs), there is no re-init and so
+    none of its disengage, and the controller already open stays live. The switch sends it a
+    WEIGHT OFF instead, and says the board hasn't confirmed it, or that its latest reading still
+    shows the weight on (the write returned, the latch didn't drop). If the write fails, it says
+    the weight may be on, also when only the board's latch reads on (it latched on by itself
+    while the daemon recorded the weight off)."""
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(mode_switcher_mod, "STOCK_TEARDOWN_TIMEOUT_SEC", 0.3)
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    if off == "fails_with_the_latch_on_unrecorded":
+        monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+        log: list = []
+        ctrl = LinkFakeController("ctrl", log)
+        bridge = MotorBridge(
+            make_test_config(mock_mode=False, watchdog_timeout_sec=60.0), controller=ctrl
+        )
+        await bridge.initialize()
+        ctrl._new_sample(device_enabled=True)  # the board latched on by itself
+    else:
+        bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "weight_on")
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)  # only the switch acts
+    if off == "latch_stays_on":
+        ctrl.disable_takes_effect = False
+    elif off != "works":
+
+        def disable_eio():
+            ctrl._write("disable_resistance")
+            raise OSError(5, "write failed: [Errno 5] I/O error")
+
+        ctrl.disable_resistance = disable_eio
+    ble = BLEHandleManager(make_test_config(mock_mode=False), lambda _: None, mock_mode=True)
+    switcher = ModeSwitcher(bridge, ble, "http://192.168.1.50:3000")
+    hung = _hung_subprocess(command_runs_on=True)
+    try:
+        mark = len(log)
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=hung)), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=_ok_subprocess())
+        ):
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=5.0)
+        assert res["status"] == "error"
+        assert "Stock app teardown that was cut short is still running" in res["message"]
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"]
+        if off == "works":
+            assert bridge.weight_enabled is False
+            assert ctrl.telemetry.device_enabled is False
+            assert "may be on" not in res["message"]
+            assert "WEIGHT OFF was sent but not yet confirmed by the board" in res["message"]
+        elif off == "latch_stays_on":
+            assert ctrl.telemetry.device_enabled is True
+            assert (
+                "not yet confirmed (the board's latest reading still shows the weight on)"
+                in res["message"]
+            )
+        else:
+            assert bridge.state == "FAULT"
+            assert bridge.weight_enabled is (off == "fails")
+            assert "WEIGHT OFF failed too" in res["message"]
+            assert "the weight may be on" in res["message"]
+    finally:
+        await _let_cut_short_commands_finish(switcher, hung)
+        await _stop_loop(bridge)
+
+
+@pytest.mark.parametrize("board", ["latch_drops", "latch_stays_on"])
+async def test_a_switch_to_stock_refused_for_an_earlier_command_says_only_what_it_knows(
+    monkeypatch, board
+):
+    """Switch to Stock refused because an earlier command is still running has sent WEIGHT OFF,
+    but a returned write is no proof the board disengaged and it waits for no reading after it:
+    the error says WEIGHT OFF was sent and not confirmed, or that the board's latest reading
+    still shows the weight on, and never that the weight is off."""
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "weight_on")
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)  # only the switch acts
+    if board == "latch_stays_on":
+        ctrl.disable_takes_effect = False
+    ble = MagicMock()
+    ble.disconnect_all = AsyncMock()
+    switcher = ModeSwitcher(bridge, ble, "http://192.168.1.50:3000")
+    # A cut-short teardown, still running.
+    teardown_runs = asyncio.get_running_loop().create_future()
+    switcher._unfinished.append((mode_switcher_mod.STOCK_TEARDOWN, teardown_runs))
+    try:
+        mark = len(log)
+        with patch(
+            "asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())
+        ) as stock_launch:
+            res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=5.0)
+        assert res["status"] == "error"
+        assert "Stock app teardown that was cut short is still running" in res["message"]
+        stock_launch.assert_not_called()
+        ble.disconnect_all.assert_not_awaited()
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance", "disable_resistance"]
+        assert "turning the weight off" not in res["message"]
+        assert "weight is off" not in res["message"]
+        if board == "latch_stays_on":
+            assert (
+                "not yet confirmed (the board's latest reading still shows the weight on)"
+                in res["message"]
+            )
+        else:
+            assert "WEIGHT OFF was sent but not yet confirmed by the board" in res["message"]
+    finally:
+        teardown_runs.set_result(None)
+        await _stop_loop(bridge)
+
+
+async def test_a_switch_to_stock_refused_after_a_weight_off_that_failed_says_it_was_not_sent(
+    monkeypatch,
+):
+    """A WEIGHT OFF that fails while the weight is recorded off (e.g. the link is lost) lets
+    Switch to Stock go on. If it then stops for an earlier command still running, its error says
+    the WEIGHT OFF could not be sent, not that it was."""
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    motor = switcher.motor_bridge
+    motor._controller = object()  # a motor link is still open (here: lost)
+    motor.disable_resistance = AsyncMock(
+        side_effect=RuntimeError("Motor board link lost: cannot send disengage")
+    )
+    # A cut-short teardown, still running.
+    teardown_runs = asyncio.get_running_loop().create_future()
+    switcher._unfinished.append((mode_switcher_mod.STOCK_TEARDOWN, teardown_runs))
+    try:
+        with patch(
+            "asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())
+        ) as stock_launch:
+            res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=5.0)
+        assert res["status"] == "error"
+        assert "still running" in res["message"]
+        stock_launch.assert_not_called()
+        assert "WEIGHT OFF could not be sent (Motor board link lost" in res["message"]
+        assert "was sent" not in res["message"]
+    finally:
+        teardown_runs.set_result(None)
+        await ble.disconnect_all()
+
+
+async def test_switch_to_stock_stops_when_its_weight_off_fails_and_the_board_reads_the_latch_on(
+    monkeypatch,
+):
+    """Switch to Stock goes on past a failed WEIGHT OFF only while the weight is off. The daemon's
+    record (weight_enabled) misses a latch the board set by itself: with the write failed (FAULT)
+    and the board's newest sample reading on, the switch stops before BLE or the motor port is
+    released, and the error doesn't say the weight is off."""
+    monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+    log: list = []
+    ctrl = LinkFakeController("ctrl", log)
+    bridge = MotorBridge(make_test_config(mock_mode=False, watchdog_timeout_sec=60.0), controller=ctrl)
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)  # only the switch acts
+    await bridge.initialize()
+    ble = MagicMock()
+    ble.disconnect_all = AsyncMock()
+    switcher = ModeSwitcher(bridge, ble, "http://192.168.1.50:3000")
+    try:
+        assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+        ctrl._new_sample(device_enabled=True)  # the board latched on by itself
+
+        def disable_eio():
+            ctrl._write("disable_resistance")
+            raise OSError(5, "write failed: [Errno 5] I/O error")
+
+        ctrl.disable_resistance = disable_eio
+        with patch(
+            "asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())
+        ) as stock_launch:
+            res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=5.0)
+        assert res["status"] == "error"
+        assert "weight off" not in res["message"]
+        stock_launch.assert_not_called()
+        ble.disconnect_all.assert_not_awaited()
+        assert bridge._controller is ctrl and bridge.state == "FAULT"  # the port is still ours
+    finally:
+        await _stop_loop(bridge)
+
+
+@pytest.mark.parametrize("latch", ["off", "on"])
+async def test_a_custom_switch_that_leaves_the_port_closed_sends_nothing_on_a_read_only_link(
+    monkeypatch, latch
+):
+    """On a read-only link (swolectl refuses every motor command, disable included) the
+    port-closed path of Switch to Custom sends no WEIGHT OFF, as the automatic cutoffs don't: it
+    would only be refused and put an idle bridge in FAULT. If the board reads its latch on, the
+    error says the weight may be on, also while the bridge still records it idle and off."""
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(mode_switcher_mod, "STOCK_TEARDOWN_TIMEOUT_SEC", 0.3)
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+    log: list = []
+    ctrl = LinkFakeController("ctrl", log)
+    cfg = make_test_config(mock_mode=False, watchdog_timeout_sec=60.0)
+    cfg["safety"]["allow_motor_commands"] = False
+    refused: list = []
+
+    def disable_refused():
+        refused.append("disable_resistance")
+        raise RuntimeError("motor commands are disabled by SafetyPolicy")
+
+    ctrl.disable_resistance = disable_refused
+    bridge = MotorBridge(cfg, controller=ctrl)
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)  # only the switch acts
+    await bridge.initialize()
+    ble = BLEHandleManager(make_test_config(mock_mode=False), lambda _: None, mock_mode=True)
+    switcher = ModeSwitcher(bridge, ble, "http://192.168.1.50:3000")
+    hung = _hung_subprocess(command_runs_on=True)
+    try:
+        assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+        refused.clear()  # the startup bring-up's own attempt
+        if latch == "on":
+            ctrl._new_sample(device_enabled=True)  # the board latched on by itself
+        with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=hung)), patch(
+            "asyncio.create_subprocess_exec", AsyncMock(return_value=_ok_subprocess())
+        ):
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=5.0)
+        assert res["status"] == "error"
+        assert "Stock app teardown that was cut short is still running" in res["message"]
+        assert refused == []
+        assert bridge.state == "IDLE_WEIGHT_OFF"
+        assert ("the weight may be on" in res["message"]) is (latch == "on")
+    finally:
+        await _let_cut_short_commands_finish(switcher, hung)
+        await _stop_loop(bridge)
+
+
+@pytest.mark.parametrize("cut", ["kiosk_launch", "stock_launch"])
+async def test_a_command_cut_short_holds_only_the_switch_it_could_undo(monkeypatch, cut):
+    """A kiosk launch cut short can't take the motor port, so the next Switch to Custom still
+    brings the motor up. A Stock launch cut short only starts Stock, so the next Switch to Stock
+    still goes through."""
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
+    monkeypatch.setattr(mode_switcher_mod, "UNFINISHED_COMMAND_WAIT_SEC", 0.2)
+    order: list = []
+    switcher, ble = _switcher_with_ble_listeners(monkeypatch, order)
+    hung = _hung_subprocess(command_runs_on=True)
+    again = switcher.switch_to_custom if cut == "kiosk_launch" else switcher.switch_to_stock
+    try:
+        if cut == "kiosk_launch":
+            with patch(
+                "asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())
+            ), patch("asyncio.create_subprocess_exec", AsyncMock(return_value=hung)):
+                res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=5.0)
+        else:
+            with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=hung)):
+                res = await asyncio.wait_for(switcher.switch_to_stock(), timeout=3.0)
+        assert res["status"] == "error" and "did not finish within" in res["message"]
+        assert len(switcher._unfinished) == 1  # tracked, still running
+
+        with patch(
+            "asyncio.create_subprocess_shell", AsyncMock(return_value=_ok_subprocess())
+        ), patch("asyncio.create_subprocess_exec", AsyncMock(return_value=_ok_subprocess())):
+            res = await asyncio.wait_for(again(), timeout=5.0)
+        assert res["status"] == "success"
+        if cut == "kiosk_launch":
+            assert switcher.motor_bridge.initialize.await_count == 2
+    finally:
+        await _let_cut_short_commands_finish(switcher, hung)
+        await ble.disconnect_all()
 
 
 @pytest.mark.asyncio
@@ -1972,7 +2849,8 @@ def _scripted_latch_wait(monkeypatch, script):
     that sleep: ("at", t) moves the clock to t, ("off",) / ("on",) delivers one motor telemetry
     frame with that latch at the current clock. ("stored", "off") only stores the frame in
     `telemetry`, and ("tap",) then calls the tap for it, like swolectl's _handle() does in two
-    steps. A sleep with no entry advances the clock 20 ms.
+    steps. A sleep with no entry advances the clock 20 ms. "baseline": "off" stores a frame in
+    `telemetry` before the wait and passes it as the sample read right after the write.
     Returns the coroutine; the clock starts at 0.0.
     """
     clock = [0.0]
@@ -1980,6 +2858,9 @@ def _scripted_latch_wait(monkeypatch, script):
         motor_bridge_mod, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time)
     )
     ctrl = SimpleNamespace(telemetry=None)
+    baseline = None
+    if "baseline" in script:
+        baseline = ctrl.telemetry = SimpleNamespace(device_enabled=(script["baseline"] == "on"))
     tap = motor_bridge_mod._LatchSampleTap(ctrl)
     tap.start()
 
@@ -2010,7 +2891,7 @@ def _scripted_latch_wait(monkeypatch, script):
     run(script.get("before", []))
     monkeypatch.setattr(motor_bridge_mod.asyncio, "sleep", fake_sleep)
     bridge = MotorBridge(make_test_config(mock_mode=False, watchdog_timeout_sec=60.0))
-    return bridge._wait_for_board_resistance_off(ctrl, None, tap), clock
+    return bridge._wait_for_board_resistance_off(ctrl, baseline, tap), clock
 
 
 async def test_settle_window_is_measured_from_frame_receipt_times(monkeypatch):
@@ -2043,6 +2924,24 @@ async def test_settle_window_does_not_count_a_polled_frame_again_when_the_tap_ta
             "before": [("stored", "off")],
             # Then the tap gets frame 1, and off frame 2 arrives 0.3 s later. Telemetry stops.
             0: [("tap",), ("at", 0.3), ("off",)],
+        },
+    )
+    with pytest.raises(RuntimeError, match="did not report resistance off"):
+        await wait
+
+
+async def test_settle_window_does_not_count_the_baseline_frame_when_its_callback_comes_late(
+    monkeypatch,
+):
+    """The frame read from `telemetry` right after the write is the baseline: it says nothing
+    about the write. swolectl stores a frame before it calls the tap, so the baseline's callback
+    can arrive after the capture started. It must not count: two fresh off frames 0.26 s apart
+    are not three samples, and with telemetry stopping after them there is no confirmation."""
+    wait, _clock = _scripted_latch_wait(
+        monkeypatch,
+        {
+            "baseline": "off",  # stored before the capture started, its callback still pending
+            0: [("tap",), ("at", 0.1), ("off",), ("at", 0.36), ("off",)],
         },
     )
     with pytest.raises(RuntimeError, match="did not report resistance off"):
@@ -2921,7 +3820,13 @@ async def test_reinit_from_fault_stays_in_fault_unless_board_reports_off(monkeyp
             ctrl.disable_resistance = disable_eio
         else:
             ctrl.disable_takes_effect = False
-            ctrl.sends_samples = False  # nothing new arrives after the disengage
+            # The stream stops, and the last sample it left says off: a retained sample, not
+            # the board's answer to the disengage. The re-init must not accept it.
+            with ctrl._sample_lock:
+                ctrl.sends_samples = False
+                ctrl.telemetry = SimpleNamespace(
+                    **dict(vars(ctrl.telemetry), device_enabled=False, applied_resistance_lb=0.0)
+                )
         mark = len(log)
         with pytest.raises((OSError, RuntimeError)):
             await bridge.initialize()
@@ -2943,11 +3848,46 @@ async def test_reinit_from_fault_stays_in_fault_unless_board_reports_off(monkeyp
         await _stop_loop(bridge)
 
 
+def _hung_subprocess(command_runs_on: bool = False, exits_after: float = 0.0) -> MagicMock:
+    """A subprocess whose communicate() never returns (e.g. a hung su), until it is killed.
+    Killed, it exits at once, or `exits_after` seconds later.
+
+    Its stdout/stderr are real stream readers. They are at EOF unless `command_runs_on`: then
+    the command su started still holds them after the su client is killed (as with Magisk) until
+    the test calls feed_eof() on both."""
+    proc = MagicMock()
+    proc.returncode = None
+    proc.stdout, proc.stderr = asyncio.StreamReader(), asyncio.StreamReader()
+
+    def exited():
+        proc.returncode = -9
+
+    def kill():
+        if exits_after:
+            asyncio.get_running_loop().call_later(exits_after, exited)
+        else:
+            exited()
+
+    proc.kill = MagicMock(side_effect=kill)
+    if not command_runs_on:
+        proc.stdout.feed_eof()
+        proc.stderr.feed_eof()
+
+    async def hang():
+        await asyncio.sleep(3600)
+
+    proc.communicate = AsyncMock(side_effect=hang)
+    proc.wait = AsyncMock(return_value=-9)
+    return proc
+
+
 def _kiosk_launch_mock(launch: str) -> AsyncMock:
-    """create_subprocess_exec for the kiosk relaunch: it works ("ok"), exits 1 ("exit_1"), or
-    can't be spawned at all ("raises")."""
+    """create_subprocess_exec for the kiosk relaunch: it works ("ok"), exits 1 ("exit_1"), can't
+    be spawned at all ("raises"), or never finishes ("hangs"; patch SU_COMMAND_TIMEOUT_SEC)."""
     if launch == "raises":
         return AsyncMock(side_effect=FileNotFoundError(2, "No such file or directory", "su"))
+    if launch == "hangs":
+        return AsyncMock(return_value=_hung_subprocess())
     launch_proc = MagicMock()
     launch_proc.returncode = 0 if launch == "ok" else 1
     launch_proc.communicate = AsyncMock(return_value=(b"", b"Error: Activity not started"))
@@ -2962,12 +3902,15 @@ def _assert_relaunch_reported(message: str, launch: str) -> None:
         assert "kiosk relaunch failed" in message
         if launch == "exit_1":
             assert "Activity not started" in message
+        elif launch == "hangs":
+            assert "did not finish within" in message
         else:
             assert "No such file or directory" in message
 
 
-@pytest.mark.parametrize("launch", ["ok", "exit_1", "raises"])
+@pytest.mark.parametrize("launch", ["ok", "exit_1", "raises", "hangs"])
 async def test_switch_to_custom_from_fault_reports_the_failed_disengage(monkeypatch, launch):
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
     bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "disengage_failed")
     ctrl.disable_takes_effect = False
     ble = BLEHandleManager(make_test_config(mock_mode=False), lambda _: None, mock_mode=True)
@@ -2979,7 +3922,8 @@ async def test_switch_to_custom_from_fault_reports_the_failed_disengage(monkeypa
         with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=proc)), patch(
             "asyncio.create_subprocess_exec", _kiosk_launch_mock(launch)
         ) as launch_exec:
-            res = await switcher.switch_to_custom()
+            # Bounded, so a hung relaunch fails the test instead of waiting an hour.
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=10.0)
         assert res["status"] == "error"  # route_mode_custom answers 500 with this message
         assert "resistance off" in res["message"]
         assert launch_exec.call_count == 1  # the kiosk is still put back on screen
@@ -2990,13 +3934,14 @@ async def test_switch_to_custom_from_fault_reports_the_failed_disengage(monkeypa
         await _stop_loop(bridge)
 
 
-@pytest.mark.parametrize("launch", ["ok", "exit_1", "raises"])
+@pytest.mark.parametrize("launch", ["ok", "exit_1", "raises", "hangs"])
 async def test_switch_to_custom_finishes_the_handoff_when_the_link_is_lost_during_bring_up(
     monkeypatch, launch
 ):
     """Stock is already stopped when initialize() runs. If the motor link is lost during that
     bring-up (FAULT, the telemetry loop reconnects with a disengage first), BLE still starts and
     the kiosk is still relaunched before the error is reported."""
+    monkeypatch.setattr(mode_switcher_mod, "SU_COMMAND_TIMEOUT_SEC", 0.2)
     monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
     log: list = []
     ctrl = LinkFakeController("ctrl", log)
@@ -3018,7 +3963,8 @@ async def test_switch_to_custom_finishes_the_handoff_when_the_link_is_lost_durin
         with patch("asyncio.create_subprocess_shell", AsyncMock(return_value=proc)), patch(
             "asyncio.create_subprocess_exec", _kiosk_launch_mock(launch)
         ) as launch_exec:
-            res = await switcher.switch_to_custom()
+            # Bounded, so a hung relaunch fails the test instead of waiting an hour.
+            res = await asyncio.wait_for(switcher.switch_to_custom(), timeout=10.0)
         assert res["status"] == "error"
         assert "link lost during bring-up" in res["message"]
         assert ble.start.await_count == 1
@@ -3026,6 +3972,50 @@ async def test_switch_to_custom_finishes_the_handoff_when_the_link_is_lost_durin
         _assert_relaunch_reported(res["message"], launch)
         assert bridge.state == "FAULT"
         assert bridge._link_lost is True  # left to the reconnect
+    finally:
+        await _stop_loop(bridge)
+
+
+@pytest.mark.parametrize("link", ["writable", "read_only_latch_on", "read_only_no_sample"])
+async def test_idle_reinit_checks_the_boards_latch_before_skipping_the_disengage(
+    monkeypatch, link
+):
+    """IDLE_WEIGHT_OFF with weight_enabled False is the daemon's own record; the board can still
+    report its latch on (e.g. a handle button the firmware handled). A re-init then disengages
+    and confirms first on a writable link. A read-only link, which can't send one, stays in
+    FAULT with DisengageNotConfirmedError when the latch reads on or there is no sample."""
+    monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+    monkeypatch.setattr(motor_bridge_mod, "LINK_DISENGAGE_CONFIRM_SEC", 0.5)
+    log: list = []
+    ctrl = LinkFakeController("ctrl", log)
+    cfg = make_test_config(mock_mode=False, watchdog_timeout_sec=60.0)
+    if link != "writable":
+        def refused():
+            raise RuntimeError("motor commands are disabled by SafetyPolicy")
+
+        ctrl.disable_resistance = refused
+        cfg["safety"]["allow_motor_commands"] = False
+    bridge = MotorBridge(cfg, controller=ctrl)
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)  # only the re-init acts
+    await bridge.initialize()
+    try:
+        assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+        if link == "read_only_no_sample":
+            with ctrl._sample_lock:
+                ctrl.sends_samples = False
+                ctrl.telemetry = None
+        else:
+            ctrl._new_sample(device_enabled=True)  # the board latched on by itself
+        mark = len(log)
+        if link == "writable":
+            await bridge.initialize()
+            assert _motor_writes(log, "ctrl", mark)[:1] == ["disable_resistance"]
+            assert ctrl.telemetry.device_enabled is False
+            assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+            return
+        with pytest.raises(motor_bridge_mod.DisengageNotConfirmedError, match="read-only"):
+            await bridge.initialize()
+        assert bridge.state == "FAULT" and bridge.weight_enabled is True
     finally:
         await _stop_loop(bridge)
 
@@ -3235,6 +4225,491 @@ async def test_reinit_whose_confirmation_failed_stays_in_fault_while_a_weight_of
         await _stop_loop(bridge)
 
 
+async def test_latch_on_during_an_idle_reinit_is_disengaged_by_the_guard(monkeypatch):
+    """A re-init of an idle link whose latch reads off sends no disengage of its own. If the board
+    latches on during its handshake (e.g. a handle button the firmware handles), the
+    uncommanded-engage guard must not wait for the bring-up to end: it disengages within its
+    grace time, as outside a bring-up."""
+    monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+    log: list = []
+    ctrl = LinkFakeController("ctrl", log)
+    bridge = MotorBridge(make_test_config(mock_mode=False, watchdog_timeout_sec=60.0), controller=ctrl)
+    await bridge.initialize()
+    real_bring_up = ctrl.bring_up
+
+    def bring_up_while_the_latch_comes_on():
+        real_bring_up()
+        ctrl._new_sample(device_enabled=True)
+        time.sleep(2.0)  # swolectl's handshake steps can wait up to 3 s each
+
+    ctrl.bring_up = bring_up_while_the_latch_comes_on
+    events: list = []
+    bridge.register_telemetry_callback(lambda ev: events.append(ev))
+    try:
+        assert bridge.state == "IDLE_WEIGHT_OFF" and ctrl.telemetry.device_enabled is False
+        mark = len(log)
+        init = asyncio.ensure_future(bridge.initialize())
+        assert await _wait_for(
+            lambda: "disable_resistance" in _motor_writes(log, "ctrl", mark), timeout=1.5
+        ), "the guard waited for the bring-up"
+        assert not init.done()  # still in the handshake
+        assert any(e.get("reason") == "UNCOMMANDED_HARDWARE_ENGAGE" for e in events)
+        await init
+        assert ctrl.telemetry.device_enabled is False
+        assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+    finally:
+        await _stop_loop(bridge)
+
+
+async def test_guard_is_back_on_after_a_possibly_on_bring_up_whose_handshake_failed(monkeypatch):
+    """A bring-up that may find the weight on leaves the latch to its own disengage. If its
+    handshake fails before that disengage is sent, the guard must not stay stood down: in FAULT
+    it disengages the latch that still reads on."""
+    bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "weight_on")
+    bridge._last_enable_cmd_ts = 0.0  # the enable was long ago: no settle time hides the guard
+
+    def handshake_fails():
+        raise RuntimeError("bring-up handshake timed out")
+
+    ctrl.bring_up = handshake_fails
+    events: list = []
+    bridge.register_telemetry_callback(lambda ev: events.append(ev))
+    try:
+        mark = len(log)
+        with pytest.raises(RuntimeError, match="handshake timed out"):
+            await bridge.initialize()
+        assert bridge.state == "FAULT" and ctrl.telemetry.device_enabled is True
+        bridge.update_heartbeat()
+        assert await _wait_for(
+            lambda: "disable_resistance" in _motor_writes(log, "ctrl", mark), timeout=3.0
+        ), "the guard stayed stood down after the failed bring-up"
+        assert any(e.get("reason") == "UNCOMMANDED_HARDWARE_ENGAGE" for e in events)
+    finally:
+        await _stop_loop(bridge)
+
+
+async def test_guard_watches_the_arm_queries_after_a_confirmed_bring_up_disengage(monkeypatch):
+    """Once a possibly-on bring-up has confirmed its disengage, the latch is the guard's again for
+    the rest of the bring-up: a latch that comes on during the arm-sensor queries is disengaged
+    before the bring-up ends."""
+    bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "weight_on")
+    bridge._last_enable_cmd_ts = 0.0
+    calls = [0]
+
+    def slow_send_raw(*_args, **_kwargs):  # the first arm query: the board latches on meanwhile
+        calls[0] += 1
+        if calls[0] == 1:
+            ctrl._new_sample(device_enabled=True)
+            time.sleep(1.5)
+
+    ctrl.send_raw = slow_send_raw
+    events: list = []
+    bridge.register_telemetry_callback(lambda ev: events.append(ev))
+    try:
+        mark = len(log)
+        init = asyncio.ensure_future(bridge.initialize())
+        assert await _wait_for(
+            lambda: _motor_writes(log, "ctrl", mark).count("disable_resistance") >= 2, timeout=1.4
+        ), "the guard waited for the bring-up to end"
+        assert not init.done()  # still in the arm queries
+        assert any(e.get("reason") == "UNCOMMANDED_HARDWARE_ENGAGE" for e in events)
+        await init
+        assert ctrl.telemetry.device_enabled is False
+        assert bridge.state == "IDLE_WEIGHT_OFF"
+    finally:
+        await _stop_loop(bridge)
+
+
+@pytest.mark.parametrize("board", ["confirms_off", "latch_stays_on"])
+async def test_reinit_from_weight_on_raises_no_uncommanded_engage_alarm(monkeypatch, board):
+    """A re-init that starts with the weight on reads FAULT while its handshake runs, with the
+    board still reporting the latch on. That is the engagement the lifter had: no
+    UNCOMMANDED_HARDWARE_ENGAGE (and no extra disengage) while the bring-up disengages and
+    confirms it itself. If the latch is still on after a failed bring-up, the guard does fire."""
+    bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "weight_on")
+    bridge._last_enable_cmd_ts = 0.0  # the enable was long ago: no settle time hides the guard
+    if board == "latch_stays_on":
+        ctrl.disable_takes_effect = False
+    _slow_handshake(ctrl, 1.0)  # longer than the guard's 0.5 s grace
+    events: list = []
+    bridge.register_telemetry_callback(lambda ev: events.append(ev))
+    try:
+        mark = len(log)
+        if board == "confirms_off":
+            await bridge.initialize()
+        else:
+            with pytest.raises(motor_bridge_mod.DisengageNotConfirmedError):
+                await bridge.initialize()
+        assert not any(e.get("reason") == "UNCOMMANDED_HARDWARE_ENGAGE" for e in events)
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"]  # only its own
+        if board == "confirms_off":
+            assert bridge.state == "IDLE_WEIGHT_OFF"
+            return
+        # After the bring-up, a latch that stays on in FAULT is the guard's again.
+        assert bridge.state == "FAULT" and bridge.weight_enabled is True
+        bridge.update_heartbeat()
+        assert await _wait_for(
+            lambda: any(e.get("reason") == "UNCOMMANDED_HARDWARE_ENGAGE" for e in events),
+            timeout=3.0,
+        ), "the guard did not fire after the failed bring-up"
+        assert await _wait_for(lambda: _motor_writes(log, "ctrl", mark).count("disable_resistance") >= 2)
+    finally:
+        await _stop_loop(bridge)
+
+
+def _held_handshake(ctrl, fails: bool = False):
+    """Make the fake's bring_up() stay in its handshake until the test sets `release` (then
+    raise, if `fails`). Returns the threading Events (entered, release)."""
+    entered, release = threading.Event(), threading.Event()
+    real_bring_up = ctrl.bring_up
+
+    def bring_up():
+        real_bring_up()
+        entered.set()
+        if not release.wait(10.0):
+            raise RuntimeError("test never released the handshake")
+        if fails:
+            raise RuntimeError("bring-up handshake timed out")
+
+    ctrl.bring_up = bring_up
+    return entered, release
+
+
+async def _settle(task) -> None:
+    """Test cleanup: wait for `task` and retrieve its outcome, so nothing is logged as unhandled."""
+    await asyncio.wait({task}, timeout=5.0)
+    if task.done() and not task.cancelled():
+        task.exception()
+
+
+async def test_a_reinit_that_fails_after_a_failed_weight_off_counts_the_weight_on(monkeypatch):
+    """A re-init of an idle link with the weight off (no disengage of its own) whose handshake
+    fails after a WEIGHT OFF sent meanwhile failed (the board had latched on by itself) counts the
+    weight on, even with no latch reading left: as the bring-up's success path does."""
+    monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+    log: list = []
+    ctrl = LinkFakeController("ctrl", log)
+    bridge = MotorBridge(make_test_config(mock_mode=False, watchdog_timeout_sec=60.0), controller=ctrl)
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)  # only the test acts
+    await bridge.initialize()
+    assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+    entered, release = _held_handshake(ctrl, fails=True)
+    init = asyncio.ensure_future(bridge.initialize())
+    try:
+        assert await _wait_for(entered.is_set)
+        ctrl._new_sample(device_enabled=True)  # the board latched on by itself
+
+        def disable_eio():
+            ctrl._write("disable_resistance")
+            raise OSError(5, "write failed: [Errno 5] I/O error")
+
+        ctrl.disable_resistance = disable_eio
+        with pytest.raises(OSError):
+            await asyncio.wait_for(bridge.disable_resistance(), 1.0)  # WEIGHT OFF, past the lock
+        with ctrl._sample_lock:  # and the board gives no reading
+            ctrl.sends_samples = False
+            ctrl.telemetry = None
+        release.set()
+        with pytest.raises(RuntimeError, match="handshake timed out"):
+            await init
+        assert bridge.state == "FAULT" and bridge.weight_enabled is True
+    finally:
+        release.set()
+        await _settle(init)
+        await _stop_loop(bridge)
+
+
+async def test_a_failed_bring_up_from_stock_with_no_latch_reading_keeps_the_weight_off(monkeypatch):
+    """A Switch to Custom bring-up (from STOCK_MODE, weight recorded off) whose handshake fails
+    with no latch reading leaves the weight recorded off, as before: only a bring-up that started
+    with the weight counted on, or a WEIGHT OFF that failed, or a latch reading on, counts it on.
+    Otherwise every failed bring-up from Stock would block Switch to Stock until a WEIGHT OFF
+    write got through, also on a link whose writes fail."""
+    monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+    log: list = []
+    ctrl = LinkFakeController("ctrl", log)
+    fresh = LinkFakeController("fresh", log)
+
+    def handshake_fails():
+        raise RuntimeError("bring-up handshake timed out")
+
+    fresh.bring_up = handshake_fails
+    with fresh._sample_lock:
+        fresh.sends_samples = False
+        fresh.telemetry = None
+    bridge = MotorBridge(
+        make_test_config(mock_mode=False, watchdog_timeout_sec=60.0),
+        controller=ctrl,
+        controller_factory=lambda _port: fresh,
+    )
+    await bridge.initialize()
+    try:
+        await bridge.release_port()
+        assert bridge.state == "STOCK_MODE" and bridge.weight_enabled is False
+        with pytest.raises(RuntimeError, match="handshake timed out"):
+            await bridge.initialize()
+        assert bridge.state == "FAULT" and bridge.weight_enabled is False
+    finally:
+        await _stop_loop(bridge)
+
+
+async def test_a_reinit_that_fails_unconfirmed_counts_the_weight_on_after_a_weight_off(monkeypatch):
+    """A re-init from weight on that fails before its own disengage is confirmed still counts the
+    weight on (FAULT, weight_enabled True), even when a WEIGHT OFF sent during the handshake
+    cleared weight_enabled as its write returned and the board then gives no reading: a
+    returned write is no latch reading."""
+    bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "weight_on")
+    entered, release = _held_handshake(ctrl, fails=True)
+    init = asyncio.ensure_future(bridge.initialize())
+    try:
+        assert await _wait_for(entered.is_set)
+        await asyncio.wait_for(bridge.disable_resistance(), 1.0)  # WEIGHT OFF, past the lock
+        assert bridge.weight_enabled is False  # its write returned
+        with ctrl._sample_lock:  # and the board gives no reading
+            ctrl.sends_samples = False
+            ctrl.telemetry = None
+        release.set()
+        with pytest.raises(RuntimeError, match="handshake timed out"):
+            await init
+        assert bridge.state == "FAULT" and bridge.weight_enabled is True
+    finally:
+        release.set()
+        await _settle(init)
+        await _stop_loop(bridge)
+
+
+@pytest.mark.parametrize("board", ["latch_stays_on", "latch_drops"])
+async def test_a_weight_off_during_a_reinit_from_weight_on_hands_the_latch_back_to_the_guard(
+    monkeypatch, board
+):
+    """A re-init from ACTIVE_WEIGHT_ON leaves the lifter's latch to its own disengage. A WEIGHT
+    OFF during its handshake ends that engagement as a commanded one: if the latch still reads
+    on after it, the guard retries the disengage within its grace time instead of waiting for
+    the handshake to end. If the board drops the latch, nothing more happens (no false alarm).
+    The handshake is held open until the test has checked the guard."""
+    bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "weight_on")
+    bridge._last_enable_cmd_ts = 0.0  # the enable was long ago: no settle time hides the guard
+    if board == "latch_stays_on":
+        ctrl.disable_takes_effect = False
+    entered, release = _held_handshake(ctrl)
+    events: list = []
+    bridge.register_telemetry_callback(lambda ev: events.append(ev))
+
+    def alarms():
+        return [e for e in events if e.get("reason") == "UNCOMMANDED_HARDWARE_ENGAGE"]
+
+    mark = len(log)
+    init = asyncio.ensure_future(bridge.initialize())
+    try:
+        assert await _wait_for(entered.is_set)
+        await asyncio.sleep(0.7)  # past the guard's grace: it leaves the latch to the bring-up
+        assert _motor_writes(log, "ctrl", mark) == [] and not alarms()
+        await asyncio.wait_for(bridge.disable_resistance(), 1.0)  # WEIGHT OFF, past the lock
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"]
+        if board == "latch_stays_on":
+            assert await _wait_for(
+                lambda: _motor_writes(log, "ctrl", mark).count("disable_resistance") >= 2,
+                timeout=3.0,
+            ), "the guard stayed stood down after the WEIGHT OFF"
+            assert not init.done()  # still in the handshake
+            assert alarms()
+            release.set()
+            with pytest.raises(motor_bridge_mod.DisengageNotConfirmedError):
+                await init
+            return
+        await asyncio.sleep(1.0)  # well past the guard's grace
+        assert not init.done()  # still in the handshake
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"]
+        release.set()
+        await init
+        assert not alarms()
+        assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+    finally:
+        release.set()
+        await _settle(init)
+        await _stop_loop(bridge)
+
+
+@pytest.mark.parametrize("start", ["recorded_off", "fault"])
+async def test_guard_keeps_watching_an_uncommanded_latch_during_a_reinit_handshake(
+    monkeypatch, start
+):
+    """Only an engagement the daemon commanded is left to a bring-up's own disengage. A latch
+    that was already uncommanded when the re-init started (on while the daemon recorded the
+    weight off, or still on in FAULT) stays the guard's during the handshake: it disengages it
+    within its grace time instead of waiting for the bring-up's disengage after the handshake."""
+    if start == "fault":
+        bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "disengage_failed")
+        bridge._last_enable_cmd_ts = 0.0  # the enable was long ago: no settle time hides the guard
+    else:
+        monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+        monkeypatch.setattr(motor_bridge_mod, "LINK_DISENGAGE_CONFIRM_SEC", 0.5)
+        log = []
+        ctrl = LinkFakeController("ctrl", log)
+        bridge = MotorBridge(
+            make_test_config(mock_mode=False, watchdog_timeout_sec=60.0), controller=ctrl
+        )
+        await bridge.initialize()
+        assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+        ctrl._new_sample(device_enabled=True)  # the board latched on by itself
+    _slow_handshake(ctrl, 2.5)  # much longer than the guard's 0.5 s grace
+    events: list = []
+    bridge.register_telemetry_callback(lambda ev: events.append(ev))
+    try:
+        mark = len(log)
+        init = asyncio.ensure_future(bridge.initialize())
+        assert await _wait_for(
+            lambda: "disable_resistance" in _motor_writes(log, "ctrl", mark), timeout=2.0
+        ), "the guard stood down for the handshake"
+        assert not init.done()  # still in the handshake
+        assert any(e.get("reason") == "UNCOMMANDED_HARDWARE_ENGAGE" for e in events)
+        await init
+        assert ctrl.telemetry.device_enabled is False
+        assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+    finally:
+        await _stop_loop(bridge)
+
+
+@pytest.mark.parametrize("press", ["attachment_declared", "no_declaration", "handshake_fails"])
+async def test_reinit_that_finds_the_latch_on_counts_the_weight_on_from_its_start(
+    monkeypatch, press
+):
+    """A re-init of a link the daemon recorded as off, whose board reads its latch on, counts the
+    weight as on (weight_enabled True, FAULT) from before its first await until it has confirmed
+    off. A handle-button press during its handshake is then a WEIGHT OFF, sent at once, even while
+    an app's declared attachment would refuse an engage. A failed handshake leaves the weight
+    counted as on."""
+    monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+    monkeypatch.setattr(motor_bridge_mod, "LINK_DISENGAGE_CONFIRM_SEC", 0.5)
+    log: list = []
+    ctrl = LinkFakeController("ctrl", log)
+    bridge = MotorBridge(make_test_config(mock_mode=False, watchdog_timeout_sec=60.0), controller=ctrl)
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)  # only the press and re-init act
+    await bridge.initialize()
+    try:
+        assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+        ctrl._new_sample(device_enabled=True)  # the board latched on by itself
+        if press == "handshake_fails":
+            def handshake_fails():
+                raise RuntimeError("bring-up handshake timed out")
+
+            ctrl.bring_up = handshake_fails
+            with pytest.raises(RuntimeError, match="handshake timed out"):
+                await bridge.initialize()
+            assert bridge.state == "FAULT" and bridge.weight_enabled is True
+            return
+        if press == "attachment_declared":
+            bridge.expected_accessory = "BAR"  # an app's next step; the active one is HANDLES
+        _slow_handshake(ctrl, 1.0)
+        mark = len(log)
+        init = asyncio.ensure_future(bridge.initialize())
+        await asyncio.sleep(0.1)
+        assert not init.done()  # in the handshake
+        assert bridge.state == "FAULT" and bridge.weight_enabled is True
+        assert await asyncio.wait_for(bridge.toggle_resistance(from_button=True), 0.5) is False
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"]
+        assert not init.done()
+        await init
+        assert ctrl.telemetry.device_enabled is False
+        assert bridge.state == "IDLE_WEIGHT_OFF" and bridge.weight_enabled is False
+        assert "enable_resistance" not in _motor_writes(log, "ctrl", mark)
+    finally:
+        await _stop_loop(bridge)
+
+
+@pytest.mark.parametrize("case", ["second_press_in_bring_up", "handshake_fails_after_a_press", "fault"])
+async def test_a_press_while_fault_and_the_latch_reads_on_is_a_weight_off(monkeypatch, case):
+    """A WEIGHT OFF whose write returned clears weight_enabled, but the board may still read its
+    latch on. In FAULT (where enables are refused anyway) a handle-button press is then still a
+    WEIGHT OFF, sent at once during a bring-up, even with an app's declared attachment pending:
+    not an engage request. A bring-up that fails with the latch still on counts the weight as on,
+    even after such a write."""
+    monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+    monkeypatch.setattr(motor_bridge_mod, "LINK_DISENGAGE_CONFIRM_SEC", 0.5)
+    if case == "fault":
+        bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "disengage_failed")
+    else:
+        log = []
+        ctrl = LinkFakeController("ctrl", log)
+        bridge = MotorBridge(
+            make_test_config(mock_mode=False, watchdog_timeout_sec=60.0), controller=ctrl
+        )
+        await bridge.initialize()
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)  # only the presses act
+    ctrl.disable_takes_effect = False  # the board keeps reading its latch on
+    bridge.expected_accessory = "BAR"  # an app's next step; the active one is HANDLES
+    try:
+        if case == "fault":
+            await bridge.disable_resistance()  # its write returned: weight_enabled False
+            assert bridge.state == "FAULT" and bridge.weight_enabled is False
+            mark = len(log)
+            assert await asyncio.wait_for(bridge.toggle_resistance(from_button=True), 0.5) is False
+            assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"]
+            return
+        ctrl._new_sample(device_enabled=True)  # the board latched on by itself
+        real_bring_up = ctrl.bring_up
+        release = threading.Event()
+
+        def blocking_bring_up():
+            real_bring_up()
+            release.wait(3.0)
+            if case == "handshake_fails_after_a_press":
+                raise RuntimeError("bring-up handshake timed out")
+
+        ctrl.bring_up = blocking_bring_up
+        mark = len(log)
+        init = asyncio.ensure_future(bridge.initialize())
+        await asyncio.sleep(0.1)
+        assert await asyncio.wait_for(bridge.toggle_resistance(from_button=True), 0.5) is False
+        assert bridge.weight_enabled is False  # its write returned; the latch still reads on
+        if case == "second_press_in_bring_up":
+            assert await asyncio.wait_for(bridge.toggle_resistance(from_button=True), 0.5) is False
+            assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"] * 2
+            release.set()
+            with pytest.raises(motor_bridge_mod.DisengageNotConfirmedError):
+                await init
+        else:
+            release.set()
+            with pytest.raises(RuntimeError, match="handshake timed out"):
+                await init
+        assert bridge.state == "FAULT" and bridge.weight_enabled is True
+        assert "enable_resistance" not in _motor_writes(log, "ctrl", mark)
+    finally:
+        await _stop_loop(bridge)
+
+
+async def test_weight_off_during_a_reinit_from_weight_on_does_not_publish_idle(monkeypatch):
+    """A WEIGHT OFF that goes past the lock of a re-init that started with the weight on returns
+    as soon as its write did. The board may still report the latch on: until the re-init has
+    confirmed off itself, the bridge must not read IDLE_WEIGHT_OFF."""
+    bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "weight_on")
+    ctrl.disable_takes_effect = False  # the latch stays on
+    real_bring_up = ctrl.bring_up
+    in_handshake = threading.Event()
+    release = threading.Event()
+
+    def blocking_bring_up():
+        real_bring_up()
+        in_handshake.set()
+        release.wait(3.0)
+
+    ctrl.bring_up = blocking_bring_up
+    try:
+        init = asyncio.ensure_future(bridge.initialize())
+        assert await _wait_for(in_handshake.is_set)
+        await asyncio.wait_for(bridge.disable_resistance(), timeout=0.5)  # returned at once
+        assert not init.done()  # the handshake is still blocked
+        assert ctrl.telemetry.device_enabled is True
+        assert bridge.state == "FAULT"  # not IDLE_WEIGHT_OFF on a write that returned
+        release.set()
+        with pytest.raises(motor_bridge_mod.DisengageNotConfirmedError):
+            await init
+        assert bridge.state == "FAULT" and bridge.weight_enabled is True
+    finally:
+        release.set()
+        await _stop_loop(bridge)
+
+
 @pytest.mark.parametrize("case", ["off_fails_during_finish", "off_pending_after_weight_on"])
 async def test_reinit_publishes_idle_only_after_the_weight_offs_drain(monkeypatch, case):
     """IDLE_WEIGHT_OFF is published at the end of a bring-up, not while it still waits for the
@@ -3343,6 +4818,81 @@ async def test_cancelled_bring_up_keeps_the_lock_until_the_handshake_thread_retu
         assert not bridge._cmd_lock.locked()
         assert bridge.state == "FAULT"
         assert bridge.weight_enabled is True
+    finally:
+        release.set()
+        await _stop_loop(bridge)
+
+
+async def test_cancelled_bring_up_keeps_the_lock_until_its_own_disengage_write_returns(
+    monkeypatch,
+):
+    """The bring-up's own disengage runs in a worker thread too. Cancelled while that write is
+    in flight, the bring-up keeps _cmd_lock until the write has returned, then ends in FAULT
+    with the weight counted as possibly on."""
+    bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "weight_on")
+    real_disable = ctrl.disable_resistance
+    in_write = threading.Event()
+    release = threading.Event()
+    write_done = threading.Event()
+
+    def blocking_disable():
+        in_write.set()
+        release.wait(3.0)
+        real_disable()
+        write_done.set()
+
+    ctrl.disable_resistance = blocking_disable
+    try:
+        init = asyncio.ensure_future(bridge.initialize())
+        assert await _wait_for(in_write.is_set)
+        init.cancel()
+        await asyncio.sleep(0.1)
+        assert not init.done()  # still waiting for the write
+        assert bridge._cmd_lock.locked()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await init
+        assert write_done.is_set()  # the lock was only released after the write returned
+        assert not bridge._cmd_lock.locked()
+        assert bridge.state == "FAULT"
+        assert bridge.weight_enabled is True
+    finally:
+        release.set()
+        await _stop_loop(bridge)
+
+
+async def test_cancelled_bring_up_keeps_the_lock_until_its_arm_sensor_write_returns(monkeypatch):
+    """The arm-sensor queries that finish a bring-up are worker-thread writes too. Cancelled
+    while one is in flight, the bring-up keeps _cmd_lock until it returns, sends no further
+    query, and ends in FAULT."""
+    bridge, ctrl, log = await _bridge_with_weight_possibly_on(monkeypatch, "weight_on")
+    calls = [0]
+    in_write = threading.Event()
+    release = threading.Event()
+    write_done = threading.Event()
+
+    def blocking_send_raw(*_args, **_kwargs):
+        calls[0] += 1
+        if calls[0] == 1:
+            in_write.set()
+            release.wait(3.0)
+            write_done.set()
+
+    ctrl.send_raw = blocking_send_raw
+    try:
+        init = asyncio.ensure_future(bridge.initialize())
+        assert await _wait_for(in_write.is_set)
+        init.cancel()
+        await asyncio.sleep(0.1)
+        assert not init.done()  # still waiting for the write
+        assert bridge._cmd_lock.locked()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await init
+        assert write_done.is_set()  # the lock was only released after the write returned
+        assert not bridge._cmd_lock.locked()
+        assert calls[0] == 1  # no further arm query after the cancellation
+        assert bridge.state == "FAULT"
     finally:
         release.set()
         await _stop_loop(bridge)
