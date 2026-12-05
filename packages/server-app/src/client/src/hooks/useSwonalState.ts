@@ -28,6 +28,7 @@ import { soundEngine } from '../utils/soundEngine';
 import { dynamicModeDefaultPct, hexToRgba, setWeightCommand, WeightUnit } from '../utils/units';
 import { nextFreeLiftExercise } from '../utils/freeLiftNavigation';
 import { findMissingExerciseId } from '../utils/missingExercise';
+import { applyCompletedSession } from '../utils/routineList';
 import {
   autoLogReps,
   decideRepsToLog,
@@ -1175,6 +1176,7 @@ export function useSwonalState() {
             : null;
           if (completed) {
             setLastCompletedWorkoutSummary(buildWorkoutSummary(completed, sessionPrs));
+            setTemplates((prev) => applyCompletedSession(prev, completed));
           }
         }
       }
@@ -1276,6 +1278,7 @@ export function useSwonalState() {
       if (resp.ok) {
         const completed = (await resp.json()) as WorkoutSession;
         setLastCompletedWorkoutSummary(buildWorkoutSummary(completed, sessionPrs));
+        setTemplates((prev) => applyCompletedSession(prev, completed));
       }
     }
     resetSetReps();
