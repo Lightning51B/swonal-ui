@@ -9,6 +9,11 @@ import {
   setTemplateArchived,
 } from '../services/routineList';
 import { prisma } from '../db';
+import {
+  getWorkoutHistory,
+  WORKOUT_HISTORY_TOOL_DESCRIPTION,
+  WorkoutHistoryArgsSchema,
+} from '../services/workoutHistory';
 import { formatWeight, toCanonicalLb, WeightUnit } from '../utils/units';
 import { toApiExerciseRow } from '../utils/exerciseFields';
 import { QueuedWorkoutPayload, sessionCoordinator } from '../services/sessionState';
@@ -484,7 +489,9 @@ export function createSwonalMcpServer(): McpServer {
     }),
     {
       title: 'User Profile & Personal Records',
-      description: 'User profile preferences, 1RM estimates, max weights, and recent volume trends.',
+      description:
+        'User profile preferences, 1RM estimates, max weights, and recent volume trends. ' +
+        'For recent workouts with new records, next-weight hints and effort, call get_workout_history.',
       mimeType: 'application/json',
     },
     async (uri, variables) => {
@@ -578,6 +585,16 @@ export function createSwonalMcpServer(): McpServer {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };
     }
+  );
+
+  // Tool 2b: get_workout_history (services/workoutHistory.ts)
+  registerZodTool(
+    server,
+    'get_workout_history',
+    { title: 'Get Workout History', description: WORKOUT_HISTORY_TOOL_DESCRIPTION, schema: WorkoutHistoryArgsSchema },
+    async (args) => ({
+      content: [{ type: 'text', text: JSON.stringify(await getWorkoutHistory(args)) }],
+    })
   );
 
   // Tool 3: create_custom_workout
