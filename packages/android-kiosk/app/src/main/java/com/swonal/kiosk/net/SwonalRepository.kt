@@ -6632,7 +6632,9 @@ class SwonalRepository(
                         { partnerId, exerciseId -> rememberedFreeLiftWeightLb(partnerId, exerciseId) }
                     } else {
                         null
-                    }
+                    },
+                    // What the routine planned for this set (none in a free lift).
+                    plan = SetPlan.forStep(step, ui.currentStepIdx, exercise.id)
                 )
             }.getOrElse { err ->
                 _effectsFlow.tryEmit(KioskEffect.ShowMessage(err.message ?: "Failed to log set"))

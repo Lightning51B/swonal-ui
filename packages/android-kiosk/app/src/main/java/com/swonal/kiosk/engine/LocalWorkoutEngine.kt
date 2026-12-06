@@ -16,6 +16,7 @@ import com.swonal.kiosk.model.PartnerRotation
 import com.swonal.kiosk.model.PersonalRecord
 import com.swonal.kiosk.model.QueuedWorkoutPayload
 import com.swonal.kiosk.model.SetLogResponse
+import com.swonal.kiosk.model.SetPlan
 import com.swonal.kiosk.model.SharedSessionState
 import com.swonal.kiosk.model.SwonalJson
 import com.swonal.kiosk.model.UnknownExerciseException
@@ -676,7 +677,9 @@ class LocalWorkoutEngine(
         remote: Boolean = false,
         resetReps: () -> Unit = daemonResetReps,
         partnerWeightStillValid: () -> Boolean = { true },
-        rememberedPartnerWeightLb: (suspend (userId: String, exerciseId: String) -> Double?)? = null
+        rememberedPartnerWeightLb: (suspend (userId: String, exerciseId: String) -> Double?)? = null,
+        /** The routine's plan for this set; [SetPlan.NONE] for a free lift. Bad values are stored as null. */
+        plan: SetPlan = SetPlan.NONE
     ): SetLogResponse {
         val safeWeight = Units.clampWeightForDynamicMode(weightLb, mode, modifierPct)
         val safeReps = repsCompleted.coerceIn(0, 500)
@@ -704,7 +707,8 @@ class LocalWorkoutEngine(
             repsCompleted = safeReps,
             volumeLb = volumeLb,
             rpe = rpe?.coerceIn(1.0, 10.0),
-            oneRepMaxEst = oneRepMaxEst
+            oneRepMaxEst = oneRepMaxEst,
+            plan = plan.sanitized()
         ) ?: throw IllegalArgumentException("Workout session not found: $sessionId")
         val effectiveUserId = outcome.setLog.userId
 

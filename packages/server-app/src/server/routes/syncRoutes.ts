@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../db';
+import { SetPlanSchema, setPlanColumns } from '../setPlan';
 import { exerciseIdsInBlocks, findUnknownExerciseIds } from '../services/exerciseValidation';
 import {
   clearPendingQueuedWorkout,
@@ -177,7 +178,7 @@ const SyncSetLogSchema = z.object({
   updatedAtMs: z.number().nonnegative().default(0),
   // The set's own lifter; missing/null from older kiosks (= the session's owner).
   userId: z.string().min(1).max(120).nullable().optional(),
-});
+}).merge(SetPlanSchema);
 
 const SyncPrSchema = z.object({
   id: z.string().min(1).max(120),
@@ -591,6 +592,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
               repsCompleted: log.repsCompleted,
               volumeLb: log.volumeLb,
               rpe: log.rpe ?? null,
+              ...setPlanColumns(log),
               timestamp: toSafeDate(null, log.timestamp),
               userId: await knownLifter(log.userId),
             },
@@ -856,6 +858,10 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         repsCompleted: l.repsCompleted,
         volumeLb: l.volumeLb,
         rpe: l.rpe,
+        targetReps: l.targetReps,
+        targetWeightLb: l.targetWeightLb,
+        blockIndex: l.blockIndex,
+        stepIndex: l.stepIndex,
         timestamp: l.timestamp.toISOString(),
         updatedAtMs: Math.max(l.updatedAt.getTime(), l.timestamp.getTime()),
         userId: l.userId,
