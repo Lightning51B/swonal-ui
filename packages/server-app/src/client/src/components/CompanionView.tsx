@@ -1,3 +1,4 @@
+import { WorkInControl } from './WorkInControl';
 import { ProfileSwitcher } from './ProfileSwitcher';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
@@ -946,7 +947,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
       {/* Mobile-First Header */}
       <header className="sticky top-0 z-20 backdrop-blur-xl border-b px-4 py-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
-        <div className="max-w-lg mx-auto w-full flex items-center justify-between gap-2">
+        <div className="relative max-w-lg mx-auto w-full flex items-center justify-between gap-2">
           <ProfileSwitcher
             users={users}
             activeUserId={activeUser?.id}
@@ -956,21 +957,15 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
           />
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => togglePartnerMode(!sessionState.partnerModeEnabled)}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 ${
-                sessionState.partnerModeEnabled ? '' : 'elevated-pill'
-              }`}
-              style={
-                sessionState.partnerModeEnabled
-                  ? { backgroundColor: 'var(--accent-primary)', color: accentTextColor }
-                  : undefined
-              }
-            >
-              <Users size={14} />
-              <span>Work In</span>
-            </button>
+            <WorkInControl
+              users={users}
+              activeUser={activeUser}
+              sessionState={sessionState}
+              weightEnabled={telemetry.weight_enabled}
+              accentTextColor={accentTextColor}
+              onChange={togglePartnerMode}
+              compact
+            />
             <button
               type="button"
               onClick={() => {

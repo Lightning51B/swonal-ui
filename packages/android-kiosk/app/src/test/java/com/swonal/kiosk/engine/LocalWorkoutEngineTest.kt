@@ -643,23 +643,23 @@ class LocalWorkoutEngineTest {
     }
 
     @Test
-    fun `a set without a lifter never goes to a deleted partner Work In rotated to`() = runBlocking {
+    fun `removing a Work In partner keeps later sets with the active lifter`() = runBlocking {
         engine.initialize(loadBundledSeed(), includeDemoUsersAndRoutines = true, catalog = loadCatalog())
         val (alex, taylor) = engine.listUsers().let { it[0] to it[1] }
         val bench = engine.getAppState(daemonConnected = true).exercises.first { it.name == "Bench Press" }
         engine.setActiveUser(alex.id)
         val session = engine.createSession(alex.id, templateId = null)
         engine.setPartnerMode(true, listOf(alex.id, taylor.id))
-        // Taylor is deleted while not active; the Work In list still names them.
+        // Removing Taylor ends Work In before the next set.
         assertTrue(engine.deleteUser(taylor.id))
         assertEquals(alex.id, engine.getSessionState().activeUserId)
 
-        // Alex's set (no lifter given) is Alex's, and rotation then makes the deleted Taylor active.
+        // Alex remains active across both sets.
         val first = engine.logSet(session.id, null, bench.id, 1, "standard", 0, 50.0, 5, null, 0)
         assertEquals(alex.id, first.setLog.userId)
-        assertEquals(taylor.id, engine.getSessionState().activeUserId)
+        assertNull(first.partnerRotation)
+        assertEquals(alex.id, engine.getSessionState().activeUserId)
 
-        // The next set without a lifter is not recorded as the deleted profile: it is the owner's.
         val second = engine.logSet(session.id, null, bench.id, 2, "standard", 0, 50.0, 5, null, 0)
         assertEquals(alex.id, second.setLog.userId)
         val stored = db.getSessionWithLogs(session.id)!!.setLogs.map { it.userId }
@@ -1141,9 +1141,10 @@ class LocalWorkoutEngineTest {
         assertTrue(daemonWeights.isEmpty())
         assertEquals(0, repsResetCount)
 
-        // With no pick, the same log still rotates, sends the partner's weight and resets reps.
+        // Re-enable Work In after Cal's switch, then log without an intervening pick.
         engine.beforeWorkInRotationForTest = null
         engine.activateUser(alex)
+        engine.setPartnerMode(true, listOf(alex.id, taylor.id))
         val res = engine.logSet(
             sessionId = session.id, userId = alex.id, exerciseId = bench.id, setNumber = 2,
             weightLb = 85.0, repsCompleted = 8

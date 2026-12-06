@@ -63,17 +63,31 @@ class SessionCoordinator extends EventEmitter {
   }
 
   setActiveUser(userId: string): SharedSessionState {
-    this.state.activeUserId = userId;
+    this.updateActiveUser(userId);
     this.activeUserFromQueue = false;
-    const idx = this.state.partnerUserIds.indexOf(userId);
-    if (idx >= 0) {
-      this.state.activePartnerIndex = idx;
-    }
     this.emit('state_changed', this.getState());
     return this.getState();
   }
 
-  setPartnerMode(enabled: boolean, partnerUserIds?: string[]): SharedSessionState {
+  private updateActiveUser(userId: string): void {
+    this.state.activeUserId = userId;
+    const index = this.state.partnerUserIds.indexOf(userId);
+    this.state.activePartnerIndex = Math.max(index, 0);
+    if (index < 0) this.state.partnerModeEnabled = false;
+  }
+
+  removeWorkInParticipant(userId: string): void {
+    if (!this.state.partnerUserIds.includes(userId)) return;
+    this.state.partnerUserIds = this.state.partnerUserIds.filter(id => id !== userId);
+    this.state.activePartnerIndex = 0;
+    this.setPartnerMode(false);
+  }
+
+  setPartnerMode(enabled: boolean, partnerUserIds?: string[], expectedActiveUserId?: string): SharedSessionState {
+    if (enabled && expectedActiveUserId !== undefined &&
+        (expectedActiveUserId !== this.state.activeUserId || partnerUserIds?.[0] !== expectedActiveUserId)) {
+      return this.getState();
+    }
     this.state.partnerModeEnabled = enabled;
     if (partnerUserIds && partnerUserIds.length >= 2) {
       this.state.partnerUserIds = partnerUserIds;
@@ -143,7 +157,7 @@ class SessionCoordinator extends EventEmitter {
     // Queueing for the lifter already active keeps how they were chosen (a deliberate selection
     // stays deliberate); only a switch made by the queue counts as queue-only.
     if (this.state.activeUserId !== payload.userId) {
-      this.state.activeUserId = payload.userId;
+      this.updateActiveUser(payload.userId);
       this.activeUserFromQueue = true;
     }
     this.state.queuedWorkout = payload;

@@ -5280,23 +5280,34 @@ class SwonalRepository(
         return "$routine:${ui.activeExerciseId}:${ui.currentStepIdx}"
     }
 
-    fun togglePartnerMode() {
-        val ui = _uiStateFlow.value
-        if (ui.authRequired || ui.users.size < 2) return
-        val nextEnabled = !ui.sessionState.partnerModeEnabled
-        val ids = listOf(ui.users[0].id, ui.users[1].id)
-        val nextState = localEngine.setPartnerMode(nextEnabled, ids)
-        _uiStateFlow.update { it.copy(sessionState = nextState) }
-        if (canSendMotorViaServer()) {
-            sendWs(
-                buildJsonObject {
-                    put("type", "set_partner_mode")
-                    put("enabled", nextEnabled)
-                    putJsonArray("partnerUserIds") {
-                        ids.forEach { add(JsonPrimitive(it)) }
+    fun setPartnerMode(enabled: Boolean, partnerId: String? = null, expectedActiveUserId: String? = null) {
+        synchronized(telemetryLock) {
+            val ui = _uiStateFlow.value
+            if (ui.authRequired || ui.sessionState.partnerModeEnabled == enabled) return
+            val ids = if (enabled) {
+                if (isWeightCurrentlyEngaged()) return
+                val active = ui.activeUser ?: return
+                if (expectedActiveUserId != null && active.id != expectedActiveUserId) return
+                val others = ui.users.filter { it.id != active.id }
+                val partner = if (partnerId == null) others.singleOrNull() else others.find { it.id == partnerId }
+                listOf(active.id, partner?.id ?: return)
+            } else null
+            val previousLifter = localEngine.getSessionState().activeUserId
+            val nextState = localEngine.setPartnerMode(enabled, ids, displayedLifterId = ids?.first())
+            _uiStateFlow.update { it.copy(sessionState = nextState) }
+            if (previousLifter != nextState.activeUserId) scope.launch { localEngine.persistCurrentActiveUser() }
+            if (canSendMotorViaServer()) {
+                sendWs(
+                    buildJsonObject {
+                        put("type", "set_partner_mode")
+                        put("enabled", enabled)
+                        if (ids != null) {
+                            put("expectedActiveUserId", ids.first())
+                            putJsonArray("partnerUserIds") { ids.forEach { add(JsonPrimitive(it)) } }
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     }
 

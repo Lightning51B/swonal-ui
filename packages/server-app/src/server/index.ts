@@ -722,7 +722,8 @@ export async function createSwonalServer(
         } else if (type === 'set_partner_mode') {
           sessionCoordinator.setPartnerMode(
             Boolean(msg.enabled),
-            Array.isArray(msg.partnerUserIds) ? (msg.partnerUserIds as string[]) : undefined
+            Array.isArray(msg.partnerUserIds) ? (msg.partnerUserIds as string[]) : undefined,
+            typeof msg.expectedActiveUserId === 'string' ? msg.expectedActiveUserId : undefined
           );
         } else if (type === 'skip_rest_timer') {
           sessionCoordinator.setRestTimer(null);
