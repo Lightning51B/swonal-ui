@@ -1570,6 +1570,7 @@ class StepChangeWeightOffTest {
         clearCommands()
         repo.logCompletedSet(10)
         withTimeout(5_000) { while (repo.uiStateFlow.value.currentStepIdx != 1) delay(20) }
+        withTimeout(5_000) { while (accessoriesSent() != listOf("ROPE")) delay(20) }
         assertEquals(listOf("expect:ROPE", "set:ROPE"), attachmentCommands())
 
         // Next: the squat item's pick.
