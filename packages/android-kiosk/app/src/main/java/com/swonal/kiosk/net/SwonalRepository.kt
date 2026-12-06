@@ -1856,16 +1856,24 @@ class SwonalRepository(
         }
     }
 
+    /** Tests only: runs in [refreshOverload] once the hint for exerciseId is read, before it is shown. */
+    @Volatile
+    internal var afterOverloadReadForTest: (suspend (exerciseId: String) -> Unit)? = null
+
     private suspend fun refreshOverload(userId: String, exerciseId: String) {
-        runCatching { localEngine.getOverloadSuggestion(userId, exerciseId, _uiStateFlow.value.weightLimits) }
+        val read = runCatching { localEngine.getOverloadSuggestion(userId, exerciseId, _uiStateFlow.value.weightLimits) }
+        afterOverloadReadForTest?.invoke(exerciseId)
+        // Shown only while its lifter and exercise still are (checked against the state each update
+        // replaces): a late read for the exercise left meanwhile never replaces the new one's hint.
+        read
             .onSuccess { sug ->
-                if (_uiStateFlow.value.activeUser?.id == userId) {
-                    _uiStateFlow.update { it.copy(overloadSuggestion = sug) }
+                _uiStateFlow.update {
+                    if (it.activeUser?.id == userId && it.activeExercise?.id == exerciseId) it.copy(overloadSuggestion = sug) else it
                 }
             }
             .onFailure {
-                if (_uiStateFlow.value.activeUser?.id == userId) {
-                    _uiStateFlow.update { it.copy(overloadSuggestion = null) }
+                _uiStateFlow.update {
+                    if (it.activeUser?.id == userId && it.activeExercise?.id == exerciseId) it.copy(overloadSuggestion = null) else it
                 }
             }
     }
@@ -8222,32 +8230,51 @@ class SwonalRepository(
     suspend fun completeSessionUnlessLoaded(sessionId: String): RemoteFinish {
         var mySeq = 0L
         // The workout this finish completes, held from before it stops being active (under
-        // telemetryLock) until the finish ends, as the kiosk's Finish does: History can't delete or
-        // edit it, and a pull treats it as in progress, while it is active nowhere.
+        // telemetryLock), as the kiosk's Finish does: History can't delete or edit it until the finish
+        // ends, and a pull treats it as in progress until its completion commits.
         var finishHold: ActiveWorkoutGuard.Hold? = null
+        var sessionHeld = false
         val refusal = synchronized(telemetryLock) {
             if (isShownSession(sessionId)) remoteChangeRefusal()?.let { return@synchronized it }
-            finishHold = localEngine.holdWorkout(sessionId)
-            localEngine.holdSession(sessionId)
-            // Every finish of this session that goes ahead counts, even once it is no longer shown:
-            // a second finish of it (a phone retrying) finds it already taken and must still stop
-            // the first one's put-back. A finish of another session never does.
-            mySeq = ++remoteFinishSeq
-            val earlier = remoteFinishSeqs[sessionId]
             var uiHad = false
-            _uiStateFlow.update {
-                if (it.sessionState.activeSessionId != sessionId) return@update it
-                uiHad = true
-                it.copy(sessionState = it.sessionState.copy(activeSessionId = null))
-            }
-            val engineTook = localEngine.takeActiveSessionIf(sessionId)
-            // Found nothing to take because an earlier finish of it, still in progress, took it: carry
-            // on what that one took (and its epoch), or both writes failing would leave the open
-            // workout active nowhere. The earlier one no longer puts back.
-            remoteFinishSeqs[sessionId] = if (engineTook == null && !uiHad && earlier != null) {
-                RemoteFinishOwner(mySeq, earlier.engineTook, earlier.uiHad, earlier.epoch)
-            } else {
-                RemoteFinishOwner(mySeq, engineTook, uiHad, finishEpoch)
+            var engineTook: LocalWorkoutEngine.TakenSession? = null
+            // Held, taken and (if nothing was taken) released in one step under the engine's state
+            // lock, where a pull reads the workouts in progress: a pull never sees a hold this finish
+            // drops. Nothing here suspends or waits for the database.
+            localEngine.withSessionStateLocked {
+                finishHold = localEngine.holdWorkout(sessionId)
+                localEngine.holdSession(sessionId)
+                sessionHeld = true
+                afterRemoteFinishHoldForTest?.invoke()
+                // Every finish of this session that goes ahead counts, even once it is no longer shown:
+                // a second finish of it (a phone retrying) finds it already taken and must still stop
+                // the first one's put-back. A finish of another session never does.
+                mySeq = ++remoteFinishSeq
+                val earlier = remoteFinishSeqs[sessionId]
+                _uiStateFlow.update {
+                    if (it.sessionState.activeSessionId != sessionId) return@update it
+                    uiHad = true
+                    it.copy(sessionState = it.sessionState.copy(activeSessionId = null))
+                }
+                engineTook = localEngine.takeActiveSessionIf(sessionId)
+                // Found nothing to take because an earlier finish of it, still in progress, took it: carry
+                // on what that one took (and its epoch), or both writes failing would leave the open
+                // workout active nowhere. The earlier one no longer puts back.
+                val owner = if (engineTook == null && !uiHad && earlier != null) {
+                    RemoteFinishOwner(mySeq, earlier.engineTook, earlier.uiHad, earlier.epoch)
+                } else {
+                    RemoteFinishOwner(mySeq, engineTook, uiHad, finishEpoch)
+                }
+                remoteFinishSeqs[sessionId] = owner
+                // Nothing active here was taken (a phone retrying a finish already done, or a workout
+                // active nowhere): nothing to keep safe, so nothing is held. Held, a pull would keep this
+                // kiosk's copy of it over a newer edit from another device and push that copy back.
+                if (owner.engineTook == null && !owner.uiHad) {
+                    finishHold?.release()
+                    finishHold = null
+                    localEngine.releaseSession(sessionId)
+                    sessionHeld = false
+                }
             }
             // The shown workout stops being the active one here, before the engine completes it, so
             // its completion hook will see it as not active and leave the set alone. Finishing it ends
@@ -8320,6 +8347,9 @@ class SwonalRepository(
                 // unfinished, or after the commit but before [onSaved], where putting the session back
                 // would be wrong.
                 withContext(NonCancellable) {
+                    // Once it commits, no hold makes it in progress for a pull any more, this one's
+                    // or another finish's of it (LocalWorkoutEngine.completeSession). History's hold
+                    // stays until the finish ends.
                     localEngine.completeSession(sessionId, onSaved = {
                         saved = true
                         // Saved: no finish of this session puts it back now, even one that carries on
@@ -8339,7 +8369,7 @@ class SwonalRepository(
         } finally {
             // Done with this session: its entry goes, unless a later finish of it holds it now.
             synchronized(telemetryLock) { if (remoteFinishSeqs[sessionId]?.seq == mySeq) remoteFinishSeqs.remove(sessionId) }
-            localEngine.releaseSession(sessionId)
+            if (sessionHeld) localEngine.releaseSession(sessionId)
             finishHold?.release()
         }
     }
@@ -8363,6 +8393,13 @@ class SwonalRepository(
     /** Unit tests only: runs at the start of a failed [completeSessionUnlessLoaded]'s put-back, before any lock. */
     @Volatile
     internal var beforePutBackForTest: (suspend () -> Unit)? = null
+
+    /**
+     * Unit tests only: runs in [completeSessionUnlessLoaded] right after it holds the workout, before
+     * it takes it (under telemetryLock and the engine's state lock).
+     */
+    @Volatile
+    internal var afterRemoteFinishHoldForTest: (() -> Unit)? = null
 
     /** Unit tests only: runs in [completeSessionUnlessLoaded] after its commit, before the engine completes the session. */
     @Volatile
@@ -8454,8 +8491,12 @@ class SwonalRepository(
             disableWeight()
             skipRestTimer()
             // keepLive: the engine already stopped calling it active (above), so a pull may have
-            // deleted it since; finishing brings it back in the same transaction.
-            sessionId?.let { id -> runCatching { localEngine.completeSession(id, keepLive = true) }.getOrNull() }
+            // deleted it since; finishing brings it back in the same transaction, unless another
+            // finish (a phone's) completed it first (see SwonalDatabase.markSessionCompleted).
+            sessionId?.let { id ->
+                beforeFinishCompletionForTest?.invoke()
+                runCatching { localEngine.completeSession(id, keepLive = true) }.getOrNull()
+            }
         } finally {
             finishHold?.release()
             // The routine is cleared now, so a later weight-off frame has no step to auto-log.
@@ -8484,6 +8525,10 @@ class SwonalRepository(
         }
         afterFinishWorkoutForTest?.invoke()
     }
+
+    /** Unit tests only: runs in [finishWorkoutInternal] after it took the workout, before it completes it. */
+    @Volatile
+    internal var beforeFinishCompletionForTest: (suspend () -> Unit)? = null
 
     /** Unit tests only: runs at the end of a finish that went ahead ([finishWorkoutInternal]). */
     @Volatile
