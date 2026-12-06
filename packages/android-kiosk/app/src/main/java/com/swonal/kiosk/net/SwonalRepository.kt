@@ -301,6 +301,7 @@ const val SET_LOGGED_REMOTE_LAST_STEP = "Set logged from another device. Tap Fin
 const val SET_LOGGED_REMOTE_NOT_HELD = "Set logged from another device."
 /** A client tried to log the routine step shown again: it is already logged and waiting for Next. */
 const val REMOTE_SET_ALREADY_LOGGED = "This set is already logged. Tap Next on the kiosk first."
+const val REMOTE_SET_NO_LIFTER = "Choose who lifted this set."
 /** A step, exercise or workout change couldn't reach the motor, so nothing changed. */
 const val MOTOR_UNREACHABLE_NOT_CHANGED = "Can't reach the motor. Try again."
 /**
@@ -337,7 +338,13 @@ enum class MotorSend {
 
 sealed interface KioskEffect {
     data class PlayCue(val cue: SwonalSoundEngine.Cue) : KioskEffect
-    data class ShowWorkoutSummary(val session: WorkoutSession, val prHits: List<PrHit>) : KioskEffect
+    data class ShowWorkoutSummary(val session: WorkoutSession, val prHits: List<PrHit>) : KioskEffect {
+        companion object {
+            /** The summary is the owner's workout (its totals count only their sets), so it lists only their PRs. */
+            fun forOwner(session: WorkoutSession, sessionPrHits: List<PrHit>) =
+                ShowWorkoutSummary(session, sessionPrHits.ownedBy(session.userId))
+        }
+    }
     data class ShowMessage(val message: String) : KioskEffect
     /** "Complete & Log Set" with nothing counted: ask how many reps to log (issue #16). */
     data class ConfirmReps(val suggestedReps: Int, val promptId: String) : KioskEffect
@@ -466,23 +473,15 @@ class SwonalRepository(
     }
 
     private fun handleLocalSessionCompleted(completed: WorkoutSession) {
-        val prLabels = _uiStateFlow.value.sessionPrHits.map {
+        val sessionPrHits = _uiStateFlow.value.sessionPrHits
+        // Partner mode: publish only the completing lifter's own PRs, as with their sets.
+        val prLabels = sessionPrHits.ownedBy(completed.userId).map {
             "${it.exerciseName}: ${round(it.oneRepMaxEst).toInt()} lb 1RM"
         }
         scope.launch {
             runCatching { localNostr.publishWorkout(completed, prLabels) }
             runCatching {
-                localHaClient.publishEvent(
-                    "workout_completed",
-                    buildJsonObject {
-                        put("sessionId", completed.id)
-                        put("userId", completed.userId)
-                        put("routineName", completed.template?.name ?: "Free Lift")
-                        put("totalVolumeLb", round(completed.totalVolume).toInt())
-                        put("setsCount", completed.setLogs.size)
-                        put("prCount", prLabels.size)
-                    }
-                )
+                localHaClient.publishEvent("workout_completed", workoutCompletedHaPayload(completed, sessionPrHits))
             }
             runCatching { localHaClient.getStatus() }.onSuccess { ha ->
                 _uiStateFlow.update { it.copy(haStatus = ha) }
@@ -6678,7 +6677,7 @@ class SwonalRepository(
                 // The weight the set was logged at (a confirmed prompt's lift, see logSet above)
                 val loggedWeightLb = prompted?.weightLb ?: telemetry.targetWeightLb
                 val est1Rm = Units.estimateEpley1Rm(loggedWeightLb, reps)
-                val hit = PrHit(exercise.name, est1Rm, loggedWeightLb, reps)
+                val hit = PrHit(exercise.name, est1Rm, loggedWeightLb, reps, userId = user.id)
                 _uiStateFlow.update {
                     it.copy(
                         lastPrBanner = exercise.name,
@@ -6997,7 +6996,7 @@ class SwonalRepository(
         exerciseId: String,
         userId: String?,
         setNumber: Int,
-        save: suspend (lifterId: String) -> SetLogResponse
+        save: suspend (lifterId: String?) -> SetLogResponse
     ): Result<SetLogResponse> {
         // A flag, not the result: the timeout can still fire once the block has returned.
         var owned = false
@@ -7006,7 +7005,14 @@ class SwonalRepository(
             owned = true
         }
         if (!owned) return Result.failure(IllegalStateException(LOG_SET_BUSY))
-        val lifterId = userId?.takeIf { it.isNotBlank() } ?: localEngine.getSessionState().activeUserId
+        // An omitted lifter follows the engine's rule, not simply the active one: the active lifter
+        // only for the active session (a set posted to another session is its owner's).
+        val explicitLifterId = userId?.takeIf { it.isNotBlank() }
+        // The set's lifter: resolved once, at the log (below, inside the try that releases the mutex),
+        // and the one both the held-step check and the save use: the active lifter for the active
+        // session, else the session's owner. Saved as named, as the kiosk's own logs are. The saved
+        // set's own lifter once saved.
+        var lifterId: String? = explicitLifterId
         var shown = false
         // The set shown is still the same occurrence of the set shown when the log began (no lifter,
         // step or exercise change and no reset since): not a routine step the lifter came back to
@@ -7043,6 +7049,10 @@ class SwonalRepository(
         // What the lifter is told about the set [consumed] ended, once the locks are released.
         var endedMessage: String? = null
         val resp = try {
+            lifterId = explicitLifterId ?: localEngine.setLifterForOmitted(sessionId)
+                // No live lifter to check and save it for (the owner's profile is deleted and no live
+                // one is active on it): refused, so the held-step check can't be skipped.
+                ?: return Result.failure(IllegalStateException(REMOTE_SET_NO_LIFTER))
             var liftAtLog = LiftAtLog.NONE
             // The lift as it was in hand at the log, read with liftAtLog: by the time the set is
             // saved the lifter may have let go and dialled the next set's load.
@@ -7064,7 +7074,10 @@ class SwonalRepository(
                     loggedAwaitingAdvance?.isShownFor(ui, lifterId) == true
             }
             if (alreadyLogged) return Result.failure(IllegalStateException(REMOTE_SET_ALREADY_LOGGED))
+            // The lifter the held-step check above tested, not one resolved again at the write: a
+            // turn change in between must not log the set for a lifter that check didn't cover.
             val saved = save(lifterId)
+            lifterId = saved.setLog.userId
             synchronized(telemetryLock) {
                 val ui = _uiStateFlow.value
                 shown = ui.showsSet(sessionId, exerciseId, lifterId, setNumber)
@@ -7196,8 +7209,8 @@ class SwonalRepository(
      * The set of [sessionId]'s [exerciseId] for [lifterId] is the one on screen: in a routine, also
      * numbered as the step shown ([setNumber]), since consecutive steps can share the exercise.
      */
-    private fun KioskUiState.showsSet(sessionId: String, exerciseId: String, lifterId: String, setNumber: Int): Boolean =
-        sessionState.activeSessionId == sessionId && activeExerciseId == exerciseId && activeUser?.id == lifterId &&
+    private fun KioskUiState.showsSet(sessionId: String, exerciseId: String, lifterId: String?, setNumber: Int): Boolean =
+        sessionState.activeSessionId == sessionId && activeExerciseId == exerciseId && lifterId != null && activeUser?.id == lifterId &&
             (routineSteps.isEmpty() || currentStep?.setNumber == setNumber)
 
     /**
@@ -7633,7 +7646,7 @@ class SwonalRepository(
                     }
                 }
             }
-            _effectsFlow.tryEmit(KioskEffect.ShowWorkoutSummary(completed, prHits))
+            _effectsFlow.tryEmit(KioskEffect.ShowWorkoutSummary.forOwner(completed, prHits))
         }
         afterFinishWorkoutForTest?.invoke()
     }
@@ -8095,6 +8108,18 @@ class SwonalRepository(
 
     companion object {
         const val MAX_COACH_DELTA_LB = 20.0
+        /**
+         * Home Assistant's workout_completed event describes the whole session (every lifter's sets and
+         * volume), so its PR count is whole-session too; only the Nostr share is the owner's own.
+         */
+        fun workoutCompletedHaPayload(completed: WorkoutSession, sessionPrHits: List<PrHit>) = buildJsonObject {
+            put("sessionId", completed.id)
+            put("userId", completed.userId)
+            put("routineName", completed.template?.name ?: "Free Lift")
+            put("totalVolumeLb", round(completed.totalVolume).toInt())
+            put("setsCount", completed.setLogs.size)
+            put("prCount", sessionPrHits.size)
+        }
         /** safety_event reason for a button engage the daemon held (expect_accessory, see declareAccessory). */
         const val ACCESSORY_PENDING = "ACCESSORY_PENDING"
         /** A cutout reported this soon after a release can be that released lift's ([CutoutAttribution]). */
