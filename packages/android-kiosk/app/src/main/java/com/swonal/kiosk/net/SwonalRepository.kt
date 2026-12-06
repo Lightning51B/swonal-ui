@@ -5296,7 +5296,7 @@ class SwonalRepository(
     fun setPartnerMode(enabled: Boolean, partnerId: String? = null, expectedActiveUserId: String? = null) {
         synchronized(telemetryLock) {
             val ui = _uiStateFlow.value
-            if (ui.authRequired || ui.sessionState.partnerModeEnabled == enabled) return
+            if (ui.authRequired || (enabled && ui.sessionState.partnerModeEnabled)) return
             val engine = localEngine.getSessionState()
             val ids = if (enabled) {
                 if (isWeightCurrentlyEngaged()) return
@@ -5309,6 +5309,11 @@ class SwonalRepository(
                 val partner = if (partnerId == null) others.singleOrNull() else others.find { it.id == partnerId }
                 listOf(active.id, partner?.id ?: return)
             } else null
+            // A legacy enable can already be in the engine while the screen still shows Work In off.
+            if (!enabled) {
+                val off = localEngine.setPartnerMode(false)
+                _uiStateFlow.update { it.copy(sessionState = it.sessionState.copy(partnerModeEnabled = off.partnerModeEnabled)) }
+            }
             if (ui.wsConnected) {
                 val sent = sendWs(
                     buildJsonObject {
@@ -5323,7 +5328,8 @@ class SwonalRepository(
                 if (!sent) _effectsFlow.tryEmit(KioskEffect.ShowMessage("Work In could not reach the server. Try again."))
                 return
             }
-            val nextState = localEngine.setPartnerMode(enabled, ids, displayedLifterId = ids?.first(), expectedState = engine)
+            if (!enabled) return
+            val nextState = localEngine.setPartnerMode(true, ids, displayedLifterId = ids?.first(), expectedState = engine)
             _uiStateFlow.update { it.copy(sessionState = nextState) }
             if (engine.activeUserId != nextState.activeUserId) scope.launch { localEngine.persistCurrentActiveUser() }
         }

@@ -1099,6 +1099,21 @@ class LocalWorkoutEngineTest {
     }
 
     @Test
+    fun `deletion during a local set save ends the outgoing set without loading the fallback lifter`() = runBlocking {
+        engine.initialize(loadBundledSeed(), includeDemoUsersAndRoutines = true, catalog = loadCatalog())
+        val state = engine.getAppState(daemonConnected = true)
+        val (first, partner) = state.users
+        val session = engine.createSession(first.id)
+        engine.setPartnerMode(true, listOf(first.id, partner.id))
+        engine.beforeWorkInRotationForTest = { assertTrue(engine.deleteUser(first.id)) }
+        val result = engine.logSet(session.id, first.id, state.exercises.first().id, 1, weightLb = 50.0, repsCompleted = 5)
+        assertNull(result.partnerRotation)
+        assertEquals(partner.id, engine.getSessionState().activeUserId)
+        assertEquals(1, repsResetCount)
+        assertTrue(daemonWeights.isEmpty())
+    }
+
+    @Test
     fun `a lifter picked while a Work-In set saves keeps their turn, with no weight or rep reset`() = runBlocking {
         engine.initialize(loadBundledSeed(), includeDemoUsersAndRoutines = true, catalog = loadCatalog())
         val state = engine.getAppState(daemonConnected = true)

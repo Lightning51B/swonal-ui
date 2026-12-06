@@ -100,6 +100,9 @@ class LocalWorkoutEngine(
     @Volatile
     private var sessionState = SharedSessionState()
 
+    // Under stateLock, the removed lifter whose replacement was selected without a handoff.
+    private var fallbackFromUserId: String? = null
+
     private val _sessionStateFlow = MutableStateFlow(SharedSessionState())
     val sessionStateFlow: StateFlow<SharedSessionState> = _sessionStateFlow.asStateFlow()
 
@@ -187,7 +190,7 @@ class LocalWorkoutEngine(
             state
         } else {
             val fallback = users.firstOrNull()?.id.orEmpty()
-            updateSessionState { withActiveUser(fallback) }
+            updateSessionState { if (activeUserId == state.activeUserId) withActiveUser(fallback, fallback = true) else this }
         }
         return AppStateResponse(
             sessionState = validActive,
@@ -243,7 +246,8 @@ class LocalWorkoutEngine(
         }
     }
 
-    private fun SharedSessionState.withActiveUser(userId: String): SharedSessionState {
+    private fun SharedSessionState.withActiveUser(userId: String, fallback: Boolean = false): SharedSessionState {
+        fallbackFromUserId = if (fallback) activeUserId else null
         val index = partnerUserIds.indexOf(userId)
         return copy(
             activeUserId = userId,
@@ -275,6 +279,7 @@ class LocalWorkoutEngine(
             if (expectedState != null && this !== expectedState) return@updateSessionState this
             val ids = if (!partnerUserIds.isNullOrEmpty()) partnerUserIds else this.partnerUserIds
             val lifterId = displayedLifterId ?: activeUserId
+            if (enabled || lifterId != activeUserId) fallbackFromUserId = null
             copy(
                 activeUserId = lifterId,
                 partnerModeEnabled = enabled && ids.size >= 2,
@@ -286,6 +291,7 @@ class LocalWorkoutEngine(
 
     /** Mirror the confirmed participants while keeping the local workout, exercise and timer. */
     fun applyServerWorkIn(state: SharedSessionState): SharedSessionState = updateSessionState {
+        if (state.partnerModeEnabled || state.activeUserId != activeUserId) fallbackFromUserId = null
         copy(
             activeUserId = state.activeUserId.ifBlank { activeUserId },
             partnerModeEnabled = state.partnerModeEnabled,
@@ -391,7 +397,8 @@ class LocalWorkoutEngine(
         if (getSessionState().activeUserId == userId) {
             val next = db.listUsers().firstOrNull()
             if (next != null) {
-                setActiveUser(next.id)
+                updateSessionState { if (activeUserId == userId) withActiveUser(next.id, fallback = true) else this }
+                persistCurrentActiveUser()
             }
         }
         return deleted
@@ -811,9 +818,11 @@ class LocalWorkoutEngine(
             var rotatedTo: String? = null
             updateSessionState {
                 val workIn = partnerModeEnabled && partnerUserIds.size >= 2
-                keepCurrentReps = workIn || (state.partnerModeEnabled && activeUserId != effectiveUserId)
+                keepCurrentReps = workIn || (state.partnerModeEnabled && activeUserId != effectiveUserId &&
+                    fallbackFromUserId != effectiveUserId)
                 if (workIn && activeUserId == effectiveUserId && activeSessionId == sessionId) {
                     val nextIdx = (activePartnerIndex + 1) % partnerUserIds.size
+                    fallbackFromUserId = null
                     rotatedTo = partnerUserIds[nextIdx]
                     copy(activePartnerIndex = nextIdx, activeUserId = partnerUserIds[nextIdx])
                 } else this

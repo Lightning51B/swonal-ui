@@ -63,10 +63,13 @@ class SessionCoordinator extends EventEmitter {
     return this.activeUserSource === 'queue';
   }
 
-  /** An explicit change of lifter owns the next load. A deletion fallback has loaded nothing. */
-  changedWorkInTurnSince(before: SharedSessionState): boolean {
-    return before.partnerModeEnabled && before.activeUserId !== this.state.activeUserId &&
-      this.activeUserSource !== 'fallback';
+  workInHandoffSince(before: SharedSessionState) {
+    const changed = before.partnerModeEnabled && before.activeUserId !== this.state.activeUserId;
+    return {
+      // A fallback lifter may already be counting. Queueing alone never starts a set.
+      resetReps: !changed || this.activeUserSource === 'queue',
+      holdNextLoad: changed && this.activeUserSource === 'selection',
+    };
   }
 
   async selectFallbackIfMissing(db: PrismaClient): Promise<void> {
@@ -110,9 +113,13 @@ class SessionCoordinator extends EventEmitter {
         (expectedActiveUserId !== this.state.activeUserId || partnerUserIds?.[0] !== expectedActiveUserId)) {
       return null;
     }
+    // A re-enabled pair is a new turn even if a legacy client reuses the roster.
+    if (enabled && !this.state.partnerModeEnabled && (partnerUserIds?.length ?? 0) < 2) {
+      this.state.partnerUserIds = [...this.state.partnerUserIds];
+    }
     this.state.partnerModeEnabled = enabled;
     if (partnerUserIds && partnerUserIds.length >= 2) {
-      this.state.partnerUserIds = partnerUserIds;
+      this.state.partnerUserIds = [...partnerUserIds];
       this.state.activePartnerIndex = 0;
       this.state.activeUserId = partnerUserIds[0];
       this.activeUserSource = 'selection';

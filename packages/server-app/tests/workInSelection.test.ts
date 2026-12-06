@@ -59,13 +59,20 @@ describe('Work In selection', () => {
       });
       expect(states).toEqual([live.id, live.id]);
       expect(sessionCoordinator.getState().partnerModeEnabled).toBe(false);
-      expect(sessionCoordinator.changedWorkInTurnSince(before)).toBe(false);
+      expect(sessionCoordinator.workInHandoffSince(before)).toEqual({ resetReps: false, holdNextLoad: false });
       sessionCoordinator.setActiveUser('another-lifter');
-      expect(sessionCoordinator.changedWorkInTurnSince(before)).toBe(true);
+      expect(sessionCoordinator.workInHandoffSince(before)).toEqual({ resetReps: false, holdNextLoad: true });
     } finally {
       socket.terminate();
       await server.close();
     }
+  });
+
+  it('allows a completed set to reset reps and load the next step after queueing for an outsider', () => {
+    sessionCoordinator.setPartnerMode(true, ['alex', 'taylor']);
+    const before = sessionCoordinator.getState();
+    sessionCoordinator.queueWorkout({ userId: 'sam', templateId: 't', templateName: 'Routine', blocks: [], queuedAt: 'now' });
+    expect(sessionCoordinator.workInHandoffSince(before)).toEqual({ resetReps: true, holdNextLoad: false });
   });
 
   it('clears a deleted partner from the rotation', () => {

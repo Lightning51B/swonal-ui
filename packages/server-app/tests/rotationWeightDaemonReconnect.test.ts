@@ -47,7 +47,7 @@ describe('a held rotation weight across a daemon reconnect', () => {
 
   it('is dropped when the daemon socket closes, and never sent on the next link', async () => {
     const state = sessionCoordinator.getState();
-    const scope = { userId: state.activeUserId ?? null, sessionId: state.activeSessionId ?? null };
+    const scope = { userId: state.activeUserId, sessionId: state.activeSessionId, partnerUserIds: state.partnerUserIds };
     const rotation = { type: 'set_weight', weight_lb: 70, profile: 'standard', modifier_pct: 0, require_disengaged: true };
     rotationWeightHold.sentRotation(rotation, Date.now(), scope);
     daemonSocket!.send(JSON.stringify({ type: 'error', code: 'ENGAGED', command: 'set_weight', message: 'Refused' }));

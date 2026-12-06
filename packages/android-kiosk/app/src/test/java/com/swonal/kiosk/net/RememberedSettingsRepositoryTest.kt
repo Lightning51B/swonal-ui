@@ -505,6 +505,14 @@ class RememberedSettingsRepositoryTest {
     }
 
     @Test
+    fun `disable wins over a legacy enable before the screen observes it`() {
+        repo.localEngine.setPartnerMode(true, listOf("u-alex", "u-sam"))
+        assertFalse(repo.uiStateFlow.value.sessionState.partnerModeEnabled)
+        repeat(2) { repo.setPartnerMode(false) }
+        assertFalse(repo.localEngine.getSessionState().partnerModeEnabled)
+    }
+
+    @Test
     fun `a partner request cannot undo a prepared session before its lifter reaches the screen`() = runBlocking {
         val prepared = repo.localEngine.prepareSession("u-sam")
         repo.localEngine.activatePreparedSession(prepared)
