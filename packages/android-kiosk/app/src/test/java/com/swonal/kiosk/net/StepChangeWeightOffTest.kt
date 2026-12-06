@@ -3148,19 +3148,21 @@ class StepChangeWeightOffTest {
     fun `no Work-In rotation from a phone once the kiosk shows another lifter than the one who logged`() = withRepo {
         startRepo()
         val sessionId = workInFreeLift()
+        val outsider = repo.localEngine.createUser("Outside").id
         repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = true))
         // The lifter changes by a path other than a tap here (seq unchanged): the shown lifter is checked too.
         val hookRan = CompletableDeferred<Unit>()
         repo.beforeRemoteRotationForTest = {
             repo.beforeRemoteRotationForTest = null
             hookRan.complete(Unit)
-            repo.localEngine.setActiveUser(userId("Bea"))
+            repo.localEngine.setActiveUser(outsider)
             repo.refreshAppState()
-            assertEquals(userId("Bea"), repo.uiStateFlow.value.activeUser?.id)
+            assertEquals(outsider, repo.uiStateFlow.value.activeUser?.id)
         }
         withEmbeddedServer { port ->
             val (code, body) = postSet(port, sessionId, userId("Alex"), shownExerciseId(), weightLb = 50.0)
             assertEquals(201, code, "$body")
+            assertEquals(true, body["partnerTurnHeld"]?.jsonPrimitive?.booleanOrNull, "$body")
             assertTrue(body["partnerRotation"].let { it == null || it is JsonNull }, "no rotation started: $body")
         }
         assertTrue(hookRan.isCompleted, "the phone's log never reached its Work-In rotation")

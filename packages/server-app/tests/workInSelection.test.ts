@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { prisma } from '../src/server/db';
+import { createSwonalServer } from '../src/server/index';
 import { sessionCoordinator } from '../src/server/services/sessionState';
 
 describe('Work In selection', () => {
@@ -29,6 +32,40 @@ describe('Work In selection', () => {
       activeUserId: 'sam',
       partnerModeEnabled: false,
     });
+  });
+
+  it('sends the live fallback profile on startup and again when a socket requests a stale pair', async () => {
+    const live = await prisma.user.findFirstOrThrow({
+      where: { deletedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    sessionCoordinator.setPartnerMode(true, ['missing-profile', live.id]);
+    const before = sessionCoordinator.getState();
+    const server = await createSwonalServer({ port: 0, connectDaemonWs: false });
+    const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
+    try {
+      const states = await new Promise<string[]>((resolve, reject) => {
+        const lifters: string[] = [];
+        socket.on('error', reject);
+        socket.on('message', raw => {
+          const msg = JSON.parse(raw.toString());
+          if (msg.type !== 'session_state') return;
+          lifters.push(msg.state.activeUserId);
+          if (lifters.length === 2) resolve(lifters);
+          else socket.send(JSON.stringify({
+            type: 'set_partner_mode', enabled: true,
+            partnerUserIds: ['missing-profile', live.id], expectedActiveUserId: 'missing-profile',
+          }));
+        });
+      });
+      expect(states).toEqual([live.id, live.id]);
+      expect(sessionCoordinator.getState().partnerModeEnabled).toBe(false);
+      expect(sessionCoordinator.changedWorkInTurnSince(before)).toBe(false);
+      sessionCoordinator.setActiveUser('another-lifter');
+      expect(sessionCoordinator.changedWorkInTurnSince(before)).toBe(true);
+    } finally {
+      socket.terminate();
+      await server.close();
+    }
   });
 
   it('clears a deleted partner from the rotation', () => {

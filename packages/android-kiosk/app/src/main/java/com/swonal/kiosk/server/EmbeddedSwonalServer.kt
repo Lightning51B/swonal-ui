@@ -628,13 +628,15 @@ class EmbeddedSwonalServer(
                     val ids = (obj["partnerUserIds"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }
                     val expected = obj["expectedActiveUserId"]?.jsonPrimitive?.contentOrNull
                     if (repo.uiStateFlow.value.authRequired) return
-                    if (expected != null) {
+                    if (!enabled) {
+                        repo.setPartnerMode(false)
+                    } else if (expected != null) {
                         if (ids?.size == 2 && ids.first() == expected) {
-                            repo.setPartnerMode(enabled, ids[1], expected)
+                            repo.setPartnerMode(true, ids[1], expected)
                         }
                     } else {
-                        if (enabled && repo.isWeightCurrentlyEngaged()) return
-                        repo.localEngine.setPartnerMode(enabled, ids)
+                        if (repo.isWeightCurrentlyEngaged()) return
+                        repo.localEngine.setPartnerMode(true, ids)
                     }
                 }
                 "skip_rest_timer" -> repo.skipRestTimer()

@@ -505,6 +505,31 @@ class RememberedSettingsRepositoryTest {
     }
 
     @Test
+    fun `a partner request cannot undo a prepared session before its lifter reaches the screen`() = runBlocking {
+        val prepared = repo.localEngine.prepareSession("u-sam")
+        repo.localEngine.activatePreparedSession(prepared)
+        assertEquals("u-alex", repo.uiStateFlow.value.activeUser?.id)
+        repo.setPartnerMode(true, "u-sam", "u-alex")
+        val state = repo.localEngine.getSessionState()
+        assertEquals(prepared.session.id, state.activeSessionId)
+        assertEquals("u-sam", state.activeUserId)
+        assertFalse(state.partnerModeEnabled)
+    }
+
+    @Test
+    fun `confirmed server pair and subsequent disable reach local rotation without replacing the workout`() = runBlocking {
+        val session = repo.localEngine.createSession("u-alex", null)
+        val pair = SharedSessionState(activeUserId = "u-sam", partnerModeEnabled = true,
+            partnerUserIds = listOf("u-sam", "u-alex"))
+        repo.handleServerMessageForTest(WsInboundMessage.SessionStateUpdate(pair))
+        assertEquals("u-sam", repo.localEngine.getSessionState().activeUserId)
+        assertTrue(repo.localEngine.getSessionState().partnerModeEnabled)
+        repo.handleServerMessageForTest(WsInboundMessage.SessionStateUpdate(pair.copy(partnerModeEnabled = false)))
+        assertFalse(repo.localEngine.getSessionState().partnerModeEnabled)
+        assertEquals(session.id, repo.localEngine.getSessionState().activeSessionId)
+    }
+
+    @Test
     fun `Work-In ends when an outsider switches in or a selected partner is removed`() = runBlocking {
         val third = repo.localEngine.createUser("Taylor")
         repo.refreshAppState()

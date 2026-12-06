@@ -1052,6 +1052,10 @@ class SwonalRepository(
     private val exerciseChangeSeq = AtomicLong(0L)
     /** The last [exerciseChangeSeq] request that changed the screen. Guarded by [telemetryLock]. */
     private var appliedExerciseChangeSeq = 0L
+    // A server state may legitimately show another lifter than the local engine. That overlay
+    // can select a partner only while both the screen and the underlying engine snapshot still match.
+    private var serverLifterOverlay: Pair<SharedSessionState, SharedSessionState>? = null
+
     /** The exercise the server's last session_state named (null: none, or not since connecting). Guarded by [telemetryLock]. */
     private var lastServerExerciseId: String? = null
     /**
@@ -2207,6 +2211,15 @@ class SwonalRepository(
      */
     private fun applyServerSessionState(state: SharedSessionState, kioskUserId: String) {
         synchronized(telemetryLock) {
+            val local = localEngine.getSessionState()
+            if (state.partnerModeEnabled || local.partnerModeEnabled) {
+                localEngine.applyServerWorkIn(state)
+                if (local.activeUserId != state.activeUserId && state.activeUserId.isNotBlank()) {
+                    scope.launch { localEngine.persistCurrentActiveUser() }
+                }
+            }
+            val engine = localEngine.getSessionState()
+            serverLifterOverlay = if (state.activeUserId != engine.activeUserId) state to engine else null
             val serverEx = state.activeExerciseId?.takeIf { it.isNotBlank() }
             val realChange = serverEx != lastServerExerciseId ||
                 (state.activeUserId.isNotBlank() && state.activeUserId != kioskUserId)
@@ -5284,20 +5297,20 @@ class SwonalRepository(
         synchronized(telemetryLock) {
             val ui = _uiStateFlow.value
             if (ui.authRequired || ui.sessionState.partnerModeEnabled == enabled) return
+            val engine = localEngine.getSessionState()
             val ids = if (enabled) {
                 if (isWeightCurrentlyEngaged()) return
                 val active = ui.activeUser ?: return
+                if (active.id != engine.activeUserId &&
+                    serverLifterOverlay?.let { (shown, underlying) -> shown === ui.sessionState && underlying === engine } != true
+                ) return
                 if (expectedActiveUserId != null && active.id != expectedActiveUserId) return
                 val others = ui.users.filter { it.id != active.id }
                 val partner = if (partnerId == null) others.singleOrNull() else others.find { it.id == partnerId }
                 listOf(active.id, partner?.id ?: return)
             } else null
-            val previousLifter = localEngine.getSessionState().activeUserId
-            val nextState = localEngine.setPartnerMode(enabled, ids, displayedLifterId = ids?.first())
-            _uiStateFlow.update { it.copy(sessionState = nextState) }
-            if (previousLifter != nextState.activeUserId) scope.launch { localEngine.persistCurrentActiveUser() }
-            if (canSendMotorViaServer()) {
-                sendWs(
+            if (ui.wsConnected) {
+                val sent = sendWs(
                     buildJsonObject {
                         put("type", "set_partner_mode")
                         put("enabled", enabled)
@@ -5307,7 +5320,12 @@ class SwonalRepository(
                         }
                     }
                 )
+                if (!sent) _effectsFlow.tryEmit(KioskEffect.ShowMessage("Work In could not reach the server. Try again."))
+                return
             }
+            val nextState = localEngine.setPartnerMode(enabled, ids, displayedLifterId = ids?.first(), expectedState = engine)
+            _uiStateFlow.update { it.copy(sessionState = nextState) }
+            if (engine.activeUserId != nextState.activeUserId) scope.launch { localEngine.persistCurrentActiveUser() }
         }
     }
 
@@ -7196,6 +7214,7 @@ class SwonalRepository(
         var resetGen = 0L
         var frameAtLog = _telemetryFlow.value
         var switchSeqAtLog = 0L
+        var workInLifterAtLog: String? = null
         // No switch still on its way when the log began: a tap made before it, not shown yet, is
         // still the lifter's choice, and the rotation must not overtake it.
         var switchSettledAtLog = false
@@ -7230,6 +7249,7 @@ class SwonalRepository(
             val alreadyLogged = synchronized(telemetryLock) {
                 changeSeqAtLog = exerciseChangeSeq.get()
                 appliedAtLog = appliedExerciseChangeSeq
+                workInLifterAtLog = localEngine.getSessionState().let { if (it.partnerModeEnabled) it.activeUserId else null }
                 switchSeqAtLog = switchUserSeq.get()
                 switchSettledAtLog = settledSwitchSeq == switchSeqAtLog
                 liftFrameAtLog = _telemetryFlow.value
@@ -7370,7 +7390,12 @@ class SwonalRepository(
         // Work-In is on, but this log moved no one (the lifter it logged for isn't the active one,
         // say a second client's log of a set the first already rotated, or its rotation didn't
         // apply): the logging web client must not load its next step over the partner's turn.
-        val turnHeld = applied == null && localEngine.getSessionState().let { it.partnerModeEnabled && it.partnerUserIds.size >= 2 }
+        val turnHeld = applied == null && synchronized(telemetryLock) {
+            val now = localEngine.getSessionState()
+            (now.partnerModeEnabled && now.partnerUserIds.size >= 2) ||
+                // Switching outside the pair ends Work In but keeps its roster. Deletion removes the lifter.
+                (workInLifterAtLog in now.partnerUserIds && now.activeUserId != workInLifterAtLog)
+        }
         return Result.success(resp.copy(partnerRotation = applied, partnerTurnHeld = turnHeld))
     }
 

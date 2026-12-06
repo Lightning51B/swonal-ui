@@ -268,9 +268,11 @@ class LocalWorkoutEngine(
     fun setPartnerMode(
         enabled: Boolean,
         partnerUserIds: List<String>? = null,
-        displayedLifterId: String? = null
+        displayedLifterId: String? = null,
+        expectedState: SharedSessionState? = null
     ): SharedSessionState {
         return updateSessionState {
+            if (expectedState != null && this !== expectedState) return@updateSessionState this
             val ids = if (!partnerUserIds.isNullOrEmpty()) partnerUserIds else this.partnerUserIds
             val lifterId = displayedLifterId ?: activeUserId
             copy(
@@ -280,6 +282,16 @@ class LocalWorkoutEngine(
                 activePartnerIndex = ids.indexOf(lifterId).coerceAtLeast(0)
             )
         }
+    }
+
+    /** Mirror the confirmed participants while keeping the local workout, exercise and timer. */
+    fun applyServerWorkIn(state: SharedSessionState): SharedSessionState = updateSessionState {
+        copy(
+            activeUserId = state.activeUserId.ifBlank { activeUserId },
+            partnerModeEnabled = state.partnerModeEnabled,
+            partnerUserIds = state.partnerUserIds,
+            activePartnerIndex = state.activePartnerIndex
+        )
     }
 
     fun setRestTimer(endsAtMs: Long?): SharedSessionState {

@@ -1,3 +1,4 @@
+import type { PrismaClient } from '@prisma/client';
 import { EventEmitter } from 'events';
 import { DEFAULT_USERS } from '../../../prisma/seed';
 
@@ -49,7 +50,7 @@ class SessionCoordinator extends EventEmitter {
    * partner mode or rotation). Kept out of the shared state payload. A set logged without a userId
    * doesn't count as that queued lifter's in another owner's active session.
    */
-  private activeUserFromQueue = false;
+  private activeUserSource: 'selection' | 'queue' | 'fallback' = 'selection';
 
   /** Workouts recently ended by [clearActiveSessionIf] (deleted elsewhere); newest last, bounded. */
   private readonly endedSessionIds = new Set<string>();
@@ -59,12 +60,33 @@ class SessionCoordinator extends EventEmitter {
   }
 
   isActiveUserFromQueue(): boolean {
-    return this.activeUserFromQueue;
+    return this.activeUserSource === 'queue';
+  }
+
+  /** An explicit change of lifter owns the next load. A deletion fallback has loaded nothing. */
+  changedWorkInTurnSince(before: SharedSessionState): boolean {
+    return before.partnerModeEnabled && before.activeUserId !== this.state.activeUserId &&
+      this.activeUserSource !== 'fallback';
+  }
+
+  async selectFallbackIfMissing(db: PrismaClient): Promise<void> {
+    const id = this.state.activeUserId;
+    const live = await db.user.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
+    if (live) return;
+    const first = await db.user.findFirst({
+      where: { deletedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true },
+    });
+    if (first && this.state.activeUserId === id) {
+      this.removeWorkInParticipant(id);
+      this.updateActiveUser(first.id);
+      this.activeUserSource = 'fallback';
+      this.emit('state_changed', this.getState());
+    }
   }
 
   setActiveUser(userId: string): SharedSessionState {
     this.updateActiveUser(userId);
-    this.activeUserFromQueue = false;
+    this.activeUserSource = 'selection';
     this.emit('state_changed', this.getState());
     return this.getState();
   }
@@ -83,17 +105,17 @@ class SessionCoordinator extends EventEmitter {
     this.setPartnerMode(false);
   }
 
-  setPartnerMode(enabled: boolean, partnerUserIds?: string[], expectedActiveUserId?: string): SharedSessionState {
+  setPartnerMode(enabled: boolean, partnerUserIds?: string[], expectedActiveUserId?: string): SharedSessionState | null {
     if (enabled && expectedActiveUserId !== undefined &&
         (expectedActiveUserId !== this.state.activeUserId || partnerUserIds?.[0] !== expectedActiveUserId)) {
-      return this.getState();
+      return null;
     }
     this.state.partnerModeEnabled = enabled;
     if (partnerUserIds && partnerUserIds.length >= 2) {
       this.state.partnerUserIds = partnerUserIds;
       this.state.activePartnerIndex = 0;
       this.state.activeUserId = partnerUserIds[0];
-      this.activeUserFromQueue = false;
+      this.activeUserSource = 'selection';
     }
     this.emit('state_changed', this.getState());
     return this.getState();
@@ -106,7 +128,7 @@ class SessionCoordinator extends EventEmitter {
     this.state.activePartnerIndex =
       (this.state.activePartnerIndex + 1) % this.state.partnerUserIds.length;
     this.state.activeUserId = this.state.partnerUserIds[this.state.activePartnerIndex];
-    this.activeUserFromQueue = false;
+    this.activeUserSource = 'selection';
     this.emit('state_changed', this.getState());
     return this.getState();
   }
@@ -158,7 +180,7 @@ class SessionCoordinator extends EventEmitter {
     // stays deliberate); only a switch made by the queue counts as queue-only.
     if (this.state.activeUserId !== payload.userId) {
       this.updateActiveUser(payload.userId);
-      this.activeUserFromQueue = true;
+      this.activeUserSource = 'queue';
     }
     this.state.queuedWorkout = payload;
     this.emit('workout_queued', payload);

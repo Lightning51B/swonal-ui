@@ -108,6 +108,8 @@ export async function createSwonalServer(
     await seedDatabase(prisma);
   }
 
+  await sessionCoordinator.selectFallbackIfMissing(prisma);
+
   const daemonHttpUrl =
     options.daemonHttpUrl ?? serverConfig.TONAL_DAEMON_URL;
   const daemonWsUrl =
@@ -720,11 +722,12 @@ export async function createSwonalServer(
         if (type === 'set_active_user' && typeof msg.userId === 'string') {
           sessionCoordinator.setActiveUser(msg.userId);
         } else if (type === 'set_partner_mode') {
-          sessionCoordinator.setPartnerMode(
+          const applied = sessionCoordinator.setPartnerMode(
             Boolean(msg.enabled),
             Array.isArray(msg.partnerUserIds) ? (msg.partnerUserIds as string[]) : undefined,
             typeof msg.expectedActiveUserId === 'string' ? msg.expectedActiveUserId : undefined
           );
+          if (!applied) client.send(JSON.stringify({ type: 'session_state', state: sessionCoordinator.getState() }));
         } else if (type === 'skip_rest_timer') {
           sessionCoordinator.setRestTimer(null);
         } else if (type === 'start_rest_timer') {

@@ -335,13 +335,7 @@ const PUBLIC_USER_SELECT = {
       ]);
       sessionCoordinator.removeWorkInParticipant(req.params.id);
       if (sessionCoordinator.getState().activeUserId === req.params.id) {
-        const nextUser = await prisma.user.findFirst({
-          where: { deletedAt: null },
-          orderBy: { createdAt: 'asc' },
-        });
-        if (nextUser) {
-          sessionCoordinator.setActiveUser(nextUser.id);
-        }
+        await sessionCoordinator.selectFallbackIfMissing(prisma);
       }
       bridge.broadcastToClients({ type: 'users_updated' });
       res.json({ ok: true });
@@ -1101,8 +1095,7 @@ const PUBLIC_USER_SELECT = {
           announceRotation();
         }
       } else {
-        const lifterChangedDuringWorkIn =
-          activeState.partnerModeEnabled && activeState.activeUserId !== rotationState.activeUserId;
+        const lifterChangedDuringWorkIn = sessionCoordinator.changedWorkInTurnSince(activeState);
         if (!lifterChangedDuringWorkIn) bridge.sendToDaemon({ type: 'reset_reps' });
         partnerTurnHeld = lifterChangedDuringWorkIn ||
           (rotationState.partnerModeEnabled && rotationState.partnerUserIds.length >= 2);
