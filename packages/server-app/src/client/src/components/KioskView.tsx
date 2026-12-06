@@ -96,6 +96,7 @@ import {
   HomeAssistantBusStatus,
 } from '../types';
 import { soundEngine } from '../utils/soundEngine';
+import { sidesOf, sidesRepsSuffix, sidesTag, upNextLabel } from '../utils/sidesLabel';
 import { armsMatchExercise, formatArmTarget } from '../utils/armPositions';
 import { resolveAccessory } from '../utils/accessories';
 import { ATTACHMENT_BUTTONS, accessoryLabel } from '../utils/accessoryLabels';
@@ -1621,6 +1622,14 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                   {activeExercise.muscleGroup}
                 </span>
               )}
+              {sidesTag(sidesOf(activeExercise)) && (
+                <span
+                  className="px-3 py-1 rounded-full border text-xs font-extrabold uppercase tracking-wider whitespace-nowrap shrink-0"
+                  style={{ borderColor: 'var(--accent-primary)', color: 'var(--accent-ink)' }}
+                >
+                  {sidesTag(sidesOf(activeExercise))}
+                </span>
+              )}
             </div>
             <h1 className="text-4xl font-black tracking-tight leading-tight">
               {activeExercise?.name ?? (missingExerciseId ? 'Exercise not found' : 'Select Movement')}
@@ -1634,7 +1643,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               ) : currentStep ? (
                 <span>
                   Set {currentStep.setNumber} of {currentStep.totalSetsInItem} • Target{' '}
-                  {currentStep.targetReps} reps
+                  {currentStep.targetReps} reps{sidesRepsSuffix(currentStep.targetReps, sidesOf(activeExercise))}
                 </span>
               ) : (
                 <span>{activeExercise?.notes || 'Tap weight gauge or use handle click to engage'}</span>
@@ -2320,8 +2329,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
             {/* Up Next Scheduled Movement Preview */}
             <div className="elevated-pill rounded-2xl px-5 py-3.5 text-left max-w-sm">
-              <p className="text-[11px] uppercase tracking-widest font-extrabold opacity-65">
-                Up Next
+              <p className="text-[11px] uppercase tracking-widest font-extrabold opacity-65 truncate">
+                {upNextLabel(nextExercise && nextStep ? sidesOf(nextExercise) : null)}
               </p>
               {nextExercise && nextStep ? (
                 <>
