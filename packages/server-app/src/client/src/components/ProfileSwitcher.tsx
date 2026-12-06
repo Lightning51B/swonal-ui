@@ -42,7 +42,7 @@ export function ProfileSwitcher({ users, activeUserId, onSelect, weightEnabled, 
       : 'elevated-pill opacity-70 hover:opacity-100';
     return (
       <button
-        key={user.id}
+        key={isTrigger ? 'profile-trigger' : user.id}
         ref={isTrigger ? trigger : undefined}
         type="button"
         aria-label={isTrigger ? `Switch profile, current profile: ${active ? user.name : 'none'}` : user.name}
