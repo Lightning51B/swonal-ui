@@ -72,7 +72,7 @@ class SessionCoordinator extends EventEmitter {
     };
   }
 
-  async selectFallbackIfMissing(db: PrismaClient): Promise<void> {
+  async selectFallbackIfMissing(db: PrismaClient, beforeHandoff?: () => void): Promise<void> {
     const id = this.state.activeUserId;
     const live = await db.user.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
     if (live) return;
@@ -81,6 +81,7 @@ class SessionCoordinator extends EventEmitter {
     });
     if (first && this.state.activeUserId === id) {
       this.removeWorkInParticipant(id);
+      beforeHandoff?.();
       this.updateActiveUser(first.id);
       this.activeUserSource = 'fallback';
       this.emit('state_changed', this.getState());

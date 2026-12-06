@@ -1114,6 +1114,20 @@ class LocalWorkoutEngineTest {
     }
 
     @Test
+    fun `deleting the outgoing lifter during the weight lookup cancels the surviving partner's load`() = runBlocking {
+        engine.initialize(loadBundledSeed(), includeDemoUsersAndRoutines = true, catalog = loadCatalog())
+        val state = engine.getAppState(daemonConnected = true)
+        val (first, partner) = state.users
+        val session = engine.createSession(first.id)
+        engine.setPartnerMode(true, listOf(first.id, partner.id))
+        engine.beforeWorkInPartnerWeightForTest = { assertTrue(engine.deleteUser(first.id)) }
+        engine.logSet(session.id, first.id, state.exercises.first().id, 1, weightLb = 50.0, repsCompleted = 5)
+        assertEquals(partner.id, engine.getSessionState().activeUserId)
+        assertFalse(engine.getSessionState().partnerModeEnabled)
+        assertTrue(daemonWeights.isEmpty())
+    }
+
+    @Test
     fun `a lifter picked while a Work-In set saves keeps their turn, with no weight or rep reset`() = runBlocking {
         engine.initialize(loadBundledSeed(), includeDemoUsersAndRoutines = true, catalog = loadCatalog())
         val state = engine.getAppState(daemonConnected = true)

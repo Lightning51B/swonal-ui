@@ -3080,6 +3080,24 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `stopping and restarting the same pair cancels a pending phone rotation`() = withRepo {
+        startRepo()
+        val sessionId = workInFreeLift()
+        repo.beforeRemoteRotationForTest = {
+            repo.setPartnerMode(false)
+            repo.localEngine.setPartnerMode(true, listOf(userId("Alex"), userId("Bea")))
+        }
+        withEmbeddedServer { port ->
+            val (code, body) = postSet(port, sessionId, userId("Alex"), shownExerciseId(), weightLb = 50.0)
+            assertEquals(201, code)
+            assertTrue(body["partnerRotation"].let { it == null || it is JsonNull })
+            assertEquals(true, body["partnerTurnHeld"]?.jsonPrimitive?.booleanOrNull)
+        }
+        assertEquals(userId("Alex"), repo.localEngine.getSessionState().activeUserId)
+        assertNull(repo.owedWeightForTest())
+    }
+
+    @Test
     fun `a lifter tapped while a phone's set is refreshing keeps the kiosk over the Work-In rotation`() = withRepo {
         startRepo()
         val sessionId = workInFreeLift()

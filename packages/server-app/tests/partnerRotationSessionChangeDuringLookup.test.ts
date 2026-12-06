@@ -8,7 +8,7 @@ import { createApiRouter } from '../src/server/routes/apiRoutes';
 import { sessionCoordinator } from '../src/server/services/sessionState';
 
 describe('Work-In rotation invalidated during the partner lookup', () => {
-  it.each(['session ended', 'outgoing partner deleted'])('sends no weight or announcement after %s', async change => {
+  it.each(['session ended', 'outgoing partner deleted', 'pair stopped and weight changed', 'pair stopped and session ended'])('sends no weight or announcement after %s', async change => {
     const { rotationWeightHold } = await import('../src/server/services/rotationWeight');
     const sent: Array<Record<string, unknown>> = [];
     const broadcasts: Array<Record<string, unknown>> = [];
@@ -40,8 +40,10 @@ describe('Work-In rotation invalidated during the partner lookup', () => {
     ) => {
       if (JSON.stringify(args.where ?? {}).includes(DEFAULT_USERS.USER_TWO_ID)) {
         expect(sent.filter(msg => msg.type === 'reset_reps')).toHaveLength(1);
-        if (change === 'session ended') sessionCoordinator.setActiveSession(null);
-        else sessionCoordinator.removeWorkInParticipant(DEFAULT_USERS.USER_ONE_ID);
+        if (change.startsWith('pair stopped')) sessionCoordinator.setPartnerMode(false);
+        if (change.endsWith('session ended')) sessionCoordinator.setActiveSession(null);
+        if (change === 'outgoing partner deleted') sessionCoordinator.removeWorkInParticipant(DEFAULT_USERS.USER_ONE_ID);
+        if (change.endsWith('weight changed')) rotationWeightHold.otherSetWeightSent();
       }
       return realAggregate(args);
     }) as unknown as typeof prisma.setLog.aggregate);
@@ -81,13 +83,12 @@ describe('Work-In rotation invalidated during the partner lookup', () => {
         })
       );
       expect(sessionCoordinator.getState().activeUserId).toBe(DEFAULT_USERS.USER_TWO_ID);
-      expect(sessionCoordinator.getState().activeSessionId).toBe(change === 'session ended' ? null : sessionId);
+      expect(sessionCoordinator.getState().activeSessionId).toBe(change.endsWith('session ended') ? null : sessionId);
       expect(sent.filter((m) => m.type === 'set_weight')).toEqual([]);
       expect(sent.filter(m => m.type === 'reset_reps')).toHaveLength(1);
       expect(broadcasts.some((m) => m.type === 'partner_rotated')).toBe(false);
       expect(body.partnerRotation).toBeNull();
-      // A removed pair no longer owns a load. A changed session supersedes its rotation.
-      expect(body.partnerRotationSuperseded).toBe(change === 'session ended');
+      expect(body.partnerRotationSuperseded).toBe(true);
       expect(body.partnerTurnHeld).toBe(false);
       // Nothing was sent for the rotation, so a refusal of some other set_weight is not taken for it.
       expect(

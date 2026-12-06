@@ -505,6 +505,25 @@ class RememberedSettingsRepositoryTest {
     }
 
     @Test
+    fun `an offline Work In stop survives enabled snapshots until the server confirms it`() {
+        val server = "http://127.0.0.1:9810"
+        repo.prefs.syncMode = SyncMode.SERVER_SYNC
+        repo.prefs.syncServerUrl = server
+        val enabled = SharedSessionState(activeUserId = "u-alex", partnerModeEnabled = true, partnerUserIds = listOf("u-alex", "u-sam"))
+        fun snapshot(state: SharedSessionState) = repo.handleServerMessageForTest(WsInboundMessage.SessionStateUpdate(state))
+        snapshot(enabled)
+        repo.setPartnerMode(false)
+        snapshot(enabled)
+        assertTrue(repo.prefs.hasPendingWorkInStop(server))
+        assertFalse(repo.localEngine.getSessionState().partnerModeEnabled)
+        assertFalse(repo.uiStateFlow.value.sessionState.partnerModeEnabled)
+        snapshot(enabled.copy(partnerModeEnabled = false))
+        assertFalse(repo.prefs.hasPendingWorkInStop(server))
+        snapshot(enabled)
+        assertTrue(repo.localEngine.getSessionState().partnerModeEnabled)
+    }
+
+    @Test
     fun `disable wins over a legacy enable before the screen observes it`() {
         repo.localEngine.setPartnerMode(true, listOf("u-alex", "u-sam"))
         assertFalse(repo.uiStateFlow.value.sessionState.partnerModeEnabled)

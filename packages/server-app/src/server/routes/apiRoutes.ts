@@ -333,9 +333,12 @@ const PUBLIC_USER_SELECT = {
           data: { deletedAt: now },
         }),
       ]);
+      const deletingWorkInLifter = sessionCoordinator.getState().partnerModeEnabled;
       sessionCoordinator.removeWorkInParticipant(req.params.id);
       if (sessionCoordinator.getState().activeUserId === req.params.id) {
-        await sessionCoordinator.selectFallbackIfMissing(prisma);
+        await sessionCoordinator.selectFallbackIfMissing(prisma, () => {
+          if (deletingWorkInLifter) bridge.sendToDaemon({ type: 'reset_reps' });
+        });
       }
       bridge.broadcastToClients({ type: 'users_updated' });
       res.json({ ok: true });
@@ -1062,8 +1065,8 @@ const PUBLIC_USER_SELECT = {
           rotationWeightHold.isLatestRotation(rotationToken);
         if (!stateNow.partnerModeEnabled || stateNow.partnerUserIds !== rotationScope.partnerUserIds) {
           // The pair ended during the lookup. Its weight and announcement are no longer due.
-          const handoff = sessionCoordinator.workInHandoffSince(nextState);
-          partnerTurnHeld = handoff.holdNextLoad || stateNow.partnerModeEnabled;
+          // The handoff already happened. The outgoing client's next step no longer owns the motor.
+          partnerRotationSuperseded = true;
         } else if (!stillThisRotation || rotationWeightHold.otherSetWeightRevision() !== otherSetWeightsAtRotation) {
           // The active lifter or session changed during the lookup, a client set a weight meanwhile, or a newer
           // rotation began: this weight is no longer the active lifter's (or is older than the client's or the
