@@ -1990,6 +1990,10 @@ class MainActivity : AppCompatActivity() {
         popup.setBackgroundDrawable(currentPalette.surfaceCardDrawable(density, 14f))
         popup.elevation = dp(6).toFloat()
         popup.isOutsideTouchable = true
+        popup.setTouchInterceptor { _, _ ->
+            com.swonal.kiosk.util.IdleActivityTracker.noteActivity()
+            false
+        }
         popup.setOnDismissListener { profileMenu = null }
         profileMenu = popup
         popup.showAsDropDown(anchor)
