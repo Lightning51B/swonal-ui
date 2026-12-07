@@ -102,14 +102,31 @@ class SessionCoordinator extends EventEmitter {
     if (index < 0) this.state.partnerModeEnabled = false;
   }
 
+  private partnerRequestRevision = 0;
+
   removeWorkInParticipant(userId: string): void {
+    // A deleted profile may also belong to a pair whose database lookup is in flight.
+    this.partnerRequestRevision++;
     if (!this.state.partnerUserIds.includes(userId)) return;
     this.state.partnerUserIds = this.state.partnerUserIds.filter(id => id !== userId);
     this.state.activePartnerIndex = 0;
     this.setPartnerMode(false);
   }
 
+  async setPartnerModeFromClient(
+    db: PrismaClient, enabled: boolean, partnerUserIds?: string[], expectedActiveUserId?: string
+  ): Promise<SharedSessionState | null> {
+    if (!enabled) return this.setPartnerMode(false);
+    const revision = ++this.partnerRequestRevision;
+    const ids = partnerUserIds ?? this.state.partnerUserIds;
+    if (ids.length < 2 || ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length) return null;
+    const count = await db.user.count({ where: { id: { in: ids }, deletedAt: null } });
+    if (count !== ids.length || revision !== this.partnerRequestRevision) return null;
+    return this.setPartnerMode(true, partnerUserIds, expectedActiveUserId);
+  }
+
   setPartnerMode(enabled: boolean, partnerUserIds?: string[], expectedActiveUserId?: string): SharedSessionState | null {
+    this.partnerRequestRevision++;
     if (enabled && expectedActiveUserId !== undefined &&
         (expectedActiveUserId !== this.state.activeUserId || partnerUserIds?.[0] !== expectedActiveUserId)) {
       return null;

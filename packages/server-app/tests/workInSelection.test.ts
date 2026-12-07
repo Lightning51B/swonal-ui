@@ -75,6 +75,33 @@ describe('Work In selection', () => {
     expect(sessionCoordinator.workInHandoffSince(before)).toEqual({ resetReps: true, holdNextLoad: false });
   });
 
+  it('rejects a picker selection when its partner was deleted after the roster loaded', async () => {
+    const active = await prisma.user.findFirstOrThrow({ where: { deletedAt: null } });
+    const partner = await prisma.user.create({ data: { name: 'Partner from stale picker' } });
+    try {
+      const ids = [active.id, partner.id];
+      sessionCoordinator.setActiveUser(active.id);
+      expect(await sessionCoordinator.setPartnerModeFromClient(prisma, true, ids, active.id)).toBeTruthy();
+      await prisma.user.update({ where: { id: partner.id }, data: { deletedAt: new Date() } });
+      sessionCoordinator.removeWorkInParticipant(partner.id);
+      expect(await sessionCoordinator.setPartnerModeFromClient(prisma, true, ids, active.id)).toBeNull();
+      expect(sessionCoordinator.rotatePartner()).toMatchObject({ activeUserId: active.id, partnerModeEnabled: false });
+    } finally {
+      await prisma.user.delete({ where: { id: partner.id } });
+    }
+  });
+
+  it('a later stop cancels a pending partner lookup', async () => {
+    const users = await prisma.user.findMany({ where: { deletedAt: null }, take: 2 });
+    const ids = users.map(user => user.id);
+    expect(ids).toHaveLength(2);
+    sessionCoordinator.setActiveUser(ids[0]);
+    const pending = sessionCoordinator.setPartnerModeFromClient(prisma, true, ids, ids[0]);
+    await sessionCoordinator.setPartnerModeFromClient(prisma, false);
+    expect(await pending).toBeNull();
+    expect(sessionCoordinator.getState().partnerModeEnabled).toBe(false);
+  });
+
   it('clears a deleted partner from the rotation', () => {
     sessionCoordinator.setPartnerMode(true, ['alex', 'taylor'], 'alex');
     sessionCoordinator.removeWorkInParticipant('taylor');

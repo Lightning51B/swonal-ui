@@ -580,7 +580,7 @@ export async function createSwonalServer(
     // it as the motor's current state (it can be the startup default or predate a daemon restart).
     client.send(JSON.stringify({ ...latestTelemetry, snapshot: true }));
 
-    client.on('message', (raw) => {
+    client.on('message', async (raw) => {
       try {
         const msg = JSON.parse(raw.toString()) as Record<string, unknown>;
         const type = String(msg.type || '');
@@ -751,7 +751,8 @@ export async function createSwonalServer(
         if (type === 'set_active_user' && typeof msg.userId === 'string') {
           sessionCoordinator.setActiveUser(msg.userId);
         } else if (type === 'set_partner_mode') {
-          const applied = sessionCoordinator.setPartnerMode(
+          const applied = await sessionCoordinator.setPartnerModeFromClient(
+            prisma,
             Boolean(msg.enabled),
             Array.isArray(msg.partnerUserIds) ? (msg.partnerUserIds as string[]) : undefined,
             typeof msg.expectedActiveUserId === 'string' ? msg.expectedActiveUserId : undefined
