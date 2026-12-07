@@ -91,6 +91,19 @@ describe('Work In selection', () => {
     }
   });
 
+  it('keeps a newer lifter selection when an older client is starting Work In', async () => {
+    const users = await prisma.user.findMany({ where: { deletedAt: null }, take: 2 });
+    const ids = users.map(user => user.id);
+    expect(ids).toHaveLength(2);
+    sessionCoordinator.setActiveUser(ids[0]);
+    const pending = sessionCoordinator.setPartnerModeFromClient(prisma, true, ids);
+    sessionCoordinator.setActiveUser(ids[1]);
+    expect(await pending).toBeNull();
+    expect(sessionCoordinator.getState()).toMatchObject({ activeUserId: ids[1], partnerModeEnabled: false });
+    expect(await sessionCoordinator.setPartnerModeFromClient(prisma, true, ids))
+      .toMatchObject({ activeUserId: ids[0], partnerModeEnabled: true });
+  });
+
   it('a later stop cancels a pending partner lookup', async () => {
     const users = await prisma.user.findMany({ where: { deletedAt: null }, take: 2 });
     const ids = users.map(user => user.id);

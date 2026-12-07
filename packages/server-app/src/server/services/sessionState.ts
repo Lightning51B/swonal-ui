@@ -34,6 +34,7 @@ export interface SharedSessionState {
 }
 
 class SessionCoordinator extends EventEmitter {
+  private partnerRequestRevision = 0;
   private state: SharedSessionState = {
     activeUserId: DEFAULT_USERS.USER_ONE_ID,
     partnerModeEnabled: false,
@@ -96,13 +97,12 @@ class SessionCoordinator extends EventEmitter {
   }
 
   private updateActiveUser(userId: string): void {
+    this.partnerRequestRevision++;
     this.state.activeUserId = userId;
     const index = this.state.partnerUserIds.indexOf(userId);
     this.state.activePartnerIndex = Math.max(index, 0);
     if (index < 0) this.state.partnerModeEnabled = false;
   }
-
-  private partnerRequestRevision = 0;
 
   removeWorkInParticipant(userId: string): void {
     // A deleted profile may also belong to a pair whose database lookup is in flight.
@@ -150,6 +150,7 @@ class SessionCoordinator extends EventEmitter {
     if (!this.state.partnerModeEnabled || this.state.partnerUserIds.length < 2) {
       return this.getState();
     }
+    this.partnerRequestRevision++;
     this.state.activePartnerIndex =
       (this.state.activePartnerIndex + 1) % this.state.partnerUserIds.length;
     this.state.activeUserId = this.state.partnerUserIds[this.state.activePartnerIndex];
