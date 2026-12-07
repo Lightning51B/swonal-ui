@@ -128,6 +128,38 @@ describe('Work In selection', () => {
       .toMatchObject({ activeUserId: ids[0], partnerModeEnabled: true });
   });
 
+  it.each(['missing partner', 'wrong active lifter', 'duplicate partner'])(
+    'keeps a valid pending selection when another client submits a %s', async invalid => {
+      const users = await prisma.user.findMany({ where: { deletedAt: null }, take: 2 });
+      const ids = users.map(user => user.id);
+      sessionCoordinator.setActiveUser(ids[0]);
+      const valid = sessionCoordinator.setPartnerModeFromClient(prisma, true, ids, ids[0]);
+      const partner = invalid === 'missing partner' ? 'deleted-id' : invalid === 'duplicate partner' ? ids[0] : ids[1];
+      const stale = sessionCoordinator.setPartnerModeFromClient(prisma, true, [ids[0], partner],
+        invalid === 'wrong active lifter' ? ids[1] : ids[0]);
+      expect(await stale).toBeNull();
+      expect(await valid).toMatchObject({ partnerModeEnabled: true, partnerUserIds: ids });
+    }
+  );
+
+  it('keeps the newest valid pair when database checks finish in reverse order', async () => {
+    let finishFirst!: (count: number) => void;
+    const firstCount = new Promise<number>(resolve => { finishFirst = resolve; });
+    const lookup = vi.spyOn(prisma.user, 'count')
+      .mockImplementationOnce(() => firstCount)
+      .mockResolvedValueOnce(2);
+    try {
+      const earlier = sessionCoordinator.setPartnerModeFromClient(prisma, true, ['alex', 'sam'], 'alex');
+      const later = sessionCoordinator.setPartnerModeFromClient(prisma, true, ['alex', 'taylor'], 'alex');
+      expect(await later).toMatchObject({ partnerUserIds: ['alex', 'taylor'] });
+      finishFirst(2);
+      expect(await earlier).toBeNull();
+      expect(sessionCoordinator.getState().partnerUserIds).toEqual(['alex', 'taylor']);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   it('a later stop cancels a pending partner lookup', async () => {
     const users = await prisma.user.findMany({ where: { deletedAt: null }, take: 2 });
     const ids = users.map(user => user.id);

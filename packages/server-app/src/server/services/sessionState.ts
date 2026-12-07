@@ -34,7 +34,9 @@ export interface SharedSessionState {
 }
 
 class SessionCoordinator extends EventEmitter {
-  private partnerRequestRevision = 0;
+  // Order requests by arrival, but only accepted session changes supersede older requests.
+  private nextPartnerRequest = 0;
+  private lastAppliedPartnerRequest = 0;
   private profileDeletionRevision = 0;
   private state: SharedSessionState = {
     activeUserId: DEFAULT_USERS.USER_ONE_ID,
@@ -102,7 +104,7 @@ class SessionCoordinator extends EventEmitter {
   }
 
   private updateActiveUser(userId: string): void {
-    this.partnerRequestRevision++;
+    this.lastAppliedPartnerRequest = ++this.nextPartnerRequest;
     this.state.activeUserId = userId;
     const index = this.state.partnerUserIds.indexOf(userId);
     this.state.activePartnerIndex = Math.max(index, 0);
@@ -111,8 +113,6 @@ class SessionCoordinator extends EventEmitter {
 
   removeWorkInParticipant(userId: string): void {
     this.profileDeletionRevision++;
-    // A deleted profile may also belong to a pair whose database lookup is in flight.
-    this.partnerRequestRevision++;
     if (!this.state.partnerUserIds.includes(userId)) return;
     this.state.partnerUserIds = this.state.partnerUserIds.filter(id => id !== userId);
     this.state.activePartnerIndex = 0;
@@ -123,20 +123,31 @@ class SessionCoordinator extends EventEmitter {
     db: PrismaClient, enabled: boolean, partnerUserIds?: string[], expectedActiveUserId?: string
   ): Promise<SharedSessionState | null> {
     if (!enabled) return this.setPartnerMode(false);
-    const revision = ++this.partnerRequestRevision;
+    const request = ++this.nextPartnerRequest;
     const ids = partnerUserIds ?? this.state.partnerUserIds;
     if (ids.length < 2 || ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length) return null;
-    const count = await db.user.count({ where: { id: { in: ids }, deletedAt: null } });
-    if (count !== ids.length || revision !== this.partnerRequestRevision) return null;
-    return this.setPartnerMode(true, partnerUserIds, expectedActiveUserId);
+    while (request > this.lastAppliedPartnerRequest) {
+      const revision = this.profileDeletionRevision;
+      const count = await db.user.count({ where: { id: { in: ids }, deletedAt: null } });
+      if (request <= this.lastAppliedPartnerRequest) return null;
+      if (revision !== this.profileDeletionRevision) continue;
+      if (count !== ids.length || (!partnerUserIds && ids !== this.state.partnerUserIds)) return null;
+      return this.applyPartnerMode(true, partnerUserIds, expectedActiveUserId, request);
+    }
+    return null;
   }
 
   setPartnerMode(enabled: boolean, partnerUserIds?: string[], expectedActiveUserId?: string): SharedSessionState | null {
-    this.partnerRequestRevision++;
+    return this.applyPartnerMode(enabled, partnerUserIds, expectedActiveUserId, ++this.nextPartnerRequest);
+  }
+
+  private applyPartnerMode(enabled: boolean, partnerUserIds: string[] | undefined, expectedActiveUserId: string | undefined,
+    request: number): SharedSessionState | null {
     if (enabled && expectedActiveUserId !== undefined &&
         (expectedActiveUserId !== this.state.activeUserId || partnerUserIds?.[0] !== expectedActiveUserId)) {
       return null;
     }
+    this.lastAppliedPartnerRequest = request;
     // A re-enabled pair is a new turn even if a legacy client reuses the roster.
     if (enabled && !this.state.partnerModeEnabled && (partnerUserIds?.length ?? 0) < 2) {
       this.state.partnerUserIds = [...this.state.partnerUserIds];
@@ -156,7 +167,7 @@ class SessionCoordinator extends EventEmitter {
     if (!this.state.partnerModeEnabled || this.state.partnerUserIds.length < 2) {
       return this.getState();
     }
-    this.partnerRequestRevision++;
+    this.lastAppliedPartnerRequest = ++this.nextPartnerRequest;
     this.state.activePartnerIndex =
       (this.state.activePartnerIndex + 1) % this.state.partnerUserIds.length;
     this.state.activeUserId = this.state.partnerUserIds[this.state.activePartnerIndex];
