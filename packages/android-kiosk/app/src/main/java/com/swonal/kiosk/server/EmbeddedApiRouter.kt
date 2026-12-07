@@ -5,6 +5,7 @@ import com.swonal.kiosk.db.SyncPullResponse
 import com.swonal.kiosk.db.applyPulledSync
 import com.swonal.kiosk.db.exportRestoreBundle
 import com.swonal.kiosk.db.getFriendActivityByEventId
+import com.swonal.kiosk.db.history.muscleReadiness
 import com.swonal.kiosk.engine.LocalWorkoutEngine
 import com.swonal.kiosk.heartrate.HeartRateLiveSnapshot
 import com.swonal.kiosk.heartrate.HeartRateZones
@@ -87,6 +88,7 @@ class EmbeddedApiRouter(
             "sessions" -> handleSessions(session, m, segs)
             "sets" -> handleStandaloneSet(session, m)
             "prs" -> handlePrs(m, segs)
+            "readiness" -> handleReadiness(m, segs)
             "overload" -> handleOverload(m, segs)
             "export" -> handleExports(session, m, segs)
             "admin" -> handleAdmin(session, m, segs)
@@ -754,6 +756,27 @@ class EmbeddedApiRouter(
         if (m != Method.GET || segs.size < 3) return server.jsonError(Status.NOT_FOUND, "Not found")
         val prs = engine.getPrs(segs[2])
         return jsonOk(SwonalJson.encodeToString(ListSerializer(PersonalRecord.serializer()), prs))
+    }
+
+    private suspend fun handleReadiness(m: Method, segs: List<String>): Response {
+        if (m != Method.GET || segs.size != 3) return server.jsonError(Status.NOT_FOUND, "Not found")
+        val readiness = engine.db.muscleReadiness(segs[2], System.currentTimeMillis())
+        return jsonOk(buildJsonObject {
+            put("modelVersion", readiness.modelVersion)
+            put("volumeLb", readiness.volumeLb)
+            put("muscles", buildJsonArray {
+                readiness.muscles.forEach { muscle ->
+                    add(buildJsonObject {
+                        put("group", muscle.group)
+                        put("weightedSets", muscle.weightedSets)
+                        put("recentWeightedSets", muscle.recentWeightedSets)
+                        put("recentExposure", muscle.recentExposure)
+                        put("lastTrainedMs", muscle.lastTrainedMs)
+                        put("inferredSets", muscle.inferredSets)
+                    })
+                }
+            })
+        }.toString()).apply { addHeader("Cache-Control", "no-store") }
     }
 
     private suspend fun handleOverload(m: Method, segs: List<String>): Response {

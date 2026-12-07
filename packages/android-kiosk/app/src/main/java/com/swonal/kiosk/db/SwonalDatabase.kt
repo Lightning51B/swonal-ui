@@ -33,6 +33,7 @@ import com.swonal.kiosk.model.UnknownExerciseException
 import com.swonal.kiosk.model.User
 import com.swonal.kiosk.model.WorkoutBlock
 import com.swonal.kiosk.heartrate.HeartRateSummary
+import com.swonal.kiosk.history.MuscleReadiness
 import com.swonal.kiosk.model.WorkoutSession
 import com.swonal.kiosk.model.WorkoutTemplate
 import com.swonal.kiosk.util.IsoTime
@@ -59,10 +60,15 @@ import java.util.UUID
  */
 class SwonalDatabase(
     private val dbPath: String,
-    internal val cipher: SecretCipher = PlaintextTestCipher
+    internal val cipher: SecretCipher = PlaintextTestCipher,
+    loadReadinessProfiles: () -> Map<String, MuscleReadiness.MuscleProfile> = { emptyMap() }
 ) : Closeable {
     private val driver = BundledSQLiteDriver()
     internal val dbMutex = Mutex()
+
+    private val readinessProfiles by lazy(loadReadinessProfiles)
+
+    internal suspend fun loadReadinessProfiles() = withContext(Dispatchers.IO) { readinessProfiles }
 
     /**
      * Whether this instance's first open has already resolved prepared sessions left from an

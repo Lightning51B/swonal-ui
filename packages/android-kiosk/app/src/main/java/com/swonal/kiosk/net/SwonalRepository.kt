@@ -402,7 +402,8 @@ class SwonalRepository(
 
     val localDb: SwonalDatabase = SwonalDatabase(
         dbPath = localDbPath ?: ":memory:",
-        cipher = secretCipher
+        cipher = secretCipher,
+        loadReadinessProfiles = { com.swonal.kiosk.history.MuscleReadiness.parseProfiles(exerciseCatalogJson) }
     )
 
     val localAiCoach: LocalAiCoachEngine = LocalAiCoachEngine(localDb, secretCipher, tlsConfig)
