@@ -35,6 +35,7 @@ export interface SharedSessionState {
 
 class SessionCoordinator extends EventEmitter {
   private partnerRequestRevision = 0;
+  private profileDeletionRevision = 0;
   private state: SharedSessionState = {
     activeUserId: DEFAULT_USERS.USER_ONE_ID,
     partnerModeEnabled: false,
@@ -77,15 +78,19 @@ class SessionCoordinator extends EventEmitter {
     const id = this.state.activeUserId;
     const live = await db.user.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
     if (live) return;
-    const first = await db.user.findFirst({
-      where: { deletedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true },
-    });
-    if (first && this.state.activeUserId === id) {
+    while (this.state.activeUserId === id) {
+      const revision = this.profileDeletionRevision;
+      const first = await db.user.findFirst({
+        where: { deletedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true },
+      });
+      if (revision !== this.profileDeletionRevision) continue;
+      if (!first || this.state.activeUserId !== id) return;
       this.removeWorkInParticipant(id);
       beforeHandoff?.();
       this.updateActiveUser(first.id);
       this.activeUserSource = 'fallback';
       this.emit('state_changed', this.getState());
+      return;
     }
   }
 
@@ -105,6 +110,7 @@ class SessionCoordinator extends EventEmitter {
   }
 
   removeWorkInParticipant(userId: string): void {
+    this.profileDeletionRevision++;
     // A deleted profile may also belong to a pair whose database lookup is in flight.
     this.partnerRequestRevision++;
     if (!this.state.partnerUserIds.includes(userId)) return;

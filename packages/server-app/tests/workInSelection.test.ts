@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { prisma } from '../src/server/db';
 import { createSwonalServer } from '../src/server/index';
@@ -65,6 +65,30 @@ describe('Work In selection', () => {
     } finally {
       socket.terminate();
       await server.close();
+    }
+  });
+
+  it('retries fallback selection if its candidate is deleted before the handoff', async () => {
+    const survivor = await prisma.user.findFirstOrThrow({
+      where: { deletedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const candidate = await prisma.user.create({ data: { name: 'Fallback candidate' } });
+    const lookup = vi.spyOn(prisma.user, 'findFirst')
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async () => {
+        await prisma.user.update({ where: { id: candidate.id }, data: { deletedAt: new Date() } });
+        sessionCoordinator.removeWorkInParticipant(candidate.id);
+        return candidate;
+      });
+    const handoff = vi.fn();
+    try {
+      await sessionCoordinator.selectFallbackIfMissing(prisma, handoff);
+      expect(lookup).toHaveBeenCalledTimes(3);
+      expect(handoff).toHaveBeenCalledTimes(1);
+      expect(sessionCoordinator.getState().activeUserId).toBe(survivor.id);
+    } finally {
+      lookup.mockRestore();
+      await prisma.user.delete({ where: { id: candidate.id } });
     }
   });
 
