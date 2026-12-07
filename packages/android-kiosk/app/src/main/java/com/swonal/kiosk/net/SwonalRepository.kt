@@ -5,6 +5,7 @@ import com.swonal.kiosk.audio.SwonalSoundEngine
 import com.swonal.kiosk.db.ExerciseCatalog
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.countDirtySyncRows
+import com.swonal.kiosk.db.history.prEventsForSession
 import com.swonal.kiosk.engine.LocalAiCoachEngine
 import com.swonal.kiosk.engine.LocalWorkoutEngine
 import com.swonal.kiosk.engine.ActiveWorkoutGuard
@@ -27,10 +28,12 @@ import com.swonal.kiosk.util.SecretCipher
 import com.swonal.kiosk.util.WeightOffConfirmation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -100,7 +103,6 @@ data class KioskUiState(
     val prsUserId: String? = null,
     val overloadSuggestion: OverloadSuggestion? = null,
     val lastPrBanner: String? = null,
-    val sessionPrHits: List<PrHit> = emptyList(),
     val safetyEvent: SafetyEvent? = null,
     val restSecondsRemaining: Int = 0,
     val showDemoPip: Boolean = true,
@@ -666,12 +668,21 @@ class SwonalRepository(
     }
 
     private fun handleLocalSessionCompleted(completed: WorkoutSession) {
-        val sessionPrHits = _uiStateFlow.value.sessionPrHits
-        // Partner mode: publish only the completing lifter's own PRs, as with their sets.
-        val prLabels = sessionPrHits.ownedBy(completed.userId).map {
-            "${it.exerciseName}: ${round(it.oneRepMaxEst).toInt()} lb 1RM"
+        // The PRs of the sets its completion saved, read once: the kiosk's summary of it lists the same ones.
+        val prRead = scope.async { workoutPrHits(completed) }
+        // Kept only for a workout whose summary the kiosk's Finish waits on: a client's completion
+        // of another one is never kept, so none can push it out.
+        synchronized(completedPrReads) {
+            if (completed.id in summaryPendingIds) completedPrReads.add(completed to prRead)
         }
         scope.launch {
+            val sessionPrHits = prRead.await()
+            completedPrHitsForTest?.invoke(completed.id, sessionPrHits)
+            // Partner mode: publish only the completing lifter's own PRs, as with their sets.
+            val prLabels = sessionPrHits.ownedBy(completed.userId).map {
+                "${it.exerciseName}: ${round(it.oneRepMaxEst).toInt()} lb 1RM"
+            }
+            workoutPrLabelsForTest?.invoke(completed.id, prLabels)
             runCatching { localNostr.publishWorkout(completed, prLabels) }
             runCatching {
                 localHaClient.publishEvent("workout_completed", workoutCompletedHaPayload(completed, sessionPrHits))
@@ -681,6 +692,102 @@ class SwonalRepository(
             }
         }
     }
+
+    /**
+     * The PRs set in the [completed] workout, from the PR log (`pr_events`): those of the sets its
+     * completion saved ([WorkoutSession.setLogs]), the kiosk's own or a client's, each with its lifter.
+     * A set saved to it after it completed isn't in its totals, so its PR isn't listed either.
+     * Empty (and logged) if the read fails: the summary and the publish go ahead without PRs.
+     */
+    private suspend fun workoutPrHits(completed: WorkoutSession): List<PrHit> {
+        val sessionId = completed.id
+        beforeWorkoutPrReadForTest?.invoke(sessionId)
+        val setIds = completed.setLogs.mapTo(HashSet()) { it.id }
+        return runCatching {
+            val names = _uiStateFlow.value.exercises.associate { it.id to it.name }
+            localDb.prEventsForSession(sessionId).filter { !it.isFirst && it.setLogId in setIds }.mapNotNull { ev ->
+                val name = names[ev.exerciseId] ?: localDb.getExerciseById(ev.exerciseId)?.name ?: return@mapNotNull null
+                PrHit(name, Units.estimateEpley1Rm(ev.weightLb, ev.reps), ev.weightLb, ev.reps, userId = ev.userId)
+            }
+        }.getOrElse { t ->
+            runCatching { android.util.Log.w("SwonalRepo", "Reading workout $sessionId's PRs failed: ${t.message}", t) }
+            emptyList()
+        }
+    }
+
+    /**
+     * The PR reads ([handleLocalSessionCompleted]) of the completions of workouts in
+     * [summaryPendingIds], by completion snapshot (the same object, not just the same workout), until
+     * the summary takes its own. Guarded by itself, with [summaryPendingIds].
+     */
+    private val completedPrReads = ArrayList<Pair<WorkoutSession, Deferred<List<PrHit>>>>()
+
+    /**
+     * Workouts the kiosk's Finish is completing, each with how many of its Finishes still wait to take
+     * their completion's PR read (a stale session_state can let a second one start before the first
+     * one's summary).
+     */
+    private val summaryPendingIds = HashMap<String, Int>()
+
+    /** A kiosk Finish of [sessionId] is about to complete it: keep its completion's PR read. */
+    private fun awaitSummaryPrRead(sessionId: String) {
+        synchronized(completedPrReads) { summaryPendingIds[sessionId] = (summaryPendingIds[sessionId] ?: 0) + 1 }
+    }
+
+    /**
+     * A kiosk Finish of [sessionId] no longer waits on a PR read; [taken], the completion it took one
+     * for, if any, drops out. Another Finish of it still waiting keeps its own read; once none waits,
+     * the workout and its other kept reads (a retry's) are forgotten.
+     */
+    private fun dropSummaryPrReads(sessionId: String, taken: WorkoutSession? = null) {
+        synchronized(completedPrReads) {
+            if (taken != null) {
+                val kept = completedPrReads.iterator()
+                while (kept.hasNext()) if (kept.next().first === taken) { kept.remove(); break }
+            }
+            val waiting = (summaryPendingIds[sessionId] ?: 0) - 1
+            if (waiting > 0) {
+                summaryPendingIds[sessionId] = waiting
+                return
+            }
+            summaryPendingIds.remove(sessionId)
+            val rest = completedPrReads.iterator()
+            while (rest.hasNext()) if (rest.next().first.id == sessionId) rest.remove()
+        }
+    }
+
+    /**
+     * [completed]'s PRs for the kiosk's summary: the read its own completion started, the one its
+     * publish uses, so neither a History edit nor another completion (even a retry of this workout
+     * that saw a later set) can make them disagree. A read of its own, against [completed]'s sets,
+     * only if that read wasn't kept (its completion ran without the Finish waiting on it).
+     */
+    private suspend fun completedWorkoutPrHits(completed: WorkoutSession): List<PrHit> {
+        val read = synchronized(completedPrReads) {
+            val own = completedPrReads.firstOrNull { it.first === completed }?.second
+            dropSummaryPrReads(completed.id, taken = completed)
+            own
+        } ?: return workoutPrHits(completed)
+        return try {
+            read.await()
+        } catch (e: CancellationException) {
+            // The shared read was cancelled (the repository's scope ended), not this caller: read here.
+            if (!currentCoroutineContext().isActive) throw e
+            workoutPrHits(completed)
+        }
+    }
+
+    /** Unit tests only: runs just before a finished workout's PRs are read ([workoutPrHits]). */
+    @Volatile
+    internal var beforeWorkoutPrReadForTest: (suspend (sessionId: String) -> Unit)? = null
+
+    /** Unit tests only: the PRs a completed workout publishes ([handleLocalSessionCompleted]). */
+    @Volatile
+    internal var completedPrHitsForTest: ((sessionId: String, hits: List<PrHit>) -> Unit)? = null
+
+    /** Unit tests only: the PR labels a completed workout's Nostr post gets ([handleLocalSessionCompleted]). */
+    @Volatile
+    internal var workoutPrLabelsForTest: ((sessionId: String, labels: List<String>) -> Unit)? = null
 
     fun emitLocalBroadcast(type: String, extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}) {
         val obj = buildJsonObject {
@@ -6794,7 +6901,6 @@ class SwonalRepository(
                             routineSteps = steps,
                             currentStepIdx = 0,
                             activeExerciseId = step0.exerciseId,
-                            sessionPrHits = emptyList(),
                             sessionState = if (prepared != null) {
                                 it.sessionState.copy(activeUserId = uid, activeSessionId = prepared.session.id)
                             } else it.sessionState.copy(activeUserId = uid)
@@ -7670,16 +7776,7 @@ class SwonalRepository(
 
             if (resp.newPr) {
                 playEndOfSetCue(SwonalSoundEngine.Cue.PERSONAL_RECORD, 1800)
-                // The weight the set was logged at (a confirmed prompt's lift, see logSet above)
-                val loggedWeightLb = prompted?.weightLb ?: telemetry.targetWeightLb
-                val est1Rm = Units.estimateEpley1Rm(loggedWeightLb, reps)
-                val hit = PrHit(exercise.name, est1Rm, loggedWeightLb, reps, userId = user.id)
-                _uiStateFlow.update {
-                    it.copy(
-                        lastPrBanner = exercise.name,
-                        sessionPrHits = it.sessionPrHits + hit
-                    )
-                }
+                _uiStateFlow.update { it.copy(lastPrBanner = exercise.name) }
                 prBannerJob?.cancel()
                 prBannerJob = scope.launch {
                     delay(5000L)
@@ -8611,7 +8708,6 @@ class SwonalRepository(
         // stands): completing the old session below can no longer clear it. The free-lift
         // attachment resolves for the lifter active at that moment.
         var sessionId: String? = null
-        var prHits: List<PrHit> = emptyList()
         // The workout this finish completes, held from when it is chosen (still active, under
         // telemetryLock) until its completion is written: History can't delete it in between.
         var finishHold: ActiveWorkoutGuard.Hold? = null
@@ -8630,7 +8726,6 @@ class SwonalRepository(
             finishEpoch++
             sessionId = expectedSessionId ?: cur.sessionState.activeSessionId
             finishHold = localEngine.holdWorkout(sessionId)
-            prHits = cur.sessionPrHits
             val wasInRoutine = cur.routineSteps.isNotEmpty()
             // What the step shown had (a pick made on it included), to tell whether leaving changes it.
             val shownAttachment = cur.activeExercise?.let { attachmentOwedFor(it, cur) }
@@ -8648,7 +8743,6 @@ class SwonalRepository(
                     activeTemplateName = null,
                     routineSteps = emptyList(),
                     currentStepIdx = 0,
-                    sessionPrHits = emptyList(),
                     sessionState = it.sessionState.copy(activeSessionId = null, restTimerEndsAt = null)
                 )
             }
@@ -8672,6 +8766,8 @@ class SwonalRepository(
         }
         cancelAutoComplete()
         val completed = try {
+            // Its summary takes the PR read its completion (below) starts.
+            sessionId?.let { awaitSummaryPrRead(it) }
             disableWeight()
             skipRestTimer()
             // keepLive: the engine already stopped calling it active (above), so a pull may have
@@ -8696,7 +8792,11 @@ class SwonalRepository(
         resetSetReps()
         // Its completion failed: the session left is put away. A started queued workout whose own
         // admission failed on it no longer waits for that session's admission (it stays queued).
-        if (completed == null) sessionId?.let { id -> synchronized(telemetryLock) { dropUnadmittedQueuedStartLocked(id) } }
+        if (completed == null) sessionId?.let { id ->
+            synchronized(telemetryLock) { dropUnadmittedQueuedStartLocked(id) }
+            // No summary for it: no PR read is kept for it.
+            dropSummaryPrReads(id)
+        }
         if (completed != null) {
             _uiStateFlow.value.activeUser?.id?.let { uid ->
                 runCatching { localEngine.listSessions(uid) }.onSuccess { sessions ->
@@ -8705,7 +8805,9 @@ class SwonalRepository(
                     }
                 }
             }
-            _effectsFlow.tryEmit(KioskEffect.ShowWorkoutSummary.forOwner(completed, prHits))
+            // Its PRs: those of the sets its completion saved.
+            beforeSummaryPrReadForTest?.invoke(completed)
+            _effectsFlow.tryEmit(KioskEffect.ShowWorkoutSummary.forOwner(completed, completedWorkoutPrHits(completed)))
         }
         afterFinishWorkoutForTest?.invoke()
     }
@@ -8717,6 +8819,10 @@ class SwonalRepository(
     /** Unit tests only: runs at the end of a finish that went ahead ([finishWorkoutInternal]). */
     @Volatile
     internal var afterFinishWorkoutForTest: (() -> Unit)? = null
+
+    /** Unit tests only: runs just before a finish takes its summary's PRs ([completedWorkoutPrHits]). */
+    @Volatile
+    internal var beforeSummaryPrReadForTest: (suspend (completed: WorkoutSession) -> Unit)? = null
 
     fun addRestSeconds(extraSec: Int) {
         if (_uiStateFlow.value.authRequired) return
@@ -8971,11 +9077,11 @@ class SwonalRepository(
 
     /**
      * PR 13: a set logged outside the kiosk's own Complete Set path (the companion, through the
-     * embedded API) gets the same celebration or "First time!" note, and a PR of the active workout
-     * joins its summary list. The kiosk's own path does this in its set logging, so each set
-     * celebrates once. [kioskLocked] is the lock state from before the caller refreshed app state
-     * (a refresh clears it): a locked kiosk shows and announces nothing, but the PR still joins the
-     * summary list. MainActivity checks the lock again where the effect is shown.
+     * embedded API) gets the same celebration or "First time!" note. The kiosk's own path does this
+     * in its set logging, so each set celebrates once. [kioskLocked] is the lock state from before
+     * the caller refreshed app state (a refresh clears it): a locked kiosk shows and announces
+     * nothing. A workout's summary reads its PRs from the PR log, so a locked kiosk's PR is in it
+     * too. MainActivity checks the lock again where the effect is shown.
      */
     suspend fun logSetFromCompanion(log: suspend () -> SetLogResponse): SetLogResponse =
         logSetFromCompanion({ _uiStateFlow.value.authRequired }, log)
@@ -9000,6 +9106,7 @@ class SwonalRepository(
 
     fun noteSetLoggedElsewhere(resp: SetLogResponse, kioskLocked: Boolean) {
         if (!resp.newPr && !resp.firstTime) return
+        if (kioskLocked) return
         val ui = _uiStateFlow.value
         val set = resp.setLog
         // A set added to an older workout isn't "just lifted": no overlay mid-way through today's.
@@ -9008,17 +9115,6 @@ class SwonalRepository(
         val exercise = ui.exercises.firstOrNull { it.id == set.exerciseId }
         val exerciseName = exercise?.name ?: set.exercise?.name ?: return
         val accessory = exercise?.accessory ?: set.exercise?.accessory
-        if (resp.newPr) {
-            val hit = PrHit(
-                exerciseName, Units.estimateEpley1Rm(set.weightLb, set.repsCompleted), set.weightLb,
-                set.repsCompleted, userId = lifter.id
-            )
-            // Re-checked inside the update: the workout may have finished (and another started) since.
-            _uiStateFlow.update {
-                if (it.sessionState.activeSessionId == set.sessionId) it.copy(sessionPrHits = it.sessionPrHits + hit) else it
-            }
-        }
-        if (kioskLocked) return
         celebrationFor(ui, lifter, exerciseName, accessory, set.weightLb, set.repsCompleted, resp)?.let {
             _effectsFlow.tryEmit(KioskEffect.CelebratePr(it))
         }
