@@ -44,7 +44,7 @@ import { nextFreeLiftExercise } from '../utils/freeLiftNavigation';
 import { findMissingExerciseId } from '../utils/missingExercise';
 import { endOfSetCueDelayMs, type LoggedSetMark, repCueFor, repCueTarget } from '../utils/repCues';
 import { applyCompletedSession } from '../utils/routineList';
-import { setPlanForStep } from '../utils/setPlan';
+import { restFieldForStep, setPlanForStep } from '../utils/setPlan';
 import {
   finishFailedNotice,
   FINISH_UNREACHABLE,
@@ -1576,7 +1576,8 @@ export function useSwonalState() {
           weightLb: telemetry.target_weight_lb,
           repsCompleted,
           rpe: rpe ?? null,
-          restSeconds: currentStep?.restSeconds ?? 60,
+          // The step's rest; left out in a free lift (the kiosk then uses the lifter's Default Rest).
+          ...restFieldForStep(currentStep),
           // The routine's plan for this set (all null in a free lift).
           ...setPlanForStep(currentStep, activeExercise.id),
         }),
