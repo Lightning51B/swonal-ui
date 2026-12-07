@@ -1617,8 +1617,7 @@ class SwonalRepository(
 
         // 2. Start or stop optional background Home / Cloud Server sync without blocking offline lifting
         cloudSyncManager.startOrReconfigure()
-        val externalSyncConfigured = prefs.syncMode == SyncMode.SERVER_SYNC && prefs.syncServerUrl.isNotBlank()
-        if (externalSyncConfigured && hasApiClientOverride) {
+        if (usesServerControlSocket()) {
             startServerWsLoop()
         }
     }
@@ -1753,6 +1752,8 @@ class SwonalRepository(
 
     private fun hasRemoteSync(): Boolean =
         prefs.syncMode == SyncMode.SERVER_SYNC && prefs.syncServerUrl.isNotBlank()
+
+    private fun usesServerControlSocket(): Boolean = hasApiClientOverride && hasRemoteSync()
 
     private suspend fun fetchMusicStateForProvider(provider: String, userId: String): MusicPlaybackState {
         if (provider == "spotify") {
@@ -5969,7 +5970,12 @@ class SwonalRepository(
         synchronized(telemetryLock) {
             val ui = _uiStateFlow.value
             if (ui.authRequired || (enabled && ui.sessionState.partnerModeEnabled)) return
-            if (enabled && hasRemoteSync() && prefs.hasPendingWorkInStop(prefs.syncServerUrl)) {
+            val server = prefs.syncServerUrl
+            val usesControlSocket = usesServerControlSocket()
+            if (!usesControlSocket && prefs.hasPendingWorkInStop(server)) {
+                prefs.setPendingWorkInStop(server, false)
+            }
+            if (enabled && usesControlSocket && prefs.hasPendingWorkInStop(server)) {
                 _effectsFlow.tryEmit(KioskEffect.ShowMessage("Waiting for the server to confirm Work In stopped."))
                 return
             }
@@ -5989,8 +5995,8 @@ class SwonalRepository(
             if (!enabled) {
                 val off = localEngine.setPartnerMode(false)
                 _uiStateFlow.update { it.copy(sessionState = it.sessionState.copy(partnerModeEnabled = off.partnerModeEnabled)) }
-                if (hasRemoteSync()) {
-                    prefs.setPendingWorkInStop(prefs.syncServerUrl, true)
+                if (usesControlSocket) {
+                    prefs.setPendingWorkInStop(server, true)
                     retryPendingWorkInStop()
                     return
                 }
@@ -7604,9 +7610,11 @@ class SwonalRepository(
             // rotation and the lifter picker (switchUser) both update it synchronously, while the
             // UI copy follows through a collector and can still show the previous lifter right
             // after the rotation, which would skip the owed weight for no reason.
+            val loggedPairIsCurrent = {
+                if (pairAtLog == null) rotation == null else localEngine.workInRevision() == pairAtLog
+            }
             val onRotatedLifter = {
-                rotation == null || (pairAtLog != null && localEngine.workInRevision() == pairAtLog &&
-                    localEngine.getSessionState().activeUserId == rotation.rotatedToUserId)
+                loggedPairIsCurrent() && (rotation == null || localEngine.getSessionState().activeUserId == rotation.rotatedToUserId)
             }
 
             // Advance routine step if active. The advance is from the step this set was logged
@@ -7625,7 +7633,7 @@ class SwonalRepository(
             // weight to go off (the screen only changes once it is).
             val stillOnLoggedStep = { now: KioskUiState ->
                 showsLoggedStep(now) && exerciseChangeSeq.get() == changeSeqAtLog &&
-                    (rotation == null || localEngine.workInRevision() == pairAtLog)
+                    loggedPairIsCurrent()
             }
             // Not advancing while the logged step is still shown: don't log it again meanwhile.
             // Unless a change has applied since the log: then the lifter came back to this step

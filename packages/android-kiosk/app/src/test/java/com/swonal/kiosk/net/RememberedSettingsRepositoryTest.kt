@@ -81,14 +81,7 @@ class RememberedSettingsRepositoryTest {
         tempDir = Files.createTempDirectory("swonal-remembered-test-").toFile()
         val prefs = SwonalPreferences(testContext(tempDir))
         prefs.localDaemonUrl = "http://127.0.0.1:${mockDaemon.listeningPort}"
-        repo = SwonalRepository(
-            prefs = prefs,
-            scope = scope,
-            localDaemonOverride = localDaemon,
-            localDbPath = ":memory:",
-            seedCatalogJson = SEED,
-            secretCipherOverride = PlaintextTestCipher
-        )
+        repo = newRepository(prefs)
         runBlocking {
             repo.localEngine.initialize(SEED, includeDemoUsersAndRoutines = false)
             repo.refreshAppState()
@@ -106,6 +99,17 @@ class RememberedSettingsRepositoryTest {
         assertEquals("u-alex", ui.activeUser?.id)
         assertEquals(BENCH, ui.activeExercise?.id)
     }
+
+    private fun newRepository(prefs: SwonalPreferences, api: SwonalApiClient? = null) =
+        SwonalRepository(
+            prefs = prefs,
+            apiClientOverride = api,
+            scope = scope,
+            localDaemonOverride = localDaemon,
+            localDbPath = ":memory:",
+            seedCatalogJson = SEED,
+            secretCipherOverride = PlaintextTestCipher
+        )
 
     @AfterEach
     fun tearDown() {
@@ -509,6 +513,13 @@ class RememberedSettingsRepositoryTest {
         val server = "http://127.0.0.1:9810"
         repo.prefs.syncMode = SyncMode.SERVER_SYNC
         repo.prefs.syncServerUrl = server
+        val prefs = repo.prefs
+        repo.stop()
+        repo = newRepository(prefs, SwonalApiClient(baseUrlProvider = { server }))
+        runBlocking {
+            repo.localEngine.initialize(SEED, includeDemoUsersAndRoutines = false)
+            repo.refreshAppState()
+        }
         val enabled = SharedSessionState(activeUserId = "u-alex", partnerModeEnabled = true, partnerUserIds = listOf("u-alex", "u-sam"))
         fun snapshot(state: SharedSessionState) = repo.handleServerMessageForTest(WsInboundMessage.SessionStateUpdate(state))
         snapshot(enabled)
@@ -521,6 +532,21 @@ class RememberedSettingsRepositoryTest {
         assertFalse(repo.prefs.hasPendingWorkInStop(server))
         snapshot(enabled)
         assertTrue(repo.localEngine.getSessionState().partnerModeEnabled)
+    }
+
+    @Test
+    fun `sync without a control socket can restart Work In after a stop`() {
+        val server = "http://127.0.0.1:9810"
+        repo.prefs.syncMode = SyncMode.SERVER_SYNC
+        repo.prefs.syncServerUrl = server
+        repo.setPartnerMode(true, "u-sam", "u-alex")
+        repo.setPartnerMode(false)
+        assertFalse(repo.prefs.hasPendingWorkInStop(server))
+        // A previous version may have persisted a stop that this configuration cannot deliver.
+        repo.prefs.setPendingWorkInStop(server, true)
+        repo.setPartnerMode(true, "u-sam", "u-alex")
+        assertTrue(repo.localEngine.getSessionState().partnerModeEnabled)
+        assertFalse(repo.prefs.hasPendingWorkInStop(server))
     }
 
     @Test

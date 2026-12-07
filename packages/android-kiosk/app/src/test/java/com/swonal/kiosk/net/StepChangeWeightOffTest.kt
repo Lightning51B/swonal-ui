@@ -3116,6 +3116,24 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `a cancelled Work In rotation holds the logged routine step`() = withRepo {
+        startRoutine()
+        val pair = listOf(userId("Alex"), userId("Bea"))
+        repo.localEngine.setPartnerMode(true, pair)
+        repo.localEngine.beforeWorkInRotationForTest = {
+            repo.localEngine.beforeWorkInRotationForTest = null
+            repo.localEngine.setPartnerMode(false)
+        }
+        val finished = CompletableDeferred<Unit>()
+        repo.beforeLogSetFinishForTest = { finished.complete(Unit) }
+        repo.logCompletedSet(8)
+        withTimeout(5_000) { finished.await() }
+        assertEquals(1, setsLogged())
+        assertOnStep(0, "Bench Press")
+        assertTrue(commands("set_weight").isEmpty())
+    }
+
+    @Test
     fun `stopping and restarting the same pair cancels a pending phone rotation`() = withRepo {
         startRepo()
         val sessionId = workInFreeLift()
