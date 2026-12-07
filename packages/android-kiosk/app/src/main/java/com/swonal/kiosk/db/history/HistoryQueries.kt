@@ -192,11 +192,20 @@ internal fun SwonalDatabase.historyWeeklyStreakUnlocked(c: SQLiteConnection, use
     return HistoryCalendar.weeklyStreak(historyWorkoutDayKeysUnlocked(c, userId, tz, nowMs), HistoryCalendar.dayKey(nowMs, tz), weekStart)
 }
 
+private data class ReadinessRow(
+    val timestamp: String,
+    val muscleGroup: String?,
+    val muscleGroupsJson: String?,
+    val inferredLifter: Boolean,
+    val volumeLb: Double,
+    val catalogKey: String?
+)
+
 /** Readiness uses each set's clock, including sets logged in a workout that is still active. */
 suspend fun SwonalDatabase.muscleReadiness(userId: String, nowMs: Long): MuscleReadiness.Estimate {
     val profiles = loadReadinessProfiles()
     val fromMs = nowMs - MuscleReadiness.WEEK_MS
-    val sets = withDb { c ->
+    val rows = withDb { c ->
         val timestamp = utcIso("sl.timestamp")
         // Both ownership branches can use idx_setlogs_user_time on the stored ISO date.
         // Allow a day either side for restored offsets, then filter on the exact UTC instant.
@@ -226,21 +235,31 @@ suspend fun SwonalDatabase.muscleReadiness(userId: String, nowMs: Long): MuscleR
             s.bindText(5, isoBound(nowMs))
             buildList {
                 while (s.step()) {
-                    val groups = ExerciseFields.effectiveMuscleGroups(
-                        ExerciseFields.decodeMuscleGroups(getNullableText(s, 2)),
-                        getNullableText(s, 1).orEmpty()
-                    )
-                    val profile = getNullableText(s, 5)?.let(profiles::get)
-                    add(MuscleReadiness.TrainingSet(
-                        IsoTime.parseUtcMs(s.getText(0)),
-                        profile?.let { it.primary + it.secondary } ?: groups,
+                    add(ReadinessRow(
+                        s.getText(0),
+                        getNullableText(s, 1),
+                        getNullableText(s, 2),
                         s.getInt(3) != 0,
                         s.getDouble(4),
-                        profile?.primary?.size ?: 1
+                        getNullableText(s, 5)
                     ))
                 }
             }
         }
+    }
+    val sets = rows.map { row ->
+        val profile = row.catalogKey?.let(profiles::get)
+        val groups = profile?.let { it.primary + it.secondary } ?: ExerciseFields.effectiveMuscleGroups(
+            ExerciseFields.decodeMuscleGroups(row.muscleGroupsJson),
+            row.muscleGroup.orEmpty()
+        )
+        MuscleReadiness.TrainingSet(
+            IsoTime.parseUtcMs(row.timestamp),
+            groups,
+            row.inferredLifter,
+            row.volumeLb,
+            profile?.primary?.size ?: 1
+        )
     }
     return MuscleReadiness.estimate(sets, nowMs)
 }

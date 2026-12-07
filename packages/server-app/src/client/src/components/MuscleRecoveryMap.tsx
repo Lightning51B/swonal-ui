@@ -73,6 +73,7 @@ const neutralAnatomy = {
 
 const regionNames = new Map([['Legs', 'Legs · Front'], ['Legs / Posterior', 'Legs · Posterior']]);
 const thumbnailPaths = new Map([...Object.entries(anatomy.Back), ...Object.entries(anatomy.Front)]);
+const anatomicalGroups = [...thumbnailPaths.keys()].sort((a, b) => a.localeCompare(b));
 
 function regionName(group: string) {
   return regionNames.get(group) ?? group;
@@ -178,14 +179,16 @@ export function MuscleRecoveryMap({ userId, history, unit }: {
           <p>Muscle load from the last 72 hours, with a seven-day training summary.</p>
         </div>
       </header>
-      {error ? (
-        <p role="status">Couldn’t load muscle recovery.{' '}
+      {error && (
+        <p role="status">{current ? "Couldn’t refresh muscle recovery." : "Couldn’t load muscle recovery."}{' '}
           <button type="button" className="elevated-pill rounded-lg px-3 py-1" onClick={() => {
             setError(false);
             setAttempt(value => value + 1);
           }}>Retry</button>
         </p>
-      ) : !current ? <p role="status">Loading muscle recovery…</p> : (
+      )}
+      {!current && !error && <p role="status">Loading muscle recovery…</p>}
+      {current && (
         <>
           <div className="recovery-stats">
             {stats.map(({ icon: Icon, label, value, detail }) => (
@@ -197,6 +200,18 @@ export function MuscleRecoveryMap({ userId, history, unit }: {
           </div>
           <div className="recovery-content">
             <div className="recovery-figures surface-card">
+              <label className="recovery-muscle-picker">
+                Inspect a muscle
+                <select value={selectedGroup && thumbnailPaths.has(selectedGroup) ? selectedGroup : ''}
+                  onChange={event => setSelected(event.target.value)}>
+                  <option value="" disabled>Select a muscle</option>
+                  {anatomicalGroups.map(group => <option key={group} value={group}>{regionName(group)}</option>)}
+                </select>
+              </label>
+              <p className="recovery-detail" role="status">{selectedGroup && <>
+                {selectedGroup} · {selectedMuscle ? `Last trained ${dateLabel.format(selectedMuscle.lastTrainedMs)}` : 'No mapped load in the last 72 hours'}
+                {!!selectedMuscle?.inferredSets && ' · Includes sets attributed from the workout owner'}
+              </>}</p>
               <div className="recovery-legend">
                 <h3>Muscle map</h3>
                 {[
@@ -287,10 +302,6 @@ export function MuscleRecoveryMap({ userId, history, unit }: {
             </div>
             {lighter && <a href="#muscle-groups" onClick={() => setSelected(lighter.group)}>Review muscle <ChevronRight size={16} /></a>}
           </aside>
-          {selectedGroup && <p className="recovery-detail" role="status">
-            {selectedGroup} · {selectedMuscle ? `Last trained ${dateLabel.format(selectedMuscle.lastTrainedMs)}` : 'No mapped load in the last 72 hours'}
-            {!!selectedMuscle?.inferredSets && ' · Includes sets attributed from the workout owner'}
-          </p>}
         </>
       )}
       <p className="recovery-note">Recent load fades over 72 hours. Each mapped muscle gets its own load estimate. Broad tags on custom exercises stay in the table. Unmapped areas remain neutral.</p>

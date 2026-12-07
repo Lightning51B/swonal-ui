@@ -34,6 +34,7 @@ import fi.iki.elonen.NanoHTTPD.Method
 import fi.iki.elonen.NanoHTTPD.Response
 import fi.iki.elonen.NanoHTTPD.Response.Status
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
@@ -65,19 +66,40 @@ class EmbeddedApiRouter(
     private val repo: SwonalRepository
 ) {
     private val engine: LocalWorkoutEngine get() = repo.localEngine
+    private val readinessMutex = Mutex()
 
     fun dispatch(
         session: IHTTPSession,
         path: String,
-        auth: EmbeddedSwonalServer.RequestAuthContext
+        authenticate: suspend () -> EmbeddedSwonalServer.RequestAuthContext?
     ): Response = runBlocking {
-        val m = session.method
         val segs = path.trim('/').split('/').map { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
-        if (segs.isEmpty() || segs[0] != "api") {
-            return@runBlocking server.jsonError(Status.NOT_FOUND, "Not found")
+        val isReadiness = session.method == Method.GET && segs.size == 3 && segs[0] == "api" && segs[1] == "readiness"
+        // Authentication also reads SQLite. Limit readiness work before it can queue for that lock.
+        if (isReadiness && !readinessMutex.tryLock()) {
+            return@runBlocking server.jsonError(Status.SERVICE_UNAVAILABLE, "Muscle readiness is busy")
+                .apply { addHeader("Retry-After", "1") }
         }
-        val resource = segs.getOrNull(1) ?: ""
-        when (resource) {
+        try {
+            val auth = authenticate()
+                ?: return@runBlocking server.jsonError(Status.UNAUTHORIZED, "Passcode authentication required")
+            dispatchAuthorized(session, path, segs, auth)
+        } finally {
+            if (isReadiness) readinessMutex.unlock()
+        }
+    }
+
+    private suspend fun dispatchAuthorized(
+        session: IHTTPSession,
+        path: String,
+        segs: List<String>,
+        auth: EmbeddedSwonalServer.RequestAuthContext
+    ): Response {
+        val m = session.method
+        if (segs.firstOrNull() != "api") {
+            return server.jsonError(Status.NOT_FOUND, "Not found")
+        }
+        return when (segs.getOrNull(1)) {
             "health" -> handleHealth()
             "state" -> handleState()
             "network-info" -> handleNetworkInfo(session, m, segs)
@@ -776,7 +798,7 @@ class EmbeddedApiRouter(
                     })
                 }
             })
-        }.toString()).apply { addHeader("Cache-Control", "no-store") }
+        }.toString())
     }
 
     private suspend fun handleOverload(m: Method, segs: List<String>): Response {

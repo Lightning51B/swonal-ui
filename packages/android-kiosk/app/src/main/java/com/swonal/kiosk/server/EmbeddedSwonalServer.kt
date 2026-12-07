@@ -187,11 +187,9 @@ class EmbeddedSwonalServer(
             path == "/api/spotify/callback" ||
             path == "/api/tls/ca.crt"
 
-        val auth = runBlocking { checkRequestAuth(session) }
-        if (!publicApiPath && !auth.authenticated) {
-            return jsonError(Response.Status.UNAUTHORIZED, "Passcode authentication required")
+        return router.dispatch(session, path) {
+            checkRequestAuth(session).takeIf { publicApiPath || it.authenticated }
         }
-        return router.dispatch(session, path, auth)
     }
 
     private fun handleMediaRequest(rawPath: String): Response {

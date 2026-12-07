@@ -19,6 +19,7 @@ import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
@@ -94,6 +95,62 @@ class EmbeddedSwonalServerTest {
             override fun getFilesDir(): File = dir
             override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
             override fun getApplicationContext(): Context = this
+        }
+    }
+
+    @Test
+    fun `readiness rejects overlapping requests and accepts a later refresh`() = runBlocking {
+        val tempDir = Files.createTempDirectory("swonal-readiness-test-").toFile()
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val repo = SwonalRepository(
+            prefs = SwonalPreferences(testContext(tempDir)),
+            scope = testScope,
+            localDbPath = ":memory:",
+            secretCipherOverride = PlaintextTestCipher
+        )
+        val server = EmbeddedSwonalServer(
+            repo = repo,
+            port = 0,
+            mediaDir = tempDir,
+            webAssetOpener = { null },
+            mediaAssetOpener = { null }
+        )
+        val reading = CountDownLatch(1)
+        val finishRead = CountDownLatch(1)
+        repo.localDb.afterDriverOpenForTest = {
+            reading.countDown()
+            check(finishRead.await(10, TimeUnit.SECONDS))
+        }
+        val http = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build()
+        try {
+            server.startServer()
+            fun readiness(userId: String) = http.newCall(
+                Request.Builder().url("http://127.0.0.1:${server.listeningPort}/api/readiness/$userId").build()
+            ).execute()
+
+            val first = async(Dispatchers.IO) { readiness("first-lifter").use { it.code } }
+            try {
+                assertTrue(reading.await(5, TimeUnit.SECONDS))
+                readiness("second-lifter").use { busy ->
+                    assertEquals(503, busy.code)
+                    assertEquals("1", busy.header("Retry-After"))
+                    assertEquals("no-store", busy.header("Cache-Control"))
+                }
+            } finally {
+                finishRead.countDown()
+            }
+            assertEquals(200, first.await())
+            readiness("second-lifter").use { later ->
+                assertEquals(200, later.code)
+                val response = SwonalJson.parseToJsonElement(later.body!!.string()).jsonObject
+                assertEquals(0, response["muscles"]!!.jsonArray.size)
+            }
+        } finally {
+            finishRead.countDown()
+            server.stopServer()
+            testScope.cancel()
+            repo.localDb.close()
+            tempDir.deleteRecursively()
         }
     }
 
@@ -588,13 +645,15 @@ class EmbeddedSwonalServerTest {
             ).execute().use { r ->
                 assertEquals(200, r.code)
             }
-            http.newCall(
-                Request.Builder().url("$baseUrl/api/users")
-                    .header("x-swonal-test-remote-ip", "192.168.1.42")
-                    .get()
-                    .build()
-            ).execute().use { r ->
-                assertEquals(401, r.code)
+            for (path in listOf("users", "readiness/$createdUserId")) {
+                http.newCall(
+                    Request.Builder().url("$baseUrl/api/$path")
+                        .header("x-swonal-test-remote-ip", "192.168.1.42")
+                        .get()
+                        .build()
+                ).execute().use { r ->
+                    assertEquals(401, r.code, path)
+                }
             }
             val sessionCookie: String
             http.newCall(

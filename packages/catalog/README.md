@@ -120,10 +120,11 @@ Write names and notes yourself; don't copy text or media from other fitness apps
 ## History-based muscle readiness
 
 Open **History & PRs** and select a lifter to see the front and back muscle
-maps. Select a muscle or its row for the last trained date. The colors represent
-recent training load. The view shows a baseline message for a profile without
-qualifying sets and keeps custom muscle names in the list. The embedded kiosk
-and optional local server serve the same view and use their local set history.
+maps. Use the **Inspect a muscle** picker, the map, or a recent-load row to
+see the last trained date. The colors represent recent training load. The view
+shows a baseline message for a profile without qualifying sets and keeps custom
+muscle names in the list. The embedded kiosk and optional local server serve
+the same view and use their local set history.
 
 ![History & PRs showing front and back muscle maps and a scrollable recent-load table](../../docs/screenshots/server_muscle_recovery.png)
 
@@ -145,3 +146,7 @@ reports 72-hour weighted sets (`recentWeightedSets`) and recent exposure per
 muscle. Exposure fades linearly over 72 hours. Both engines derive the view from live sets.
 Set ownership takes precedence over legacy session ownership, so edits,
 deletions and undo affect the next view.
+
+The kiosk accepts one readiness request at a time. An overlapping request gets
+HTTP 503 with a one-second `Retry-After` header. History keeps the last successful
+result visible if a refresh fails.
