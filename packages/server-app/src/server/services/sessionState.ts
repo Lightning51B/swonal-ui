@@ -96,7 +96,14 @@ class SessionCoordinator extends EventEmitter {
     }
   }
 
+  private endOutgoingWorkInSet(nextUserId: string): void {
+    if (this.state.partnerModeEnabled && this.state.activeUserId !== nextUserId) {
+      this.emit('work_in_lifter_changing');
+    }
+  }
+
   setActiveUser(userId: string): SharedSessionState {
+    this.endOutgoingWorkInSet(userId);
     this.updateActiveUser(userId);
     this.activeUserSource = 'selection';
     this.emit('state_changed', this.getState());
@@ -152,6 +159,7 @@ class SessionCoordinator extends EventEmitter {
     if (enabled && !this.state.partnerModeEnabled && (partnerUserIds?.length ?? 0) < 2) {
       this.state.partnerUserIds = [...this.state.partnerUserIds];
     }
+    if (partnerUserIds && partnerUserIds.length >= 2) this.endOutgoingWorkInSet(partnerUserIds[0]);
     this.state.partnerModeEnabled = enabled;
     if (partnerUserIds && partnerUserIds.length >= 2) {
       this.state.partnerUserIds = [...partnerUserIds];

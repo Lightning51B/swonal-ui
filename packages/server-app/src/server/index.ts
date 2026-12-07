@@ -435,6 +435,8 @@ export async function createSwonalServer(
     });
   };
 
+  const resetOutgoingReps = () => sendToDaemon({ type: 'reset_reps' });
+  sessionCoordinator.on('work_in_lifter_changing', resetOutgoingReps);
   sessionCoordinator.on('state_changed', onStateChanged);
   sessionCoordinator.on('workout_queued', onWorkoutQueued);
 
@@ -1041,6 +1043,7 @@ export async function createSwonalServer(
     browserClientCount: () => browserClients.size,
     close: async () => {
       closing = true;
+      sessionCoordinator.off('work_in_lifter_changing', resetOutgoingReps);
       sessionCoordinator.off('state_changed', onStateChanged);
       sessionCoordinator.off('workout_queued', onWorkoutQueued);
       if (reconnectTimer) clearTimeout(reconnectTimer);

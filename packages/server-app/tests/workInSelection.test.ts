@@ -25,6 +25,26 @@ describe('Work In selection', () => {
     });
   });
 
+  it('resets outgoing reps at explicit handoff and preserves the incoming count at log completion', () => {
+    sessionCoordinator.setPartnerMode(true, ['alex', 'taylor'], 'alex');
+    const outgoing = sessionCoordinator.getState();
+    let reps = 8;
+    const resetReps = vi.fn(() => { reps = 0; });
+    sessionCoordinator.on('work_in_lifter_changing', resetReps);
+    try {
+      sessionCoordinator.setActiveUser('alex');
+      expect(reps).toBe(8);
+      sessionCoordinator.setActiveUser('taylor');
+      expect(reps).toBe(0);
+      reps++;
+      if (sessionCoordinator.workInHandoffSince(outgoing).resetReps) resetReps();
+      expect(reps).toBe(1);
+      expect(resetReps).toHaveBeenCalledTimes(1);
+    } finally {
+      sessionCoordinator.off('work_in_lifter_changing', resetReps);
+    }
+  });
+
   it('ends Work In when a profile outside the pair becomes active', () => {
     sessionCoordinator.setPartnerMode(true, ['alex', 'taylor'], 'alex');
     sessionCoordinator.setActiveUser('sam');
