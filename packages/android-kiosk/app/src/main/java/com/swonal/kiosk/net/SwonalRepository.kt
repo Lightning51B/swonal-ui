@@ -3201,6 +3201,10 @@ class SwonalRepository(
             _effectsFlow.tryEmit(KioskEffect.ShowMessage("Tonal is asleep. Tap the screen to wake it, then engage weight."))
             return
         }
+        if (stockHandoffEngageBlocked.get()) {
+            _effectsFlow.tryEmit(KioskEffect.ShowMessage("Switching to Stock Tonal UI — weight engagement is temporarily blocked."))
+            return
+        }
 
         val ui = _uiStateFlow.value
         if (ui.authRequired) {
@@ -3414,6 +3418,12 @@ class SwonalRepository(
 
     fun clearPowerActionEngageBlock() {
         powerActionEngageBlockUntilMs.set(0L)
+    }
+
+    private val stockHandoffEngageBlocked = AtomicBoolean(false)
+
+    fun setEngageBlockedForStockHandoff(blocked: Boolean) {
+        stockHandoffEngageBlocked.set(blocked)
     }
 
     fun setEngageBlockedWhileAsleep(blocked: Boolean) {
