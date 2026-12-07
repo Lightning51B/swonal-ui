@@ -3535,9 +3535,7 @@ class SwonalRepository(
                         message = loadRefusedMessage(LOAD_REFUSED_LINK_LOST, monotonicNowMs())
                     }
                 }
-                lifterWeightSeq = weightIntentSeq.get()
-                lifterWeightUserId = userId
-                lifterWeightPairRevision = revision
+                recordLifterWeightLocked(weightIntentSeq.get(), userId, revision)
             }
         }
         message?.let { _effectsFlow.tryEmit(KioskEffect.ShowMessage(it)) }
@@ -3691,8 +3689,7 @@ class SwonalRepository(
                     // For this lifter only, or for no lifter if there is none: a switch ends it
                     // ([endLifterWeightIntent]), and it never goes out once another is active
                     // ([dropOwedWeightForAnotherLifterLocked]).
-                    lifterWeightSeq = weightIntentSeq.get()
-                    lifterWeightUserId = activeUserId.orEmpty()
+                    recordLifterWeightLocked(weightIntentSeq.get(), activeUserId.orEmpty(), pairRevision = null)
                 }
                 step.seq = weightIntentSeq.get()
                 step.owing = step.accessory != null || (step.hasWeight && owedWeight?.seq == step.seq)
@@ -3955,10 +3952,14 @@ class SwonalRepository(
      */
     private fun registerLifterWeightIntent(lifterId: String, seq: Long, pairRevision: Long?) = synchronized(weightSendLock) {
         if (lifterId.isNotBlank() && weightIntentSeq.get() == seq) {
-            lifterWeightSeq = seq
-            lifterWeightUserId = lifterId
-            lifterWeightPairRevision = pairRevision
+            recordLifterWeightLocked(seq, lifterId, pairRevision)
         }
+    }
+
+    private fun recordLifterWeightLocked(seq: Long, lifterId: String, pairRevision: Long?) {
+        lifterWeightSeq = seq
+        lifterWeightUserId = lifterId
+        lifterWeightPairRevision = pairRevision
     }
 
     /**

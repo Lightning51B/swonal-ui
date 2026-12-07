@@ -3,6 +3,9 @@ package com.swonal.kiosk.engine
 import androidx.sqlite.execSQL
 import com.swonal.kiosk.db.ExerciseCatalog
 import com.swonal.kiosk.db.SwonalDatabase
+import com.swonal.kiosk.db.SyncPullResponse
+import com.swonal.kiosk.db.applyPulledSync
+import com.swonal.kiosk.db.exportRestoreBundle
 import com.swonal.kiosk.db.useStmt
 import com.swonal.kiosk.model.ExercisePref as P
 import com.swonal.kiosk.model.UnknownExerciseException
@@ -24,6 +27,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import java.nio.file.Path
 
@@ -1096,6 +1101,28 @@ class LocalWorkoutEngineTest {
         assertTrue(daemonWeights.isEmpty())
         assertEquals(0, repsResetCount)
         assertEquals(2, engine.listSessions(alex.id).first { it.id == session.id }.setLogs.size)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a sync tombstone for either partner ends Work In before the next set`(deleteActive: Boolean) = runBlocking {
+        engine.initialize(loadBundledSeed(), includeDemoUsersAndRoutines = true, catalog = loadCatalog())
+        val initial = engine.getAppState(true)
+        val (active, partner) = initial.users
+        engine.setPartnerMode(true, listOf(active.id, partner.id))
+        val deleted = if (deleteActive) active else partner
+        val survivor = if (deleteActive) partner else active
+        val record = db.exportRestoreBundle().users.single { it.id == deleted.id }
+        val revision = record.updatedAtMs + 1
+        db.applyPulledSync(SyncPullResponse(users = listOf(record.copy(updatedAtMs = revision, deletedAtMs = revision))))
+        val state = engine.getAppState(true).sessionState
+        assertFalse(state.partnerModeEnabled)
+        assertTrue(state.partnerUserIds.isEmpty())
+        assertEquals(survivor.id, state.activeUserId)
+        val session = engine.createSession(survivor.id)
+        val result = engine.logSet(session.id, survivor.id, initial.exercises.first().id, 1, weightLb = 50.0, repsCompleted = 5)
+        assertNull(result.partnerRotation)
+        assertTrue(daemonWeights.isEmpty())
     }
 
     @Test

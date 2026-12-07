@@ -2912,6 +2912,29 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `a Companion weight for the surviving lifter replaces an ended pair's owed weight`() = withRepo {
+        startRepo()
+        val sessionId = workInFreeLift()
+        withEmbeddedServer { port ->
+            val (ws, received) = companion(port)
+            daemonReports(weightOn = true)
+            assertEquals(201, postSet(port, sessionId, userId("Alex"), shownExerciseId(), weightLb = 50.0).first)
+            awaitOwedWeight(50.0)
+            repo.setPartnerMode(false)
+            clearCommands()
+            ws.send(stepLoad("replacement", "HANDLES", 45.0, userId("Bea")))
+            received.awaitStepLoad("replacement", "owed")
+            assertTrue(commands("set_weight").isEmpty())
+            whileDaemonStreams(weightOn = false) {
+                received.awaitStepLoad("replacement", "sent")
+                withTimeout(5_000) { while (commands("set_weight").isEmpty()) delay(20) }
+            }
+            assertEquals(listOf("set_weight:45.0!"), motorLog().filter { it.startsWith("set_weight") })
+            ws.close(1000, null)
+        }
+    }
+
+    @Test
     fun `a partner's owed Work-In weight doesn't go out once the next lifter is shown`() = withRepo {
         startRepo()
         val sessionId = workInFreeLift()

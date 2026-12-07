@@ -192,18 +192,28 @@ class LocalWorkoutEngine(
         }
 
     suspend fun getAppState(daemonConnected: Boolean): AppStateResponse {
+        val beforeRead = getSessionState()
         val users = db.listUsers()
+        val liveIds = users.mapTo(mutableSetOf()) { it.id }
+        val missingPartners = beforeRead.partnerUserIds.filterNot(liveIds::contains)
+        val state = if (missingPartners.isEmpty() && beforeRead.activeUserId in liveIds) {
+            getSessionState()
+        } else {
+            updateSessionState {
+                // A sync pull can remove profiles without calling deleteUser. Reconcile the roster
+                // before selecting a fallback, even if the active lifter survived the pull.
+                val roster = if (partnerUserIds.any { it in missingPartners }) {
+                    copy(partnerModeEnabled = false, partnerUserIds = emptyList(), activePartnerIndex = 0)
+                } else this
+                if (activeUserId == beforeRead.activeUserId && activeUserId !in liveIds) {
+                    roster.withActiveUser(users.firstOrNull()?.id.orEmpty(), fallback = true)
+                } else roster
+            }
+        }
         val exercises = db.listExercises()
         val templates = db.listTemplates()
-        val state = getSessionState()
-        val validActive = if (users.any { it.id == state.activeUserId }) {
-            state
-        } else {
-            val fallback = users.firstOrNull()?.id.orEmpty()
-            updateSessionState { if (activeUserId == state.activeUserId) withActiveUser(fallback, fallback = true) else this }
-        }
         return AppStateResponse(
-            sessionState = validActive,
+            sessionState = state,
             daemonConnected = daemonConnected,
             users = users,
             exercises = exercises,
