@@ -271,12 +271,10 @@ class EmbeddedSwonalServer(
                 authSessions.remove(sessionId)
             }
         }
-        val bearer = extractBearerToken(session)
-        val validToken = if (!bearer.isNullOrBlank()) repo.localEngine.verifyApiToken(bearer) else false
-        val hasCredentials = validCookie || validToken
-        val status = repo.localEngine.getAuthStatus(
+        val (status, hasCredentials) = repo.localEngine.authenticateRequest(
             isLoopbackClient = isLoop,
-            isSessionAuthenticated = hasCredentials
+            hasValidCookie = validCookie,
+            bearerToken = extractBearerToken(session)
         )
         return RequestAuthContext(
             isLoopback = isLoop,

@@ -147,6 +147,7 @@ muscle. Exposure fades linearly over 72 hours. Both engines derive the view from
 Set ownership takes precedence over legacy session ownership, so edits,
 deletions and undo affect the next view.
 
-The kiosk accepts one readiness request at a time. An overlapping request gets
-HTTP 503 with a one-second `Retry-After` header. History keeps the last successful
-result visible if a refresh fails.
+The kiosk accepts one authenticated readiness request at a time. An overlapping
+authenticated request gets HTTP 503 with a one-second `Retry-After` header.
+Requests rejected by the kiosk's access policy receive HTTP 401. History keeps
+the last successful result visible if a refresh fails.

@@ -206,6 +206,7 @@ suspend fun SwonalDatabase.muscleReadiness(userId: String, nowMs: Long): MuscleR
     val profiles = loadReadinessProfiles()
     val fromMs = nowMs - MuscleReadiness.WEEK_MS
     val rows = withDb { c ->
+        beforeReadinessQueryForTest?.invoke()
         val timestamp = utcIso("sl.timestamp")
         // Both ownership branches can use idx_setlogs_user_time on the stored ISO date.
         // Allow a day either side for restored offsets, then filter on the exact UTC instant.

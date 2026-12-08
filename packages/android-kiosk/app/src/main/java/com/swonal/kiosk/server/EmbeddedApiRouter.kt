@@ -73,16 +73,15 @@ class EmbeddedApiRouter(
         path: String,
         authenticate: suspend () -> EmbeddedSwonalServer.RequestAuthContext?
     ): Response = runBlocking {
+        val auth = authenticate()
+            ?: return@runBlocking server.jsonError(Status.UNAUTHORIZED, "Passcode authentication required")
         val segs = path.trim('/').split('/').map { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
         val isReadiness = session.method == Method.GET && segs.size == 3 && segs[0] == "api" && segs[1] == "readiness"
-        // Authentication also reads SQLite. Limit readiness work before it can queue for that lock.
         if (isReadiness && !readinessMutex.tryLock()) {
             return@runBlocking server.jsonError(Status.SERVICE_UNAVAILABLE, "Muscle readiness is busy")
                 .apply { addHeader("Retry-After", "1") }
         }
         try {
-            val auth = authenticate()
-                ?: return@runBlocking server.jsonError(Status.UNAUTHORIZED, "Passcode authentication required")
             dispatchAuthorized(session, path, segs, auth)
         } finally {
             if (isReadiness) readinessMutex.unlock()
