@@ -33,6 +33,7 @@ import com.swonal.kiosk.net.UpdateCheckResult
 import com.swonal.kiosk.server.EmbeddedSwonalServer
 import com.swonal.kiosk.theme.SwonalFonts
 import com.swonal.kiosk.theme.SwonalThemeTokens
+import com.swonal.kiosk.ui.MainActivity
 import com.swonal.kiosk.ui.PressFeedback
 import com.swonal.kiosk.util.IsoTime
 import com.swonal.kiosk.util.ScreenSleepPolicy
@@ -70,6 +71,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
     private var liveDiagStatusTv: TextView? = null
     private var liveSyncStatusTv: TextView? = null
     private var latestVersionTv: TextView? = null
+    private var liveOutdatedDaemonBanner: TextView? = null
     // Live value of the active profile's Auto-Complete Set timer row (Tab 0)
     private var liveAutoCompleteTimerTv: TextView? = null
     private var liveAutoAdjustTv: TextView? = null
@@ -234,6 +236,8 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                     repo.uiStateFlow.collect { st ->
                         updateLiveSyncCard(st)
                         updateLiveDiagCard(st)
+                        liveOutdatedDaemonBanner?.visibility =
+                            if (st.daemonExperimentalModesUnsupported) View.VISIBLE else View.GONE
                         liveAutoCompleteTimerTv?.let { tv ->
                             val label = AutoCompleteSetTimer.label(st.autoCompleteTimerSec)
                             if (tv.text.toString() != label) tv.text = label
@@ -328,6 +332,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         liveDiagStatusTv = null
         liveSyncStatusTv = null
         latestVersionTv = null
+        liveOutdatedDaemonBanner = null
         liveAutoCompleteTimerTv = null
         liveAutoAdjustTv = null
         liveRestTimerTv = null
@@ -849,6 +854,240 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         })
         bodyContainer.addView(coachCard)
 
+        // Live Agent Call (Conduit / Hermes + Multi-Provider Roadmap) Card
+        val callCard = createSurfaceCard()
+        callCard.addView(makeCardHeading(
+            "Converse with Agent (Conduit / Hermes)",
+            "Open a live hands-free call during workouts. Starts with Hermes Gateway; OpenAI Live, Grok Live, Gemini Live & Claude share the pluggable transport."
+        ))
+
+        val backends = com.swonal.kiosk.agent.AgentBackendType.entries
+        var selectedBackend = com.swonal.kiosk.agent.AgentBackendType.HERMES
+        val backendRow = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        fun renderBackendPills() {
+            backendRow.removeAllViews()
+            backends.forEachIndexed { idx, b ->
+                val active = b == selectedBackend
+                val label = if (b.availableNow) b.displayName else "${b.displayName} (Soon)"
+                backendRow.addView(makePillButton(label, active = active) {
+                    if (!b.availableNow) {
+                        Toast.makeText(
+                            requireContext(),
+                            "${b.displayName}: ${b.roadmapNote} (coming next)",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@makePillButton
+                    }
+                    selectedBackend = b
+                    renderBackendPills()
+                }.apply {
+                    textSize = 11.5f
+                    alpha = if (b.availableNow) 1.0f else 0.55f
+                    minHeight = dp(48)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                        if (idx < backends.lastIndex) marginEnd = dp(6)
+                    }
+                })
+            }
+        }
+        callCard.addView(backendRow)
+
+        val hermesUrlInput = makeInput("Hermes Gateway URL (e.g. http://10.0.0.10:9119)", "").apply {
+            textSize = 15f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        val hermesTokenInput = makeInput("Hermes Token or user:pass (e.g. admin:password)", "").apply {
+            textSize = 15f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        val hermesSessionInput = makeInput("Session ID (default: current)", "current").apply {
+            textSize = 15f
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        callCard.addView(hermesUrlInput)
+        callCard.addView(hermesTokenInput)
+        callCard.addView(hermesSessionInput)
+
+        var ttsMode = com.swonal.kiosk.agent.StoredAgentCallConfig.TTS_MODE_HERMES_AUDIO
+        val ttsModeRow = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        fun renderTtsPills() {
+            ttsModeRow.removeAllViews()
+            val opts = listOf(
+                com.swonal.kiosk.agent.StoredAgentCallConfig.TTS_MODE_HERMES_AUDIO to "Hermes Voice (/v1/audio/speech + Fallback)",
+                com.swonal.kiosk.agent.StoredAgentCallConfig.TTS_MODE_DEVICE_TTS to "On-Device Android TTS Only"
+            )
+            opts.forEachIndexed { idx, (wire, title) ->
+                val isSel = ttsMode == wire
+                ttsModeRow.addView(makePillButton(title, active = isSel) {
+                    ttsMode = wire
+                    renderTtsPills()
+                }.apply {
+                    textSize = 12f
+                    minHeight = dp(48)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                        if (idx == 0) marginEnd = dp(8)
+                    }
+                })
+            }
+        }
+        callCard.addView(ttsModeRow)
+
+        val handsFreeCheck = CheckBox(requireContext()).apply {
+            text = "Hands-free continuous listening (auto-resumes mic after agent finishes speaking)"
+            textSize = 13.5f
+            setTextColor(p.textPrimary)
+            isChecked = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            }
+        }
+        val workoutCtxCheck = CheckBox(requireContext()).apply {
+            text = "Include live Tonal workout context (exercise, weight, mode, reps, VBT)"
+            textSize = 13.5f
+            setTextColor(p.textPrimary)
+            isChecked = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        callCard.addView(handsFreeCheck)
+        callCard.addView(workoutCtxCheck)
+
+        val callStatusTv = TextView(requireContext()).apply {
+            textSize = 13f
+            setTextColor(p.textMuted)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        callCard.addView(callStatusTv)
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val cfg = runCatching { repo.agentCallConfigStore.getPublicConfig() }.getOrNull()
+            if (!isAdded) return@launch
+            if (cfg != null) {
+                selectedBackend = cfg.backend
+                hermesUrlInput.setText(cfg.hermesBaseUrl)
+                hermesSessionInput.setText(cfg.hermesSessionId)
+                if (cfg.hasToken && cfg.tokenHint != null) {
+                    hermesTokenInput.hint = "Hermes Auth Token (saved ${cfg.tokenHint})"
+                }
+                ttsMode = cfg.ttsMode
+                handsFreeCheck.isChecked = cfg.handsFree
+                workoutCtxCheck.isChecked = cfg.injectWorkoutContext
+            }
+            renderBackendPills()
+            renderTtsPills()
+        }
+
+        val callBtnRow = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        suspend fun persistCallConfig(): Result<com.swonal.kiosk.agent.PublicAgentCallConfig> = runCatching {
+            repo.agentCallConfigStore.saveConfig(
+                backend = selectedBackend.wireId,
+                hermesBaseUrl = hermesUrlInput.text.toString().trim(),
+                hermesToken = hermesTokenInput.text.toString().trim().takeIf { it.isNotEmpty() },
+                hermesSessionId = hermesSessionInput.text.toString().trim().ifEmpty { "current" },
+                ttsMode = ttsMode,
+                handsFree = handsFreeCheck.isChecked,
+                injectWorkoutContext = workoutCtxCheck.isChecked
+            )
+        }
+
+        val testBtn = makePillButton("Test Hermes") {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val saved = persistCallConfig()
+                saved.onFailure { err ->
+                    callStatusTv.visibility = View.VISIBLE
+                    callStatusTv.setTextColor(p.criticalText)
+                    callStatusTv.text = err.message ?: "Invalid URL"
+                }.onSuccess {
+                    hermesTokenInput.setText("")
+                    callStatusTv.visibility = View.VISIBLE
+                    callStatusTv.setTextColor(p.textMuted)
+                    callStatusTv.text = "Testing Hermes Gateway..."
+                    val resolved = repo.agentCallConfigStore.getResolvedConfig()
+                    val (ok, msg) = com.swonal.kiosk.agent.HermesConduitTransport(app.tlsConfig)
+                        .testConnection(resolved)
+                    if (!isAdded) return@launch
+                    callStatusTv.setTextColor(if (ok) p.successText else p.criticalText)
+                    callStatusTv.text = msg
+                }
+            }
+        }.apply {
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginEnd = dp(8) }
+        }
+        val saveCallBtn = makeAccentButton("Save Agent Call") {
+            viewLifecycleOwner.lifecycleScope.launch {
+                persistCallConfig().onSuccess {
+                    hermesTokenInput.setText("")
+                    callStatusTv.visibility = View.VISIBLE
+                    callStatusTv.setTextColor(p.successText)
+                    callStatusTv.text = "Saved (${selectedBackend.displayName})"
+                    Toast.makeText(requireContext(), "Agent Call settings saved", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    callStatusTv.visibility = View.VISIBLE
+                    callStatusTv.setTextColor(p.criticalText)
+                    callStatusTv.text = err.message ?: "Failed to save"
+                }
+            }
+        }.apply {
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginEnd = dp(8) }
+        }
+        val startCallBtn = makePillButton("Start Call", active = true) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                persistCallConfig().onSuccess {
+                    hermesTokenInput.setText("")
+                    if (!isAdded || isStateSaved || parentFragmentManager.isStateSaved) return@launch
+                    val fm = parentFragmentManager
+                    val hostActivity = activity as? MainActivity
+                    dismiss()
+                    if (hostActivity != null) {
+                        hostActivity.openAgentCallDialog()
+                    } else if (!fm.isStateSaved && fm.findFragmentByTag("agent_call") == null) {
+                        AgentCallDialog().show(fm, "agent_call")
+                    }
+                }.onFailure { err ->
+                    callStatusTv.visibility = View.VISIBLE
+                    callStatusTv.setTextColor(p.criticalText)
+                    callStatusTv.text = err.message ?: "Enter a valid Hermes Gateway URL first"
+                }
+            }
+        }.apply {
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f)
+        }
+        callBtnRow.addView(testBtn)
+        callBtnRow.addView(saveCallBtn)
+        callBtnRow.addView(startCallBtn)
+        callCard.addView(callBtnRow)
+        bodyContainer.addView(callCard)
+
         val voiceInfoCard = createSurfaceCard()
         voiceInfoCard.addView(makeCardHeading("On-Device Offline Voice (Vosk)"))
         voiceInfoCard.addView(TextView(requireContext()).apply {
@@ -1150,44 +1389,89 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         latestVersionTv = statusTv
         card.addView(statusTv)
 
-        var latestInfo: com.swonal.kiosk.net.AppUpdateInfo? = null
+        var latestInfo: com.swonal.kiosk.net.AppUpdateInfo? = AppUpdateManager.latestAvailableUpdate
         lateinit var checkBtn: TextView
+
+        fun openUpdateDialog(info: com.swonal.kiosk.net.AppUpdateInfo) {
+            if (!isAdded) return
+            if (repo.isWeightCurrentlyEngaged()) {
+                Toast.makeText(
+                    requireContext(),
+                    "Disengage weight before installing updates",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            if (AppUpdateManager.isUpdateInProgress.get()) {
+                Toast.makeText(
+                    requireContext(),
+                    "An update is already installing",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+            val fm = parentFragmentManager
+            if (fm.isStateSaved) {
+                Toast.makeText(
+                    requireContext(),
+                    "Please try again in a moment",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+            val existing = fm.findFragmentByTag("app_update")
+            if (existing != null) {
+                runCatching { fm.beginTransaction().remove(existing).commitNowAllowingStateLoss() }
+            }
+            UpdateDialog.newInstance(info).show(fm, "app_update")
+        }
+
+        fun applyAvailableUi(info: com.swonal.kiosk.net.AppUpdateInfo) {
+            latestInfo = info
+            statusTv.text = "Installed:      v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})\nLatest on main: v${info.versionName} (UPDATE AVAILABLE — tap to install)"
+            statusTv.isClickable = true
+            statusTv.setOnClickListener { openUpdateDialog(info) }
+            checkBtn.text = "Install Update v${info.versionName}"
+            checkBtn.background = p.accentMutedDrawable(d, 14f, 1.2f, interactive = true)
+            checkBtn.setTextColor(p.accentInk)
+        }
+
         fun runVersionCheck(openIfAvailable: Boolean) {
-            statusTv.text = "Installed:      v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})\nLatest on main: Checking..."
+            if (latestInfo == null) {
+                statusTv.text = "Installed:      v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})\nLatest on main: Checking..."
+            }
             viewLifecycleOwner.lifecycleScope.launch {
                 val res = AppUpdateManager.checkForUpdate()
                 if (!isAdded) return@launch
                 when (res) {
                     is UpdateCheckResult.UpdateAvailable -> {
-                        latestInfo = res.info
-                        statusTv.text = "Installed:      v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})\nLatest on main: v${res.info.versionName} (UPDATE AVAILABLE)"
-                        checkBtn.text = "Install Update v${res.info.versionName}"
+                        applyAvailableUi(res.info)
                         if (openIfAvailable) {
-                            val fm = parentFragmentManager
-                            if (!fm.isStateSaved && fm.findFragmentByTag("app_update") == null) {
-                                UpdateDialog.newInstance(res.info).show(fm, "app_update")
-                            }
+                            openUpdateDialog(res.info)
                         }
                     }
                     is UpdateCheckResult.UpToDate -> {
                         latestInfo = null
+                        statusTv.isClickable = false
+                        statusTv.setOnClickListener(null)
                         statusTv.text = "Installed:      v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})\nLatest on main: v${res.currentVersion} (Up to date)"
                         checkBtn.text = "Check for Updates"
+                        checkBtn.background = p.elevatedPillDrawable(d, 14f, interactive = true)
+                        checkBtn.setTextColor(p.textPrimary)
                     }
                     is UpdateCheckResult.Error -> {
-                        statusTv.text = "Installed:      v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})\nLatest on main: ${res.message}"
+                        if (latestInfo == null) {
+                            statusTv.text = "Installed:      v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})\nLatest on main: ${res.message}"
+                        }
                     }
                 }
             }
         }
 
         checkBtn = makePillButton("Check for Updates") {
-            val info = latestInfo
+            val info = latestInfo ?: AppUpdateManager.latestAvailableUpdate
             if (info != null) {
-                val fm = parentFragmentManager
-                if (!fm.isStateSaved && fm.findFragmentByTag("app_update") == null) {
-                    UpdateDialog.newInstance(info).show(fm, "app_update")
-                }
+                openUpdateDialog(info)
             } else {
                 runVersionCheck(openIfAvailable = true)
             }
@@ -1195,6 +1479,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
             textSize = 14.5f
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
         }
+        latestInfo?.let { applyAvailableUi(it) }
         card.addView(checkBtn)
         bodyContainer.addView(card)
 
@@ -1203,13 +1488,85 @@ open class AppSettingsDialog : BaseSwonalDialog() {
     }
 
     private fun renderScreenSleepCard() {
+        val p = palette
+        val d = resources.displayMetrics.density
         val card = createSurfaceCard()
         card.addView(makeCardHeading(
             "Display & Screen Sleep",
-            "Blank the screen after a period of inactivity. A 30-second countdown appears first — " +
+            "Adjust screen brightness and blank the screen after a period of inactivity. A 30-second countdown appears first — " +
                 "tap anywhere to stay awake. Tap the dark screen to wake it. " +
                 "Never sleeps while weight is engaged or a rest timer is running."
         ))
+
+        // Screen Brightness slider (5%..100%)
+        val initialPct = app.prefs.screenBrightnessPct
+        val brightnessBox = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            background = p.elevatedPillDrawable(d, 14f)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        val brightnessHeader = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        brightnessHeader.addView(TextView(requireContext()).apply {
+            text = "Screen brightness"
+            textSize = 15f
+            typeface = SwonalFonts.interBold(requireContext())
+            setTextColor(p.textPrimary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val brightnessValueTv = TextView(requireContext()).apply {
+            text = "$initialPct%"
+            textSize = 14f
+            typeface = SwonalFonts.monoBold(requireContext())
+            setTextColor(p.accentInk)
+        }
+        brightnessHeader.addView(brightnessValueTv)
+        brightnessBox.addView(brightnessHeader)
+
+        val minPct = com.swonal.kiosk.util.ScreenBrightnessControl.MIN_PERCENT
+        val maxPct = com.swonal.kiosk.util.ScreenBrightnessControl.MAX_PERCENT
+        val seekBar = android.widget.SeekBar(requireContext()).apply {
+            max = maxPct - minPct
+            progress = (initialPct - minPct).coerceIn(0, maxPct - minPct)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(48)
+            )
+            progressTintList = android.content.res.ColorStateList.valueOf(p.accentPrimary)
+            thumbTintList = android.content.res.ColorStateList.valueOf(p.accentPrimary)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                    val pct = com.swonal.kiosk.util.ScreenBrightnessControl.clampPercent(progress + minPct)
+                    brightnessValueTv.text = "$pct%"
+                    if (fromUser) {
+                        app.prefs.screenBrightnessPct = pct
+                        com.swonal.kiosk.util.ScreenBrightnessControl.applyToWindow(activity?.window, pct)
+                        com.swonal.kiosk.util.ScreenBrightnessControl.applyToWindow(dialog?.window, pct)
+                    }
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {
+                    val pct = com.swonal.kiosk.util.ScreenBrightnessControl.clampPercent((sb?.progress ?: 0) + minPct)
+                    app.prefs.screenBrightnessPct = pct
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        com.swonal.kiosk.util.ScreenBrightnessControl.persistSystemBrightness(pct)
+                    }
+                }
+            })
+        }
+        brightnessBox.addView(seekBar)
+        card.addView(brightnessBox)
+
         var minutes = app.prefs.screenSleepTimeoutMinutes
         val (row, valueTv) = makeLargeToggleRow(
             "Sleep screen after inactivity",
@@ -1221,6 +1578,25 @@ open class AppSettingsDialog : BaseSwonalDialog() {
             valueTv.text = ScreenSleepPolicy.label(minutes)
         }
         card.addView(row)
+
+        fun onOff(value: Boolean) = if (value) "On" else "Off"
+        var backlightOff = app.prefs.screenSleepBacklightOff
+        val (offRow, offValueTv) = makeLargeToggleRow("Turn the screen fully off while sleeping", onOff(backlightOff))
+        offRow.setOnClickListener {
+            backlightOff = !backlightOff
+            app.prefs.screenSleepBacklightOff = backlightOff
+            offValueTv.text = onOff(backlightOff)
+        }
+        card.addView(offRow)
+        card.addView(TextView(requireContext()).apply {
+            text = "Needs root. On: Sleep switches the backlight off completely, so the screen is fully black " +
+                "(Android otherwise stops at its lowest brightness, which still glows). Tap the screen to wake it as before. " +
+                "Off, or without root: the screen dims to its lowest brightness. Applies to the inactivity timeout " +
+                "and to Quick Preferences → Sleep."
+            textSize = 13f
+            setTextColor(palette.textMuted)
+            setLineSpacing(dpf(3f), 1f)
+        })
         bodyContainer.addView(card)
     }
 
@@ -1268,6 +1644,22 @@ open class AppSettingsDialog : BaseSwonalDialog() {
             ).apply { topMargin = dp(4) }
         })
         card.addView(warningBox)
+
+        val outdatedBanner = TextView(requireContext()).apply {
+            text = "Motor daemon (tonal-daemon) update required: the running daemon on this Tonal does not yet support experimental resistance profiles. Install the latest App Update above (which now syncs tonal-daemon) or run ./scripts/install-device.sh --sync."
+            textSize = 13f
+            setTextColor(p.criticalText)
+            setLineSpacing(dpf(2f), 1f)
+            background = p.criticalBannerDrawable(d, 12f, interactive = false)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            visibility = if (repo.uiStateFlow.value.daemonExperimentalModesUnsupported) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        liveOutdatedDaemonBanner = outdatedBanner
+        card.addView(outdatedBanner)
 
         fun statusText(enabled: Boolean) = if (enabled) "Enabled (Opted In)" else "Disabled"
         var enabled = app.prefs.experimentalModesEnabled
@@ -1383,6 +1775,66 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                 ).apply { bottomMargin = dp(14) }
             })
         }
+
+        var stockDisabled = com.swonal.kiosk.util.StockTonalControl.isStockTonalDisabled(
+            requireContext(),
+            app.prefs.stockTonalDisabled
+        )
+        var stockBusy = false
+        fun stockLabel(disabled: Boolean) = if (disabled) "Disabled" else "Enabled"
+        val (stockRow, stockValueTv) = makeLargeToggleRow(
+            "Disable Stock Tonal (System)",
+            stockLabel(stockDisabled)
+        )
+        stockRow.setOnClickListener {
+            if (stockBusy) return@setOnClickListener
+            if (repo.uiStateFlow.value.authRequired) {
+                Toast.makeText(requireContext(), "Unlock Swonal before changing Stock Tonal state", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (repo.isWeightCurrentlyEngaged()) {
+                Toast.makeText(requireContext(), "Disengage weight before changing Stock Tonal state", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            val nextDisabled = !stockDisabled
+            stockBusy = true
+            stockValueTv.text = if (nextDisabled) "Disabling..." else "Enabling..."
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val result = com.swonal.kiosk.util.StockTonalControl.applyDisabled(nextDisabled)
+                    if (!isAdded) return@launch
+                    if (result.exitCode == 0) {
+                        stockDisabled = nextDisabled
+                        app.prefs.stockTonalDisabled = nextDisabled
+                        stockValueTv.text = stockLabel(nextDisabled)
+                        Toast.makeText(
+                            requireContext(),
+                            if (nextDisabled) {
+                                "Stock Tonal disabled system-wide (persists across reboots)"
+                            } else {
+                                "Stock Tonal re-enabled"
+                            },
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        stockValueTv.text = stockLabel(stockDisabled)
+                        val detail = result.stderr.ifBlank { result.stdout }.trim().take(120)
+                        Toast.makeText(
+                            requireContext(),
+                            if (detail.isNotEmpty()) "Root command failed: $detail" else "Root command failed — grant Superuser access first",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } finally {
+                    stockBusy = false
+                }
+            }
+        }
+        card.addView(stockRow)
+        addDescription(
+            "Immediately runs `pm disable` / `pm enable` as root on Stock Tonal (machineclient2, launcher, and mcb.service). " +
+                "Persists across reboots and hides the Stock Tonal UI shortcut while disabled."
+        )
 
         var takeOver = app.prefs.takeOverMotorOnBoot
         val (motorRow, motorValueTv) = makeLargeToggleRow("Take over motor on boot", onOff(takeOver))
