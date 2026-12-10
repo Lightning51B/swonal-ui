@@ -29,6 +29,7 @@ import com.swonal.kiosk.util.SecretCipher
 import com.swonal.kiosk.util.WeightOffConfirmation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -354,6 +355,18 @@ const val ENGAGE_REFUSED_MOTOR_UNANSWERED =
     "The motor software isn't answering, so the weight wasn't turned on. If the weight is on, use the power switch on the back of the Tonal."
 /** The daemon held a handle / bar button engage: the attachment declared for the step hasn't landed yet. */
 const val ACCESSORY_PENDING_MESSAGE = "Attachment still syncing, press the button again."
+/**
+ * The daemon held a handle / bar button engage: a Companion's next step waits for the set shown to be logged,
+ * so a press would start a set at the previous step's load. The kiosk's Weight On still continues the set.
+ */
+const val STEP_LOAD_PENDING_MESSAGE =
+    "The next step's weight loads once this set is logged. Log the set, or tap Weight On to continue this set."
+/**
+ * As [STEP_LOAD_PENDING_MESSAGE], once the set is logged: the next step's load is still held back (a lock, a
+ * refusal's backoff, a part the motor refused and the kiosk sends again), or sent with no frame showing its
+ * weight on the motor yet.
+ */
+const val STEP_LOAD_SENDING_MESSAGE = "The next step's weight is still on its way to the motor. Press the button again in a moment."
 /**
  * The daemon refused the attachment or weight of what is shown (require_disengaged, ENGAGED): the
  * weight was on when it ran. Owed, and sent once the weight reads off.
@@ -1706,8 +1719,12 @@ class SwonalRepository(
                         )
                     }
                     if (connected) {
+                        val ws = localDaemon.currentSocket()
                         val health = localDaemon.fetchDirectHealth()
-                        if (health != null) applyDaemonHealth(health)
+                        if (health != null) {
+                            noteDirectHoldSupport(ws, health)
+                            applyDaemonHealth(health)
+                        }
                         scheduleLaunchRestoreIfPending()
                         if (prefs.experimentalModesEnabled || experimentalSyncPending.get()) {
                             syncExperimentalModesToDaemon(reportFailure = false)
@@ -1796,7 +1813,7 @@ class SwonalRepository(
                 localDaemon.localSafety.collect { event ->
                     handleSafetyEvent(event)
                     // A held button press is no cutout: don't have the companion show one.
-                    if (event.reason == ACCESSORY_PENDING) return@collect
+                    if (HeldButtonPressMatcher.heldPressMessage(event.reason) != null) return@collect
                     emitLocalBroadcast("safety_event") {
                         put("reason", event.reason)
                         event.delta?.let { put("delta", it) }
@@ -1814,7 +1831,8 @@ class SwonalRepository(
                     when (ev.action) {
                         "spotify_next" -> refreshMusicNow()
                         "emergency_stop" -> disableWeight()
-                        "toggle_weight" -> noteHandleToggle()
+                        // A press the daemon held engaged nothing: no engage request, the rep prompt stays.
+                        "toggle_weight" -> if (!ev.heldByDaemon) noteHandleToggle()
                     }
                 }
             }
@@ -2142,11 +2160,54 @@ class SwonalRepository(
     internal var afterRefreshSnapshotForTest: (suspend () -> Unit)? = null
 
     private suspend fun refreshDaemonHealth() {
-        val health = localDaemon.fetchDirectHealth()
+        val ws = localDaemon.currentSocket()
+        val health = localDaemon.fetchDirectHealth()?.also { noteDirectHoldSupport(ws, it) }
             ?: runCatching {
                 if (prefs.syncMode == SyncMode.SERVER_SYNC && prefs.syncServerUrl.isNotBlank()) api.getDaemonHealth() else null
             }.getOrNull()
         if (health != null) applyDaemonHealth(health)
+    }
+
+    /**
+     * The direct daemon socket whose daemon's `/health` was last read while that socket was open, and
+     * whether it reported the button-engage hold ([DaemonHealth.stepLoadHold]); null until one was. A daemon
+     * without the command ignores the hold, so a held step weight is never sent again for it
+     * ([resendHeldStepWeightLocked]): the kiosk then sends it once, as on `main`. Per socket, so a
+     * daemon restarted on another version is asked again.
+     */
+    @Volatile
+    private var holdSupport: HoldSupport? = null
+
+    /** What the `/health` of the daemon on [ws] said: whether it holds button engages. One value, written at once. */
+    private class HoldSupport(val ws: WebSocket, val supported: Boolean)
+
+    /** [health], fetched directly from the daemon while [ws] was its open socket: notes whether it holds button engages. */
+    private fun noteDirectHoldSupport(ws: WebSocket?, health: DaemonHealth) {
+        if (ws == null || localDaemon.currentSocket() !== ws) return
+        holdSupport = HoldSupport(ws, supported = health.stepLoadHold != null)
+    }
+
+    private val holdSupportProbing = AtomicBoolean(false)
+    @Volatile
+    private var holdSupportProbedAtMs = 0L
+
+    /**
+     * Reads the daemon's `/health` again for [ws] when no read for it got through (a busy daemon just after a restart,
+     * or a reconnect the connection collector didn't see): one at a time, at most every [HOLD_SUPPORT_PROBE_MS]. Only
+     * while a held step weight waits for a resend, so a daemon without the command is asked once per socket.
+     */
+    private fun probeHoldSupport(ws: WebSocket, nowMs: Long) {
+        if (holdSupport?.ws === ws || nowMs - holdSupportProbedAtMs < HOLD_SUPPORT_PROBE_MS) return
+        if (!holdSupportProbing.compareAndSet(false, true)) return
+        holdSupportProbedAtMs = nowMs
+        // Atomic: started even if the scope is cancelled first, so the finally always clears the flag.
+        scope.launch(start = CoroutineStart.ATOMIC) {
+            try {
+                localDaemon.fetchDirectHealth()?.let { noteDirectHoldSupport(ws, it) }
+            } finally {
+                holdSupportProbing.set(false)
+            }
+        }
     }
 
     private fun applyDaemonHealth(health: DaemonHealth) {
@@ -2555,11 +2616,18 @@ class SwonalRepository(
                     it.copy(sessionState = it.sessionState.copy(queuedWorkout = msg.workout))
                 }
             }
-            is WsInboundMessage.Safety -> handleSafetyEvent(msg.event)
+            is WsInboundMessage.Safety -> {
+                // Paired only on the current socket, and only with a press on that same socket: a closing one's late
+                // events never mark the new one's presses, nor does its held press mark a press on its replacement.
+                if (via == null || via === serverWs) serverHeldPresses.onSafetyEvent(msg.event.reason, monotonicNowMs(), via)
+                handleSafetyEvent(msg.event)
+            }
             is WsInboundMessage.Handle -> {
+                val held = (via == null || via === serverWs) && serverHeldPresses.isHeldToggle(msg.event.action, monotonicNowMs(), via)
                 if (msg.event.action == "spotify_next") {
                     refreshMusicNow()
-                } else if (msg.event.action == "toggle_weight") {
+                } else if (msg.event.action == "toggle_weight" && !held) {
+                    // A press the daemon held engaged nothing: no engage request, the rep prompt stays.
                     noteHandleToggle()
                 }
             }
@@ -2776,8 +2844,16 @@ class SwonalRepository(
     /** For tests: handle one local daemon frame on the caller's thread, as the local telemetry collector does. */
     internal fun handleLocalTelemetryFrame(frame: TelemetryFrame) = handleTelemetryFrame(frame, TelemetrySource.LOCAL)
 
-    /** For tests: handle one message from the Swonal server on the caller's thread, as its socket does. */
-    internal fun handleServerMessageForTest(msg: WsInboundMessage) = handleServerWsMessage(msg)
+    /**
+     * For tests: handle one message from the Swonal server on the caller's thread, as its socket does. [via]: the
+     * socket it came on; null passes as the current one, and pairs held presses only with other null-socket messages.
+     */
+    internal fun handleServerMessageForTest(msg: WsInboundMessage, via: WebSocket? = null) = handleServerWsMessage(msg, via)
+
+    /** Makes [ws] the current server socket, as [openServerSocket] does, without a connection. */
+    internal fun setServerSocketForTest(ws: WebSocket?) {
+        serverWs = ws
+    }
 
     /** Unit tests only: runs once a frame's arrival is stamped, before it takes [frameAdmissionLock]; no locks held. */
     @Volatile
@@ -2866,7 +2942,8 @@ class SwonalRepository(
                 // A Companion's step load: its attachment before its weight (owedWeight), as a step's.
                 deliverOwedRemoteAttachment(frame, sourceSwitched)
                 deliverOwedWeight(frame, sourceSwitched, arrivedAtMs)
-                settleRemoteStepLoad(frame)
+                settleRemoteStepLoad(frame, live = true)
+                resendHeldStepWeightLocked(frame, sourceSwitched, arrivedAtMs)
                 applyHeldServerExercise()
             }
             _vbtFlow.value = vbtTracker.update(frame)
@@ -2942,7 +3019,7 @@ class SwonalRepository(
                 if (owedStepRetryFresh()) {
                     deliverOwedRemoteAttachment(frame, frameSourceSwitched)
                     deliverOwedWeight(frame, frameSourceSwitched, arrivedAtMs)
-                    settleRemoteStepLoad(frame)
+                    settleRemoteStepLoad(frame, live = true)
                 }
             }
         }
@@ -3584,19 +3661,37 @@ class SwonalRepository(
         synchronized(telemetryLock) { setRepTracker.generation == claim.generation } &&
             SetRepTracker.isSameWorkout(claim.sessionId, activeSessionId)
 
-    /** When the kiosk last said [ACCESSORY_PENDING_MESSAGE] (the local and server links may both relay it). */
+    /**
+     * When the kiosk last said why the daemon held a button engage ([HeldButtonPressMatcher.heldPressMessage]; the
+     * local and server links may both relay it).
+     */
     @Volatile
-    private var accessoryPendingShownAtMs = 0L
+    private var heldPressShownAtMs = 0L
+
+    /** The safety_event reason [heldPressShownAtMs] was for: another reason's message is never swallowed by it. */
+    @Volatile
+    private var heldPressShownReason: String? = null
+
+    /** Marks the server link's handle events for presses the daemon held, as the local link does, per server socket. */
+    private val serverHeldPresses = HeldButtonPressMatcher()
 
     private fun handleSafetyEvent(event: SafetyEvent) {
-        if (event.reason == ACCESSORY_PENDING) {
-            // The daemon refused a handle / bar button engage because the attachment declared for
-            // the step shown hasn't reached it yet: nothing engaged, nothing was cut. Not a cutout
-            // (no banner to acknowledge, no cutout cue, the countdown keeps running); just say so.
+        // With no reps counted, the set the step load waited for is already logged: it is still on its way out.
+        val heldMessage = if (event.reason == STEP_LOAD_PENDING && setRepTracker.countedReps == 0) {
+            STEP_LOAD_SENDING_MESSAGE
+        } else {
+            HeldButtonPressMatcher.heldPressMessage(event.reason)
+        }
+        if (heldMessage != null) {
+            // The daemon refused a handle / bar button engage (the attachment declared for the step shown
+            // hasn't reached it yet, or a Companion's step load waits for the set shown to be logged):
+            // nothing engaged, nothing was cut. Not a cutout (no banner to acknowledge, no cutout cue, the
+            // countdown keeps running); just say so.
             val now = System.currentTimeMillis()
-            if (now - accessoryPendingShownAtMs > 1_000L) {
-                accessoryPendingShownAtMs = now
-                _effectsFlow.tryEmit(KioskEffect.ShowMessage(ACCESSORY_PENDING_MESSAGE))
+            if (now - heldPressShownAtMs > 1_000L || event.reason != heldPressShownReason) {
+                heldPressShownAtMs = now
+                heldPressShownReason = event.reason
+                _effectsFlow.tryEmit(KioskEffect.ShowMessage(heldMessage))
             }
             return
         }
@@ -4379,6 +4474,41 @@ class SwonalRepository(
         var resendBefore: PendingAttachment? = null
         /** Whether it owed something when last settled: only then is a drop or a supersede worth telling. */
         var owing = false
+        /** Whether it owed something while reps were counted, so it holds button engages ([updateButtonEngageHoldLocked]). */
+        var holdsButton = false
+        /**
+         * The weight a hold it keeps waits for on the motor ([weightShown]): the one it asked for
+         * ([weightCommandFor], set as it comes in, whether sent, owed or already on the motor); for one with none,
+         * that of the held step load it superseded with that weight still on its way ([applyRemoteStepLoad]); else
+         * null. Replaced by what went out when an owed one is delivered ([followRemoteStepLoad]: in standard if
+         * experimental modes were turned off meanwhile) or sent again ([resendHeldStepWeightLocked]).
+         */
+        var weight: WeightCommand? = null
+        /**
+         * When its [weight] last went out ([monotonicNowMs]): as it last stopped owing anything (then, or earlier),
+         * or its last resend ([resendHeldStepWeightLocked]). Null while owing.
+         */
+        var weightOutAtMs: Long? = null
+        /**
+         * Whether the motor has had its [weight] since it last owed anything, as [heldStepWeightShown] tells. Until
+         * then a hold it keeps stays ([updateButtonEngageHoldLocked]).
+         */
+        var weightShown = false
+        /**
+         * Its own acknowledgement of the send of its [weight] with intent [weightAckSeq], on the direct daemon socket
+         * that carried it ([ackHeldStepWeightLocked]): a frame it confirms shows the motor had that weight after the
+         * daemon ran the send. Only that send's: one for an earlier send, or another step load's, never counts.
+         */
+        var weightAck: LocalDaemonFailSafeClient.WeightAck? = null
+        /** The intent [weightAck] is for, or -1 for none. */
+        var weightAckSeq = -1L
+        /** Whether the motor had its [weight] as it came in, with nothing sent or on its way since ([motorHasLoad]). */
+        var weightAlreadyOn = false
+        /**
+         * The direct daemon socket open when [weightAlreadyOn] was judged (null: none). That counts only while it is still
+         * the open one: a frame from it taken in after a new socket replaced it says nothing about the daemon there.
+         */
+        var weightAlreadyOnVia: WebSocket? = null
         /** The last answer given ("state:reason"), so the same one isn't sent on every frame. */
         var lastAnswer: String? = null
     }
@@ -4437,7 +4567,9 @@ class SwonalRepository(
             noteLifterTookOverLaunchRestore()
             if (weightLb != null) noteLifterWeightChange()
             val step = RemoteStepLoad(id, reply, activeUserId.orEmpty())
-            supersedeRemoteStepLoadLocked()
+            // A held step load it replaces whose hold must carry on: it still owed (this one may go out at once, ahead of
+            // a frame showing its weight), or its weight is still on its way to the motor.
+            val carried = supersedeRemoteStepLoadLocked()?.takeIf { it.holdsButton && (it.owing || !it.weightShown) }
             remoteStepLoad = step
             // Checked once for both parts: under load, or with the board link down, both are owed. So are they
             // while reps are counted on what is shown (that set was lifted at the motor's load and is logged at
@@ -4476,11 +4608,14 @@ class SwonalRepository(
                 if (weightLb != null) {
                     step.hasWeight = true
                     val c = weightCommandFor(weightLb, profileMode, modifierPct)
+                    step.weight = c
                     if (motorHasLoad(c)) {
                         // Already the motor's load: nothing to send, but it is the newest weight, so
                         // one owed before it no longer goes out.
                         owedWeight = null
                         weightIntentSeq.incrementAndGet()
+                        step.weightAlreadyOn = true
+                        step.weightAlreadyOnVia = localDaemon.currentSocket()
                     } else {
                         val result = if (owing) MotorSend.REFUSED
                         else setWeight(c.weightLb, c.mode, c.modifierPct, allowWhileEngaged = false, owedIfLinkLost = false)
@@ -4496,17 +4631,75 @@ class SwonalRepository(
             }
             if (step.owing) answerRemoteStep(step, StepLoadStatus.OWED, owedReason(_telemetryFlow.value))
             else answerRemoteStep(step, StepLoadStatus.SENT)
+            // It keeps that hold until the motor has its own weight, or, with none of its own, the earlier one's while that
+            // is still the newest asked for (the supersede didn't drop it, and it may be on its way even if the earlier
+            // step load still owed its attachment): a release now could reach the daemon before it. (Its own weight shown
+            // means the motor took the newer load; across the kiosk's two links the order of the two isn't kept, as for
+            // any two loads: limit 16.)
+            if (carried != null) {
+                step.holdsButton = true
+                if (step.weight == null && carried.weight != null && step.seq == carried.seq) {
+                    step.weight = carried.weight
+                    // Set at its first settle if the earlier one owed (they were reset then).
+                    step.weightOutAtMs = carried.weightOutAtMs
+                    // Its own acknowledgement of that send, never the earlier one's ([ackHeldStepWeightLocked]).
+                    step.weightAlreadyOn = carried.weightAlreadyOn
+                    step.weightAlreadyOnVia = carried.weightAlreadyOnVia
+                }
+            }
+            updateButtonEngageHoldLocked()
         }
     }
 
     /**
      * A Companion's step load refused ([status]: locked, no motor, or not valid). It still asks for a newer step,
      * so the step load before it is no longer the one shown and never goes out: it is superseded first, as a newer
-     * accepted one would supersede it. Takes [telemetryLock] itself.
+     * accepted one would supersede it. Except one that owes nothing and holds the button for a weight the motor isn't
+     * known to have yet ([heldStepWeightShown]): that weight is still the newest asked for and may be on its way, so it
+     * stays, holding, until the motor has it (a release now could reach the daemon first); the next step load
+     * supersedes it. Takes [telemetryLock]
+     * itself.
      */
     fun refuseRemoteStepLoad(status: StepLoadStatus, reply: (StepLoadStatus) -> Unit) {
-        synchronized(telemetryLock) { supersedeRemoteStepLoadLocked() }
+        synchronized(telemetryLock) {
+            val previous = remoteStepLoad
+            if (previous != null) settleRemoteStepLoadAnswer(_telemetryFlow.value, live = false)
+            val stillHolding = remoteStepLoad?.let {
+                it === previous && it.holdsButton && !it.owing && !it.weightShown && it.weight != null
+            } == true
+            if (!stillHolding) supersedeRemoteStepLoadLocked()
+            updateButtonEngageHoldLocked()
+        }
         reply(status)
+    }
+
+    /**
+     * Under [telemetryLock]: holds Smart Handle / Bar button engages on the daemon
+     * ([LocalDaemonFailSafeClient.setButtonEngageHold]) once a Companion's step load owes its attachment or weight
+     * while reps are counted on the set shown (it waits for that set to be logged): a press would otherwise start a
+     * set at the previous step's load. Not just until the reps are logged: held while that step load owes anything (a
+     * lock or a refusal's backoff can still keep it from going out after the log, and a part the daemon refused and
+     * the kiosk owes again brings it back), then until the motor has its weight ([RemoteStepLoad.weightShown], as
+     * [heldStepWeightShown] tells: a frame after the daemon acknowledged its send on the direct socket), whichever
+     * link carried it, so the release can't reach the daemon ahead of the weight. Without that, a weight sent
+     * through server-app while the direct link was down was released on the next direct socket, ahead of the weight
+     * server-app forwards on its own connection. One not settled [HELD_WEIGHT_LAND_MS] after it went out is sent
+     * again on the direct socket ([resendHeldStepWeightLocked]); the hold still waits for the motor to have it, as a
+     * stuck hold only refuses button engages, and an early one could start a set at the previous step's load. Its
+     * attachment needs no such wait: it is declared (`expect_accessory`, replayed first on every direct socket), so
+     * the daemon holds button engages until that attachment is the active one.
+     *
+     * A newer step load holds if reps are counted when it is owed, and carries on the hold of the one it replaces
+     * ([applyRemoteStepLoad]); a refused step load or a hand-picked attachment leaves a weight still held for in
+     * place ([refuseRemoteStepLoad], [heldWeightWaiterLocked]). A newer weight through the kiosk and a lifter switch
+     * end it at once. The kiosk's Weight On is not held and still continues the set shown
+     * ([remoteAttachmentHoldsEngageLocked]). Sent only on the kiosk's direct daemon link (server-app doesn't relay
+     * it), and only when the value changes.
+     */
+    private fun updateButtonEngageHoldLocked() {
+        val step = remoteStepLoad
+        if (step != null && step.owing && setRepTracker.countedReps > 0) step.holdsButton = true
+        localDaemon.setButtonEngageHold(step != null && step.holdsButton && (step.owing || !step.weightShown))
     }
 
     /**
@@ -4591,12 +4784,15 @@ class SwonalRepository(
     /**
      * Under [telemetryLock], as a newer step load comes in: the one before is settled (it may have
      * gone out since the last frame), and if it still owes anything, that is dropped (its weight is no
-     * longer the newest) and its Companion told `superseded`.
+     * longer the newest) and its Companion told `superseded`. It leaves the button-engage hold to its
+     * caller, which must call [updateButtonEngageHoldLocked] once the newer step load (if any) is in
+     * place, so a hold that carries on isn't released and set again in between. Returns the step load
+     * it superseded: null if there was none, or the settle ended it (another lifter's, or a newer weight).
      */
-    private fun supersedeRemoteStepLoadLocked() {
-        val previous = remoteStepLoad ?: return
-        settleRemoteStepLoad(_telemetryFlow.value)
-        if (remoteStepLoad !== previous) return
+    private fun supersedeRemoteStepLoadLocked(): RemoteStepLoad? {
+        val previous = remoteStepLoad ?: return null
+        settleRemoteStepLoadAnswer(_telemetryFlow.value, live = false)
+        if (remoteStepLoad !== previous) return null
         // Its owed weight is dropped in the same weightSendLock hold that stops following it. An engage's
         // [carryOwedWeight] (which holds weightSendLock but not telemetryLock) then sees either the step, whose owed
         // attachment keeps its weight back, or no owed weight of it: never the weight with the step gone, which it
@@ -4610,6 +4806,7 @@ class SwonalRepository(
         }
         abandonRemoteStepAttachmentLocked(previous)
         if (previous.owing) answerRemoteStep(previous, StepLoadStatus.SUPERSEDED)
+        return previous
     }
 
     /**
@@ -4641,8 +4838,30 @@ class SwonalRepository(
             step.hasWeight && owedWeight?.seq == step.seq && weightIntentSeq.get() == step.seq
         }
         if (!weightOwed) {
-            remoteStepLoad = null
+            remoteStepLoad = heldWeightWaiterLocked(step)
             answerRemoteStep(step, StepLoadStatus.SUPERSEDED)
+        }
+        updateButtonEngageHoldLocked()
+    }
+
+    /**
+     * Under [telemetryLock], for [step] no longer followed (its attachment replaced by a hand pick): if it holds the
+     * button for a weight that is still the newest asked for and that the motor hasn't shown yet (its own that went
+     * out, or one it carried on), a silent step load that only waits for that weight, keeping the hold, as [step]
+     * would have: a release now could reach the daemon before it. Its Companion hears nothing more. Else null.
+     */
+    private fun heldWeightWaiterLocked(step: RemoteStepLoad): RemoteStepLoad? {
+        val weight = step.weight ?: return null
+        if (!step.holdsButton || step.weightShown) return null
+        if (synchronized(weightSendLock) { weightIntentSeq.get() } != step.seq) return null
+        return RemoteStepLoad(step.id, reply = {}, userId = step.userId).also {
+            it.seq = step.seq
+            it.holdsButton = true
+            it.weight = weight
+            it.weightOutAtMs = step.weightOutAtMs
+            it.weightAlreadyOn = step.weightAlreadyOn
+            it.weightAlreadyOnVia = step.weightAlreadyOnVia
+            it.lastAnswer = step.lastAnswer
         }
     }
 
@@ -4689,21 +4908,40 @@ class SwonalRepository(
 
     /**
      * Under [telemetryLock]: moves [step] past its own owed weight's delivery ([owedWeightDelivered]:
-     * that send is still its weight), and returns whether it is still the newest weight intent.
+     * that send is still its weight, and went out just now, [RemoteStepLoad.weightOutAtMs]; its weight becomes what
+     * went out, [OwedWeightDelivery.command]), and returns whether it is still the newest weight intent.
      */
     private fun followRemoteStepLoad(step: RemoteStepLoad): Boolean = synchronized(weightSendLock) {
-        owedWeightDelivered?.let { if (it.fromSeq == step.seq) step.seq = it.toSeq }
+        owedWeightDelivered?.let {
+            if (it.fromSeq == step.seq) {
+                step.seq = it.toSeq
+                step.weightOutAtMs = monotonicNowMs()
+                // What went out, which a frame must show to settle it (standard, if experimental modes were turned off).
+                if (step.weight != null) step.weight = it.command
+            }
+        }
         weightIntentSeq.get() == step.seq
     }
 
     /**
-     * Called by [handleTelemetryFrame], under [telemetryLock], for a live [frame], after
-     * [deliverOwedWeight], and as a newer step load comes in: tells the Companion whose step load it
-     * is what became of it. Another lifter now: `dropped`. Something newer for the motor: `superseded`
+     * Called under [telemetryLock] by [handleTelemetryFrame] for a live daemon [frame] ([live]), after
+     * [deliverOwedWeight], and as a lifter switch is published, with the copy shown (not [live]): tells
+     * the Companion whose step load it is what became of it. Another lifter now: `dropped`. Something newer for the motor: `superseded`
      * (only if it still owed something). Otherwise `owed` while a part is, and `sent` once none is;
-     * owed again if the daemon refused a part that went out.
+     * owed again if the daemon refused a part that went out. Then the button-engage hold follows it
+     * ([updateButtonEngageHoldLocked]), also as reps are counted on the set shown.
      */
-    private fun settleRemoteStepLoad(frame: TelemetryFrame) {
+    private fun settleRemoteStepLoad(frame: TelemetryFrame, live: Boolean) {
+        settleRemoteStepLoadAnswer(frame, live)
+        updateButtonEngageHoldLocked()
+    }
+
+    /**
+     * [settleRemoteStepLoad]'s settling and answer, before the hold follows it. [live]: [frame] is a live daemon frame,
+     * not the copy shown ([_telemetryFlow], which a send updates before the motor has it): only such a frame can show
+     * its weight on the motor ([RemoteStepLoad.weightShown]).
+     */
+    private fun settleRemoteStepLoadAnswer(frame: TelemetryFrame, live: Boolean) {
         val step = remoteStepLoad ?: return
         val current = followRemoteStepLoad(step)
         val weightOwed = current && step.hasWeight && synchronized(weightSendLock) { owedWeight?.seq == step.seq }
@@ -4721,14 +4959,136 @@ class SwonalRepository(
             }
             owingNow -> {
                 step.owing = true
+                step.weightOutAtMs = null
+                step.weightShown = false
+                // Its own weight owed (refused, or still behind its attachment) goes out again, with an acknowledgement
+                // of its own. Owing only its attachment, it keeps what it knows of its weight: nothing sends that again
+                // (one already on the motor, or one sent and acknowledged before the attachment was owed again).
+                if (weightOwed) {
+                    step.weightAlreadyOn = false
+                    step.weightAckSeq = -1L
+                }
                 answerRemoteStep(step, StepLoadStatus.OWED, owedReason(frame))
             }
             else -> {
                 step.owing = false
+                if (step.weightOutAtMs == null) step.weightOutAtMs = monotonicNowMs()
+                // Gone out: the daemon is asked to acknowledge it, if the direct socket carried it (again on a later
+                // frame if it couldn't be yet).
+                if (step.holdsButton && !step.weightShown) ackHeldStepWeightLocked(step)
+                if (live && !step.weightShown) step.weightShown = heldStepWeightShown(step, frame)
                 answerRemoteStep(step, StepLoadStatus.SENT)
             }
         }
     }
+
+    /**
+     * Whether the motor has had [step]'s weight, for a live [frame]: none to wait for; it had it as the step load came
+     * in, with nothing on its way ([RemoteStepLoad.weightAlreadyOn]), and [frame] shows it; or a frame after the
+     * daemon acknowledged its last send on the direct socket showed it ([RemoteStepLoad.weightAck]). Never on a
+     * `link_lost` frame, whose values the daemon kept from before (not the motor's now). A frame alone doesn't do:
+     * one built before a load still on its way (60 lb on the motor, 30 lb on its way through server-app, then 60 lb
+     * again) shows the weight before the motor has it again. Nor does a frame after a send through server-app: no
+     * acknowledgement there orders the two, so that weight is sent again on the direct socket once
+     * [HELD_WEIGHT_LAND_MS] is up ([resendHeldStepWeightLocked]), and its acknowledgement then settles it. An
+     * acknowledgement (or a weight already on as the step load came in) counts only while its socket is still the open
+     * one, and only on a frame that shows the weight: one confirmed on a socket that closed before it was taken in says
+     * nothing about the daemon on its successor (a restarted daemon may have another load), whose own send and
+     * acknowledgement settle it instead.
+     */
+    private fun heldStepWeightShown(step: RemoteStepLoad, frame: TelemetryFrame): Boolean {
+        val weight = step.weight ?: return true
+        if (frame.linkLost || !weight.isShownBy(frame)) return false
+        // Judged with another direct socket open: the resend and its acknowledgement settle it instead.
+        if (step.weightAlreadyOn) return step.weightAlreadyOnVia === localDaemon.currentSocket()
+        val ack = step.weightAck ?: return false
+        return step.weightAckSeq == step.seq && ack.confirmed && ack.ws === localDaemon.currentSocket()
+    }
+
+    /**
+     * Under [telemetryLock], once held [step]'s weight has gone out: if the direct daemon socket open now carried the
+     * send of its intent ([RemoteStepLoad.seq], still the last, [lastWeightSend]), a ping follows it there, whose
+     * acknowledgement settles it ([heldStepWeightShown]). Its own, for that send: one it already has for it is kept,
+     * and one that couldn't be had (no live UI, [LocalDaemonFailSafeClient.pingAfter]) is tried again on a later
+     * frame; without one, [resendHeldStepWeightLocked] sends the weight again.
+     */
+    private fun ackHeldStepWeightLocked(step: RemoteStepLoad) {
+        if (step.weight == null || step.weightAlreadyOn) return
+        val ws = localDaemon.currentSocket() ?: return
+        if (step.weightAckSeq == step.seq && step.weightAck?.ws === ws) return
+        if (!localDaemon.isUiAlive()) return
+        val sent = synchronized(weightSendLock) { lastWeightSend?.takeIf { it.seq == step.seq && it.via === ws } } ?: return
+        val ack = localDaemon.pingAfter(ws) { sent.command.isShownBy(it) } ?: return
+        step.weightAck = ack
+        step.weightAckSeq = sent.seq
+    }
+
+    /**
+     * Called by [handleTelemetryFrame], under [telemetryLock], for a live [frame] after [settleRemoteStepLoad]: the
+     * weight a held Companion step load waits for, still not settled [HELD_WEIGHT_LAND_MS] after it went out (a slow or
+     * lost forward through server-app, say, or one through server-app at all, which nothing orders frames after:
+     * [heldStepWeightShown]), goes out again, flagged, on the kiosk's direct daemon socket, and again every
+     * [HELD_WEIGHT_LAND_MS] while it is still not settled, each send with an acknowledgement of its own
+     * ([ackHeldStepWeightLocked]). Under [deliverOwedWeight]'s gates (a frame that came in fresh, reading the weight
+     * off with the board link up, no reps counted on what is shown, unlocked, no refusal's backoff, no engage request
+     * unresolved), with a live UI (the ping that acknowledges it feeds the daemon's watchdog), and not while that
+     * weight is owed (owed, [deliverOwedWeight] sends it). The same weight again with the weight off changes nothing
+     * on the motor, and the daemon refuses it while engaged, which owes it again. The hold stays until a frame after
+     * an acknowledgement shows it. Not while the direct link is down: the hold then stays, and a later frame tries
+     * again. As an owed weight does, it goes out over a load another client picked meanwhile (still the newest the
+     * kiosk asked for). Nothing to do on most frames.
+     */
+    private fun resendHeldStepWeightLocked(frame: TelemetryFrame, sourceSwitched: Boolean, arrivedAtMs: Long) {
+        val step = remoteStepLoad ?: return
+        if (!step.holdsButton || step.owing || step.weightShown) return
+        val held = step.weight ?: return
+        val outAtMs = step.weightOutAtMs ?: return
+        val now = monotonicNowMs()
+        if (now - outAtMs < (heldWeightLandMsForTest ?: HELD_WEIGHT_LAND_MS)) return
+        val ws = localDaemon.currentSocket() ?: return
+        // Only for a daemon known to hold button engages: one without the command ignores the hold, so a resend
+        // would only go out over a load another client picked since (sent once, as on `main`). Not known yet for this
+        // socket: asked (a later frame sends it once it is).
+        if (holdSupport?.let { it.ws === ws && it.supported } != true) {
+            probeHoldSupport(ws, now)
+            return
+        }
+        if (!localDaemon.isUiAlive()) return
+        if (sourceSwitched || frame.weightEnabled || frame.linkLost || setRepTracker.countedReps > 0) return
+        if ((now - arrivedAtMs) !in 0L..MotorAccessoryGate.TELEMETRY_FRESH_MS) return
+        val ui = _uiStateFlow.value
+        if (ui.authRequired || !ui.hardwareConnected || now < loadRefusalRetryAtMs) return
+        if (isWeightCurrentlyEngaged() || motorBoardLinkLost() || loadBlockedNow()) return
+        // Its lifter's only (a switch drops it at the next settle).
+        if (step.userId != activeLifterKey()) return
+        // Within the daemon's range as it is now, as an owed weight goes out ([carryOwedWeight]), and in standard if
+        // experimental modes were turned off since ([setWeight] sends none then): the hold waits for that.
+        val c = deliverableCommand(held)
+        synchronized(weightSendLock) {
+            // Still the newest weight intent, or it isn't this step load's to send (the next settle ends it).
+            if (weightIntentSeq.get() != step.seq || owedWeight?.seq == step.seq) return
+            if (!sendWeightOn(ws, viaLocal = true, c, requireDisengaged = true)) return
+            // Its own new intent, which the step load follows, still for its lifter only ([lifterWeightSeq]).
+            val seq = noteWeightSent(ws, now, c, requireDisengaged = true)
+            if (step.seq == lifterWeightSeq) lifterWeightSeq = seq
+            step.seq = seq
+        }
+        step.weight = c
+        step.weightOutAtMs = now
+        step.weightAlreadyOn = false
+        ackHeldStepWeightLocked(step)
+        _telemetryFlow.update { it.copy(targetWeightLb = c.weightLb, profileMode = c.mode, modifierPct = c.modifierPct) }
+        carried(true)
+        afterHeldWeightResendForTest?.invoke()
+    }
+
+    /** Unit tests only: runs under [telemetryLock] after each resend, so a test can stop further ones before the next frame. */
+    @Volatile
+    internal var afterHeldWeightResendForTest: (() -> Unit)? = null
+
+    /** Unit tests only: replaces [HELD_WEIGHT_LAND_MS], so a test's own pauses can't start a resend (or so one starts soon). */
+    @Volatile
+    internal var heldWeightLandMsForTest: Long? = null
 
     /** Under [telemetryLock]: [step]'s Companion is told [state] ([reason]), unless that was its last answer. */
     private fun answerRemoteStep(step: RemoteStepLoad, state: String, reason: String? = null) {
@@ -4876,8 +5236,29 @@ class SwonalRepository(
      */
     private var owedWeight: OwedWeight? = null
 
-    /** An owed weight that went out: the [weightIntentSeq] it was owed under, and the one its send took. */
-    private class OwedWeightDelivery(val fromSeq: Long, val toSeq: Long)
+    /**
+     * An owed weight that went out: the [weightIntentSeq] it was owed under, the one its send took, and what went out
+     * ([command]: in standard if experimental modes were turned off while it was owed, see [deliverableCommand]).
+     */
+    private class OwedWeightDelivery(val fromSeq: Long, val toSeq: Long, val command: WeightCommand)
+
+    /**
+     * [c] as the kiosk may send it now, within the daemon's range as it is now ([weightCommandFor], clamped for the
+     * profile it goes out in, so a range lowered since never caps a standard weight for the experimental mode; [c] was
+     * clamped as it was taken in, so one already capped for its experimental mode then keeps that, erring lighter): an
+     * experimental mode goes out in standard once experimental modes are turned
+     * off, as the opt-out does for the motor's weight while it is off ([syncExperimentalModesToDaemon]). For a weight the
+     * kiosk already took on (owed, or a held step weight sent again), which [setWeight] would otherwise refuse each
+     * time, leaving it owed (and a held step load's button hold on) for good: also one owed because it was asked for in
+     * an experimental mode with them already off (any "disabled" message is shown only as it came in).
+     */
+    private fun deliverableCommand(c: WeightCommand): WeightCommand =
+        if (Units.isExperimentalMode(c.mode) && !prefs.experimentalModesEnabled) {
+            // The profile first, then the clamp: an experimental mode's own (lower) cap must not cut the standard weight.
+            weightCommandFor(c.weightLb, STANDARD_PROFILE, 0)
+        } else {
+            weightCommandFor(c.weightLb, c.mode, c.modifierPct)
+        }
 
     /**
      * The last owed weight that went out ([deliverOwedWeight], [carryOwedWeight]), so a Companion's
@@ -5882,11 +6263,12 @@ class SwonalRepository(
             if (isWeightCurrentlyEngaged() || motorBoardLinkLost() || loadBlockedNow()) return
             // A Companion's step weight waits for its own attachment, which goes first.
             if (remoteStepLoad?.let { it.accessory != null && it.hasWeight && it.seq == owed.seq } == true) return
-            val c = owed.command
+            // In standard if experimental modes were turned off while it was owed: setWeight would refuse it each time.
+            val c = deliverableCommand(owed.command)
             // Sent: the newest weight now, whose own refusal would owe it again.
             if (setWeight(c.weightLb, c.mode, c.modifierPct, allowWhileEngaged = false, owedIfLinkLost = false) == MotorSend.SENT) {
                 owedWeight = null
-                owedWeightDelivered = OwedWeightDelivery(owed.seq, weightIntentSeq.get())
+                owedWeightDelivered = OwedWeightDelivery(owed.seq, weightIntentSeq.get(), c)
                 // Still the same lifter's weight, if it was one ([lifterWeightSeq]).
                 if (owed.seq == lifterWeightSeq) lifterWeightSeq = weightIntentSeq.get()
             }
@@ -5910,13 +6292,14 @@ class SwonalRepository(
             // Not a Companion's step weight ahead of its attachment, which only a frame sends
             // ([deliverOwedRemoteAttachment]): the set would start at the new weight on the old attachment.
             if (remoteStepLoad?.let { it.accessory != null && it.hasWeight && it.seq == owed.seq } == true) return
-            // Within the daemon's range as it is now, as setWeight sends it.
-            val c = weightCommandFor(owed.command.weightLb, owed.command.mode, owed.command.modifierPct)
+            // Within the daemon's range as it is now, as setWeight sends it, and in standard if experimental modes were
+            // turned off while it was owed.
+            val c = deliverableCommand(owed.command)
             val atMs = monotonicNowMs()
             // Not taken: the enable can't go out on this socket either, and it is still owed.
             if (!sendWeightOn(ws, viaLocal, c, requireDisengaged = true)) return
             owedWeight = null
-            owedWeightDelivered = OwedWeightDelivery(owed.seq, noteWeightSent(ws, atMs, c, requireDisengaged = true))
+            owedWeightDelivered = OwedWeightDelivery(owed.seq, noteWeightSent(ws, atMs, c, requireDisengaged = true), c)
             if (owed.seq == lifterWeightSeq) lifterWeightSeq = weightIntentSeq.get()
             c
         }
@@ -6518,6 +6901,15 @@ class SwonalRepository(
     /** Unit tests only: no launch restore attempt is running. */
     internal fun launchRestoreIdleForTest(): Boolean = !launchRestoreInFlight.get()
 
+    /**
+     * Unit tests only: the launch restore is over (it went out or was given up for good), with no attempt running. Final
+     * once true: nothing schedules an attempt after [launchSettingsRestored] is set and no attempt is running. Read again
+     * after the in-flight flag, so an attempt that gave its claim back between the two reads isn't taken for settled.
+     * Its commands are queued on their sockets by then, not necessarily received.
+     */
+    internal fun launchRestoreSettledForTest(): Boolean =
+        launchSettingsRestored.get() && !launchRestoreInFlight.get() && launchSettingsRestored.get()
+
     /** Unit tests only: runs after a server Work-In rotation's refresh, before the partner's remembered weight loads. */
     @Volatile
     internal var beforeRotatedPartnerLoadForTest: (() -> Unit)? = null
@@ -6759,7 +7151,7 @@ class SwonalRepository(
                     // A Companion's step load for the previous lifter ends with the switch, not on the next frame:
                     // with none between, a switch back would otherwise find it theirs again and send it.
                     remoteStepLoad?.takeIf { it.userId != nextState.activeUserId.takeIf { id -> id.isNotBlank() }.orEmpty() }
-                        ?.let { settleRemoteStepLoad(_telemetryFlow.value) }
+                        ?.let { settleRemoteStepLoad(_telemetryFlow.value, live = false) }
                     lifterChangeAtPublish = lifterWeightChangeSeq.get()
                 }
                 afterSwitchPublishedForTest?.invoke()
@@ -10117,6 +10509,8 @@ class SwonalRepository(
         }
         /** safety_event reason for a button engage the daemon held (expect_accessory, see declareAccessory). */
         const val ACCESSORY_PENDING = "ACCESSORY_PENDING"
+        /** safety_event reason for a button engage the daemon held (hold_button_engage, see updateButtonEngageHoldLocked). */
+        const val STEP_LOAD_PENDING = "STEP_LOAD_PENDING"
         /** A cutout reported this soon after a release can be that released lift's ([CutoutAttribution]). */
         private const val CUTOUT_GRACE_MS = 500L
         private const val AUTO_ADJUST_WRITE_ATTEMPTS = 3
@@ -10176,6 +10570,21 @@ class SwonalRepository(
          * the link's latency, with room for a slow link.
          */
         private const val WEIGHT_SHOWN_AFTER_SEND_MS = 1_000L
+
+        /** How often a direct socket whose `/health` couldn't be read is asked again ([probeHoldSupport]). */
+        private const val HOLD_SUPPORT_PROBE_MS = 5_000L
+
+        /**
+         * How long after a held Companion step load's weight went out a live frame, with that weight still not settled
+         * ([heldStepWeightShown]), has it sent again on the direct daemon socket ([resendHeldStepWeightLocked]): one
+         * sent there is acknowledged well before then, and server-app forwards a load to the daemon as it comes in, so
+         * one not on the motor by then was delayed or lost, or went through server-app, which nothing acknowledges.
+         * Also the least time between two such resends while it is still not settled.
+         */
+        private const val HELD_WEIGHT_LAND_MS = 3_000L
+
+        /** The daemon's default resistance profile, never experimental. */
+        private const val STANDARD_PROFILE = "standard"
 
         /**
          * After the daemon refused a load (require_disengaged), how long loads the kiosk sends by
