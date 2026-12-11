@@ -80,6 +80,10 @@ class EmbeddedSwonalServer(
     private val sockets = CopyOnWriteArraySet<SwonalWsClient>()
     private var broadcastJob: Job? = null
 
+    /** This instance must still own the bound port before it can serve a native History page. */
+    internal val runningWebPort: Int?
+        get() = listeningPort.takeIf { it > 0 && isAlive }
+
     fun startServer() {
         mediaDir.mkdirs()
         start(60_000, true)

@@ -36,7 +36,6 @@ import fi.iki.elonen.NanoHTTPD.Method
 import fi.iki.elonen.NanoHTTPD.Response
 import fi.iki.elonen.NanoHTTPD.Response.Status
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
@@ -68,7 +67,6 @@ class EmbeddedApiRouter(
     private val repo: SwonalRepository
 ) {
     private val engine: LocalWorkoutEngine get() = repo.localEngine
-    private val readinessMutex = Mutex()
 
     fun dispatch(
         session: IHTTPSession,
@@ -79,14 +77,14 @@ class EmbeddedApiRouter(
             ?: return@runBlocking server.jsonError(Status.UNAUTHORIZED, "Passcode authentication required")
         val segs = path.trim('/').split('/').map { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
         val isReadiness = session.method == Method.GET && segs.size == 3 && segs[0] == "api" && segs[1] == "readiness"
-        if (isReadiness && !readinessMutex.tryLock()) {
+        if (isReadiness && !repo.readinessReadMutex.tryLock()) {
             return@runBlocking server.jsonError(Status.SERVICE_UNAVAILABLE, "Muscle readiness is busy")
                 .apply { addHeader("Retry-After", "1") }
         }
         try {
             dispatchAuthorized(session, path, segs, auth)
         } finally {
-            if (isReadiness) readinessMutex.unlock()
+            if (isReadiness) repo.readinessReadMutex.unlock()
         }
     }
 
