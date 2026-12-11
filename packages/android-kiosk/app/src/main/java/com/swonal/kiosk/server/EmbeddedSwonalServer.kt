@@ -64,7 +64,7 @@ class EmbeddedSwonalServer(
     private val webAssetOpener: (String) -> InputStream?,
     private val mediaAssetOpener: (String) -> InputStream?,
     private val allowTestRemoteIpHeader: Boolean = false,
-    val caCertPemProvider: (() -> String)? = null,
+    val caCertPemProvider: (() -> String?)? = null,
     private val secureCompanion: Boolean = false
 ) : NanoWSD("0.0.0.0", port) {
 
@@ -503,13 +503,20 @@ class EmbeddedSwonalServer(
         }
     }
 
+    fun sessionCookieHeader(value: String, maxAgeSeconds: Long): String {
+        val secure = if (secureCompanion) "; Secure" else ""
+        return "$sessionCookieName=$value; Path=/; HttpOnly; SameSite=Lax; Max-Age=$maxAgeSeconds$secure"
+    }
+
+    private val sessionCookieName = if (secureCompanion) "__Host-$COOKIE_NAME" else COOKIE_NAME
+
     private fun extractSessionCookie(session: IHTTPSession): String? {
         val cookieHeader = session.headers["cookie"] ?: return null
         for (part in cookieHeader.split(';')) {
             val eq = part.indexOf('=')
             if (eq > 0) {
                 val name = part.substring(0, eq).trim()
-                if (name == COOKIE_NAME) {
+                if (name == sessionCookieName) {
                     return part.substring(eq + 1).trim()
                 }
             }

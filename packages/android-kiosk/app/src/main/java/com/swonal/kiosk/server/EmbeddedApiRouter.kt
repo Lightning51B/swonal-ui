@@ -316,7 +316,7 @@ class EmbeddedApiRouter(
                             }))
                             resp.addHeader(
                                 "Set-Cookie",
-                                "${EmbeddedSwonalServer.COOKIE_NAME}=$sid; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+                                server.sessionCookieHeader(sid, 2_592_000)
                             )
                             resp
                         }
@@ -331,7 +331,7 @@ class EmbeddedApiRouter(
                 val resp = jsonOk("""{"ok":true}""")
                 resp.addHeader(
                     "Set-Cookie",
-                    "${EmbeddedSwonalServer.COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+                    server.sessionCookieHeader("", 0)
                 )
                 resp
             }
