@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.media.AudioManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -66,6 +67,8 @@ import com.swonal.kiosk.net.MISSING_EXERCISE_HINT
 import com.swonal.kiosk.net.MISSING_EXERCISE_TITLE
 import com.swonal.kiosk.net.SwonalRepository
 import com.swonal.kiosk.net.TelemetryDisplayMode
+import com.swonal.kiosk.server.TrainerCameraPreview
+import com.swonal.kiosk.ui.views.FloatingTrainerCamera
 import com.swonal.kiosk.theme.SwonalFonts
 import com.swonal.kiosk.theme.SwonalPalette
 import com.swonal.kiosk.theme.SwonalThemeTokens
@@ -86,6 +89,7 @@ import com.swonal.kiosk.ui.history.PrCelebrationOverlay
 import com.swonal.kiosk.ui.history.SummaryQueue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -99,6 +103,7 @@ private const val NO_ARM_TARGET_KEY = "no-exercise"
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityKioskBinding
+    private lateinit var floatingTrainerCamera: FloatingTrainerCamera
     private lateinit var app: SwonalApp
 
     private var currentPalette: SwonalPalette = SwonalThemeTokens.resolve("dark", "#00F0FF")
@@ -209,6 +214,10 @@ class MainActivity : AppCompatActivity() {
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         binding = ActivityKioskBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.trainerCameraLive.isSelected = true
+        floatingTrainerCamera = FloatingTrainerCamera(
+            binding.rootContainer, binding.trainerCameraPanel, binding.trainerCameraDragHandle, binding.loadDialView
+        )
         // PR 13: touch-through celebration layer that keeps clear of the WEIGHT OFF dial; under the
         // auth-lock scrim so a locked kiosk shows nothing.
         prCelebration = PrCelebrationOverlay(this, listOf(binding.loadDialView, binding.restTimerOverlay))
@@ -357,6 +366,8 @@ class MainActivity : AppCompatActivity() {
             app.repository.disableWeight()
         }
         releaseFormDemoVideo()
+        app.repository.trainerCamera.clear()
+        renderTrainerCamera(null)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1169,6 +1180,23 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                launch {
+                    combine(
+                        repo.trainerCamera.frames,
+                        repo.uiStateFlow.map { ui ->
+                            ui.activeUser?.id.takeUnless { ui.authRequired || ui.safetyEvent != null }
+                        }.distinctUntilChanged()
+                    ) { frame, profile -> frame to profile }
+                        .collectLatest { (frame, profile) ->
+                            val remaining = if (frame != null && frame.profileId == profile) {
+                                TrainerCameraPreview.FRESH_MS - (SystemClock.elapsedRealtime() - frame.receivedAt)
+                            } else 0L
+                            renderTrainerCamera(frame.takeIf { remaining > 0 })
+                            if (remaining > 0) delay(remaining)
+                            if (frame != null) repo.trainerCamera.expire(frame)
+                        }
+                }
+
                 // 2. High-Frequency 30Hz VBT & Symmetry Metrics
                 launch {
                     repo.vbtFlow.collect { vbt ->
@@ -1486,6 +1514,29 @@ class MainActivity : AppCompatActivity() {
         // Drains from the right as the countdown runs.
         val drain = ClipDrawable(overlay, Gravity.RIGHT, ClipDrawable.HORIZONTAL)
         return LayerDrawable(arrayOf(base, drain))
+    }
+
+    private fun renderTrainerCamera(frame: TrainerCameraPreview.Frame?) {
+        floatingTrainerCamera.setShowing(frame != null)
+        binding.trainerCameraImage.setImageBitmap(frame?.image)
+        val metrics = frame?.metrics
+        binding.trainerCameraMetrics.visibility = if (metrics == null) View.GONE else View.VISIBLE
+        if (metrics == null) return
+        fun update(label: TextView, value: String) {
+            if (!android.text.TextUtils.equals(label.text, value)) label.text = value
+        }
+        update(binding.trainerCameraReps, metrics.reps)
+        update(binding.trainerCameraTiming, metrics.timing)
+        update(binding.trainerCameraJoint, metrics.joint)
+        update(binding.trainerCameraCue, metrics.cue)
+        val showCue = metrics.cue.isNotBlank() && metrics.joint.isNotBlank()
+        val cueVisibility = if (showCue) View.VISIBLE else View.GONE
+        binding.trainerCameraComparison.visibility = cueVisibility
+        binding.trainerCameraComparisonDivider.visibility = cueVisibility
+        val similar = metrics.cue == "Similar"
+        if (binding.trainerCameraCue.isSelected != similar) {
+            binding.trainerCameraCue.isSelected = similar
+        }
     }
 
     private fun renderVbtHotPath(vbt: VbtMetrics, ui: KioskUiState) {
@@ -2210,6 +2261,11 @@ class MainActivity : AppCompatActivity() {
         binding.topStatusBar.background = p.surfaceCardDrawable(d, 18f)
         binding.exerciseHeaderCard.background = p.surfaceCardDrawable(d, 18f)
         binding.formDemoCard.background = p.surfaceCardDrawable(d, 14f)
+        val cameraBold = SwonalFonts.interBold(this)
+        listOf(
+            binding.trainerCameraDragHandle, binding.trainerCameraReps, binding.trainerCameraTiming,
+            binding.trainerCameraLive, binding.trainerCameraJoint, binding.trainerCameraCue
+        ).forEach { it.typeface = cameraBold }
         binding.setControlDeck.background = p.surfaceCardDrawable(d, 18f)
         binding.musicDock.background = p.secondaryBarDrawable(d, 18f)
         binding.telemetryStrip.background = p.recessedStripDrawable(d, 18f)

@@ -195,7 +195,8 @@ class SwonalApp : Application(), ImageLoaderFactory {
                     mediaDir = mediaDir,
                     webAssetOpener = { relPath -> runCatching { assets.open("web/$relPath") }.getOrNull() },
                     mediaAssetOpener = { name -> runCatching { assets.open("media/$name") }.getOrNull() },
-                    caCertPemProvider = caProvider
+                    caCertPemProvider = caProvider,
+                    secureCompanion = true
                 )
                 httpsSrv.makeSecure(sslFactory, null)
                 httpsSrv.startServer()

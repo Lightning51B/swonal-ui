@@ -1751,6 +1751,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
               <LiveRepAnalysis
                 key={activeUser?.id}
                 enabled={cameraEnabled}
+                profileId={activeUser?.id}
                 onEnabledChange={setCameraEnabled}
                 targetReps={currentStep?.targetReps}
                 lowerBody={tracksLegs(activeExercise)}

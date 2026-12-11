@@ -1,0 +1,47 @@
+<resources>
+    <!-- Camera chrome stays dark for contrast against the preview in either kiosk theme. -->
+    <color name="trainer_camera_text">#F3F7FB</color>
+    <color name="trainer_camera_muted">#B5D1E0</color>
+    <color name="trainer_camera_green">#35EFAE</color>
+    <color name="trainer_camera_joint">#38BDF8</color>
+    <color name="trainer_camera_blue">#BAE6FD</color>
+
+    <style name="TrainerCameraMetric">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="TrainerCameraValue">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:textColor">@color/trainer_camera_text</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="TrainerCameraLabel">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/trainer_camera_muted</item>
+        <item name="android:textSize">11sp</item>
+    </style>
+
+    <style name="TrainerCameraDivider">
+        <item name="android:layout_width">1dp</item>
+        <item name="android:layout_height">32dp</item>
+        <item name="android:background">#2C4A60</item>
+    </style>
+
+    <style name="TrainerCameraPill">
+        <item name="android:background">@drawable/trainer_camera_pill</item>
+        <item name="android:drawableTint">@color/trainer_camera_green</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:textColor">@color/trainer_camera_pill_text</item>
+    </style>
+</resources>

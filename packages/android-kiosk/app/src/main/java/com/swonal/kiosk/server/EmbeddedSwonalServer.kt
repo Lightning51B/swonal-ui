@@ -64,7 +64,8 @@ class EmbeddedSwonalServer(
     private val webAssetOpener: (String) -> InputStream?,
     private val mediaAssetOpener: (String) -> InputStream?,
     private val allowTestRemoteIpHeader: Boolean = false,
-    val caCertPemProvider: (() -> String)? = null
+    val caCertPemProvider: (() -> String)? = null,
+    private val secureCompanion: Boolean = false
 ) : NanoWSD("0.0.0.0", port) {
 
     data class RequestAuthContext(
@@ -157,6 +158,7 @@ class EmbeddedSwonalServer(
         val response = try {
             val rawPath = session.uri ?: "/"
             when {
+                rawPath == "/api/trainer-camera" -> handleTrainerCamera(session)
                 rawPath == "/api" || rawPath.startsWith("/api/") -> {
                     // Mutating requests are user actions; GET polling from idle phones must not keep the screen on.
                     if (session.method != Method.GET && session.method != Method.HEAD) {
@@ -179,6 +181,58 @@ class EmbeddedSwonalServer(
             jsonError(Response.Status.INTERNAL_ERROR, t.message ?: "Internal server error")
         }
         return applyCors(session, response)
+    }
+
+    private fun handleTrainerCamera(session: IHTTPSession): Response {
+        val noContent = { newFixedLengthResponse(Response.Status.NO_CONTENT, MIME_PLAINTEXT, "").apply {
+            addHeader("Cache-Control", "no-store")
+        } }
+        if (!secureCompanion) return jsonError(Response.Status.NOT_FOUND, "Trainer camera requires HTTPS")
+        if (session.method != Method.GET && session.method != Method.POST) {
+            return jsonError(Response.Status.METHOD_NOT_ALLOWED, "Method not allowed")
+        }
+        if (session.method == Method.POST) {
+            val origin = session.headers["origin"]
+            val host = session.headers["host"]
+            if (host.isNullOrBlank() || !origin.equals("https://$host", ignoreCase = true)) {
+                return jsonError(Response.Status.FORBIDDEN, "Open the trainer's HTTPS Companion")
+            }
+        }
+        if (repo.uiStateFlow.value.authRequired || !runBlocking { checkRequestAuth(session) }.authenticated) {
+            return jsonError(Response.Status.UNAUTHORIZED, "Authentication required")
+        }
+        if (session.method == Method.GET) return noContent()
+
+        val preview = repo.trainerCamera
+        val receivedAt = android.os.SystemClock.elapsedRealtime()
+        if (!repo.isUiAliveForWatchdog()) {
+            return jsonError(Response.Status.SERVICE_UNAVAILABLE, "Open the workout screen on the trainer")
+        }
+        if (!preview.admit(receivedAt)) return noContent()
+        val body = runCatching {
+            val text = readRequestBody(session, TrainerCameraPreview.MAX_REQUEST_BYTES)
+            SwonalJson.parseToJsonElement(text).jsonObject
+        }.getOrElse { error ->
+            if (error is PayloadTooLargeException) throw error
+            return jsonError(Response.Status.BAD_REQUEST, "Invalid camera frame")
+        }
+        fun value(key: String) = (body[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val profileId = value("profile")
+        if (profileId == null || profileId != repo.uiStateFlow.value.activeUser?.id) {
+            return jsonError(Response.Status.FORBIDDEN, "Choose the active trainer profile")
+        }
+        val encoded = value("jpeg") ?: return jsonError(Response.Status.BAD_REQUEST, "Missing camera frame")
+        val image = preview.decode(encoded) ?: return jsonError(Response.Status.BAD_REQUEST, "Invalid camera image")
+        if (!repo.isUiAliveForWatchdog() || profileId != repo.uiStateFlow.value.activeUser?.id ||
+            android.os.SystemClock.elapsedRealtime() - receivedAt >= TrainerCameraPreview.FRESH_MS
+        ) return noContent()
+        val metrics = (body["metrics"] as? JsonObject)?.let { values ->
+            fun metric(key: String, limit: Int) = (values[key] as? JsonPrimitive)
+                ?.takeIf { it.isString }?.contentOrNull.orEmpty().take(limit).filterNot { it.isISOControl() }
+            TrainerCameraPreview.Metrics(metric("reps", 17), metric("timing", 10), metric("joint", 10), metric("cue", 8))
+        }
+        preview.publish(TrainerCameraPreview.Frame(profileId, image, metrics, receivedAt))
+        return noContent()
     }
 
     private fun handleApi(session: IHTTPSession, path: String): Response {

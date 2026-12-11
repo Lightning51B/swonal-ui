@@ -198,7 +198,7 @@ class CompanionQrDialog : BaseSwonalDialog() {
                 textSize = 11f
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(32)
+                    dp(48)
                 ).apply { marginEnd = dp(6) }
             })
         }

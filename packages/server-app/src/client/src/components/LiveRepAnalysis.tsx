@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Camera, SwitchCamera, X } from 'lucide-react';
+import { BicepsFlexed, Camera, CircleCheck, Dumbbell, Menu, Timer, Video } from 'lucide-react';
 import type { PoseLandmarker } from '@mediapipe/tasks-vision';
 import { JOINTS, jointAngle, RepMotionTracker, type RepFeedback } from '../utils/liveRepMotion';
 import { applyWidestZoom, cameraConstraints, zoomRange } from '../utils/poseCamera';
 import { landmarkInFrame, PoseOverlay, visibleLeg, type LegChain } from '../utils/poseOverlay';
+import { shareTrainerCamera, TRAINER_CAMERA_PATH, type TrainerCameraMetrics } from '../utils/trainerCamera';
 import type { TelemetryFrame } from '../types';
 import modelUrl from '../assets/pose_landmarker_lite.task?url';
 import loaderUrl from '../../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_nosimd_internal.js?url';
@@ -26,16 +27,24 @@ interface Props {
   subscribeLiveTelemetry: (listener: (frame: TelemetryFrame) => void) => () => void;
   weightEngaged: boolean;
   trainerConnected: boolean;
+  profileId?: string;
 }
 
 export function LiveRepAnalysis({
   enabled, onEnabledChange, targetReps, lowerBody, movementKey, trackedByTrainer, repCount, weightEngaged,
-  trainerConnected, subscribeLiveTelemetry,
+  trainerConnected, subscribeLiveTelemetry, profileId,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const set = useRef<{ tracker: RepMotionTracker; reps: number } | null>(null);
   const legFocus = useRef(lowerBody);
+
+  const sender = useRef<ReturnType<typeof shareTrainerCamera> | null>(null);
+  const trainerMetrics = useRef<TrainerCameraMetrics>();
+  const cameraMirrored = useRef(true);
+  const [canShowOnTrainer, setCanShowOnTrainer] = useState(false);
+  const [showOnTrainer, setShowOnTrainer] = useState(false);
+  const [shareError, setShareError] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
@@ -48,6 +57,46 @@ export function LiveRepAnalysis({
   const [poseInFrame, setPoseInFrame] = useState(false);
   const [feedback, setFeedback] = useState<RepFeedback>({});
 
+  useEffect(() => {
+    if (!enabled || !profileId || window.location.protocol !== 'https:') return;
+    const probe = new AbortController();
+    void fetch(TRAINER_CAMERA_PATH, { cache: 'no-store', redirect: 'error', signal: probe.signal })
+      .then(response => {
+        if (!probe.signal.aborted) setCanShowOnTrainer(response.status === 204);
+      }).catch(() => {});
+    return () => probe.abort();
+  }, [enabled, profileId]);
+
+  useLayoutEffect(() => {
+    if (!enabled) {
+      setCanShowOnTrainer(false);
+      setShowOnTrainer(false);
+      setShareError('');
+    }
+    if (!enabled || !showOnTrainer || !profileId) return;
+    const sharing = shareTrainerCamera(profileId, () => {
+      setShowOnTrainer(false);
+      setShareError('Trainer preview stopped. Check the trainer and try again.');
+    });
+    sender.current = sharing;
+    return () => {
+      sender.current = null;
+      sharing.stop();
+    };
+  }, [enabled, profileId, showOnTrainer]);
+
+  const liveSet = trainerConnected && weightEngaged;
+  const comparison = liveSet && poseInFrame ? feedback.comparison : undefined;
+  const seconds = liveSet ? feedback.seconds : undefined;
+  const reps = `${repCount}${targetReps === undefined ? '' : ` / ${targetReps}`}`;
+  const timing = seconds === undefined ? '—' : `${seconds.toFixed(1)} s`;
+  const joint = comparison?.joint.replace(/ movement$/, '') ?? '';
+  const cue = comparison?.change.replace(/ (to|than) previous rep$/, '') ?? '';
+
+  useLayoutEffect(() => {
+    trainerMetrics.current = trackedByTrainer ? { reps, timing, joint, cue } : undefined;
+  }, [reps, timing, joint, cue, trackedByTrainer]);
+
   useLayoutEffect(() => {
     legFocus.current = lowerBody;
     setPoseInFrame(false);
@@ -56,16 +105,22 @@ export function LiveRepAnalysis({
   useLayoutEffect(() => {
     setFeedback({});
     if (!enabled || loading || !trackedByTrainer || !trainerConnected) return;
+    let observedWeightOff = false;
     const unsubscribe = subscribeLiveTelemetry(frame => {
       if (frame.snapshot) return;
-      if (!frame.weight_enabled) {
-        set.current = null;
+      if (frame.link_lost || !frame.weight_enabled) {
+        observedWeightOff = !frame.link_lost;
+        if (set.current) {
+          set.current = null;
+          setFeedback({});
+        }
         return;
       }
       const current = set.current;
       const reps = frame.rep_count;
       if (!current || reps < current.reps) {
-        set.current = { tracker: new RepMotionTracker(), reps };
+        set.current = { tracker: new RepMotionTracker(!current && observedWeightOff && reps === 0), reps };
+        observedWeightOff = false;
         setFeedback({});
       } else if (reps > current.reps) {
         setFeedback(current.tracker.finish(performance.now(), reps > current.reps + 1));
@@ -113,11 +168,11 @@ export function LiveRepAnalysis({
     }
     document.addEventListener('visibilitychange', onVisibilityChange);
 
-    function sampleRep(result: ReturnType<PoseLandmarker['detectForVideo']> | null, now: number) {
+    function sampleRep(result: ReturnType<PoseLandmarker['detectForVideo']>, now: number) {
       if (!set.current || now - lastSampleAt < 100) return;
       lastSampleAt = now;
-      const image = result?.landmarks[0] ?? [];
-      const world = result?.worldLandmarks[0] ?? [];
+      const image = result.landmarks[0] ?? [];
+      const world = result.worldLandmarks[0] ?? [];
       const angles = JOINTS.map(({ points: [first, center, last] }) => {
         if (legFocus.current && center !== trackedLeg?.hip && center !== trackedLeg?.knee && center !== trackedLeg?.ankle) {
           return null;
@@ -155,7 +210,7 @@ export function LiveRepAnalysis({
       painter.strokeStyle = 'rgba(8, 18, 24, .72)';
       painter.lineWidth = width + 2;
       painter.stroke();
-      painter.strokeStyle = '#70f5cc';
+      painter.strokeStyle = '#23e3ae';
       painter.lineWidth = width;
       painter.stroke();
     }
@@ -185,6 +240,12 @@ export function LiveRepAnalysis({
           stop('Camera tracking stopped. Try turning the camera on again.');
           return;
         }
+        try {
+          sender.current?.send(canvas, cameraMirrored.current, trainerMetrics.current, now);
+        } catch {
+          setShowOnTrainer(false);
+          setShareError('Trainer preview could not send an image.');
+        }
         const frameInterval = Math.max(32, (performance.now() - beganAt) * 1.5);
         nextFrameAt = now + frameInterval;
         window.clearTimeout(staleTimer);
@@ -193,7 +254,7 @@ export function LiveRepAnalysis({
           overlay.clear();
           trackedLeg = null;
           setPoseInFrame(false);
-          sampleRep(null, performance.now());
+          set.current?.tracker.markVideoGap();
         }, Math.max(350, frameInterval * 2));
       }
       frame = requestAnimationFrame(drawFrame);
@@ -219,7 +280,8 @@ export function LiveRepAnalysis({
         await video.play();
         if (cancelled) return;
         const facing = track.getSettings().facingMode;
-        setMirrored(facing ? facing === 'user' : cameraSource === 'front' || /front|selfie/i.test(track.label));
+        cameraMirrored.current = facing ? facing === 'user' : cameraSource === 'front' || /front|selfie/i.test(track.label);
+        setMirrored(cameraMirrored.current);
         const supported = navigator.mediaDevices.getSupportedConstraints?.() as (MediaTrackSupportedConstraints & { zoom?: boolean }) | undefined;
         setCanRequestZoom(!!supported?.zoom || !!zoomRange(track));
         void navigator.mediaDevices.enumerateDevices().then(devices => {
@@ -275,37 +337,39 @@ export function LiveRepAnalysis({
         : !trainerConnected ? 'Waiting for the trainer'
           : weightEngaged ? 'Tracking the set' : 'Ready for your next set';
 
-  return (
-    <section
-      className={enabled
-        ? 'relative mx-auto w-full max-w-[min(21rem,32svh)] overflow-hidden rounded-2xl border border-[var(--border-subtle)]'
-        : 'flex flex-col rounded-2xl border border-[var(--border-subtle)] px-3 py-2'}
-      aria-label="Live camera"
-    >
-      <div className={`flex items-center justify-between gap-2 ${
-        enabled ? 'absolute inset-x-2 top-2 z-10 text-white' : ''
-      }`}>
-        <div className="min-w-0">
-          {enabled ? (
-            <p role="status" className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/80 px-2.5 py-1.5 text-xs font-semibold">
-              <Camera size={14} className="shrink-0" aria-hidden="true" /> {status}
-            </p>
-          ) : (
-            <>
-              <h3 className="flex items-center gap-2 text-sm font-extrabold">
-                <Camera size={16} aria-hidden="true" style={{ color: 'var(--accent-ink)' }} /> Live camera
-              </h3>
-              <p role="status" className="mt-0.5 text-xs opacity-80">{message || setupText}</p>
-            </>
-          )}
+  function switchCamera(enabled: boolean) {
+    setMessage('');
+    setPoseInFrame(false);
+    setLoading(enabled);
+    onEnabledChange(enabled);
+  }
+
+  if (!enabled) {
+    return (
+      <section className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] px-3 py-2">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-extrabold">
+            <Camera size={16} aria-hidden="true" style={{ color: 'var(--accent-ink)' }} /> Live Camera
+          </h3>
+          <p role="status" className="mt-0.5 text-xs opacity-80">{message || setupText}</p>
         </div>
-        {enabled && (
-          <details className="ml-auto shrink-0">
-            <summary aria-label="Camera options" title="Camera options"
-              className="grid min-h-11 min-w-11 cursor-pointer list-none place-items-center rounded-full bg-slate-950/80 [&::-webkit-details-marker]:hidden">
-              <SwitchCamera size={18} aria-hidden="true" />
-            </summary>
-            <div className="absolute inset-x-0 top-12 space-y-2 rounded-xl bg-slate-950/95 p-3 text-sm">
+        {secureCamera && <button type="button" disabled={weightEngaged}
+          className="surface-card min-h-11 shrink-0 rounded-xl px-3 text-xs font-bold disabled:opacity-40"
+          onClick={() => switchCamera(true)}>Turn on camera</button>}
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="Live camera"
+      className="relative isolate mx-auto w-full max-w-[25rem] overflow-hidden rounded-[1.4rem] border border-[#263848] bg-[#0a121d] text-[#f3f7fb]">
+      <header className="flex min-h-12 items-center gap-1 pr-2.5">
+        <details className="shrink-0">
+          <summary aria-label="Camera options" title="Camera options"
+            className="grid min-h-11 min-w-11 cursor-pointer list-none place-items-center text-[#b5d1e0] [&::-webkit-details-marker]:hidden">
+            <Menu size={20} aria-hidden="true" />
+          </summary>
+          <div className="absolute inset-x-2 top-12 z-10 space-y-2 rounded-xl border border-[#355369] bg-[#0a121d] p-3 text-sm">
               <label className="block font-semibold">
                 Camera lens
                 <select
@@ -343,55 +407,58 @@ export function LiveRepAnalysis({
               <p role="status" className="text-xs text-slate-200">
                 {zoomMessage || 'Choose an ultra-wide lens if your phone lists one.'}
               </p>
-            </div>
-          </details>
-        )}
-        {secureCamera && <button type="button"
-          aria-label={enabled ? 'Stop camera' : undefined}
-          title={enabled ? 'Stop camera' : undefined}
-          className={`inline-flex min-h-11 shrink-0 items-center justify-center text-xs font-bold disabled:opacity-40 ${
-            enabled ? 'min-w-11 rounded-full bg-slate-950/80' : 'surface-card rounded-xl px-3'
-          }`}
-          disabled={!enabled && weightEngaged}
-          onClick={() => {
-            setMessage('');
-            setPoseInFrame(false);
-            setLoading(!enabled);
-            onEnabledChange(!enabled);
-          }}>{enabled ? <X size={18} aria-hidden="true" /> : 'Turn on camera'}</button>}
-      </div>
-      {enabled && (
-        <>
-          <div className="relative aspect-[9/16] overflow-hidden bg-slate-950">
-            <video ref={videoRef} className={`absolute inset-0 h-full w-full object-contain ${mirrored ? '-scale-x-100' : ''}`}
-              muted playsInline aria-label="Camera framing preview" />
-            <canvas ref={canvasRef} className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${mirrored ? '-scale-x-100' : ''}`}
-              aria-hidden="true" />
+            {canShowOnTrainer && <button type="button" aria-pressed={showOnTrainer}
+              className="min-h-11 w-full rounded-lg bg-slate-800 px-3 font-semibold disabled:opacity-50"
+              disabled={loading && !showOnTrainer}
+              onClick={event => {
+                setShareError('');
+                setShowOnTrainer(!showOnTrainer);
+                event.currentTarget.closest('details')?.removeAttribute('open');
+              }}>{showOnTrainer ? 'Stop showing on trainer' : 'Show on trainer'}</button>}
+            <button type="button" className="min-h-11 w-full rounded-lg bg-slate-800 px-3 font-semibold"
+              onClick={() => switchCamera(false)}>Stop camera</button>
           </div>
-          {trackedByTrainer && (
-            <dl className="grid grid-cols-2 bg-[var(--bg-surface-solid)]">
-              <div className="px-3 py-2 text-center">
-                <dt className="text-xs opacity-75">Reps</dt>
-                <dd className="text-2xl font-black tabular-nums">
-                  {repCount}
-                  {targetReps !== undefined && <span className="text-sm opacity-60"> / {targetReps}</span>}
-                </dd>
-              </div>
-              <div className="border-l border-[var(--border-subtle)] px-3 py-2 text-center">
-                <dt className="text-xs opacity-75">Time between reps</dt>
-                <dd className="text-2xl font-black tabular-nums">
-                  {feedback.seconds === undefined ? '—' : `${feedback.seconds.toFixed(1)}s`}
-                </dd>
-              </div>
-              {feedback.comparison && (
-                <div className="col-span-2 flex flex-wrap justify-between gap-x-2 gap-y-0.5 border-t border-[var(--border-subtle)] px-3 py-2 text-xs" role="status">
-                  <dt className="opacity-75">{feedback.comparison.joint}</dt>
-                  <dd className="font-bold">{feedback.comparison.change}</dd>
-                </div>
-              )}
-            </dl>
-          )}
-        </>
+        </details>
+        <h3 className="mr-auto truncate text-base font-extrabold min-[380px]:text-lg">Live Camera</h3>
+        <span role="status" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/45 bg-emerald-500/10 px-2.5 py-1 text-xs font-bold text-[#35efae]">
+          <Video size={15} aria-hidden="true" /> {loading ? 'Starting' : 'Live'}
+        </span>
+      </header>
+      <div className="relative mx-0.5 aspect-[4/5] min-h-56 overflow-hidden rounded-[0.8rem] bg-[#070e18]">
+        <video ref={videoRef} className={`absolute inset-0 h-full w-full object-contain ${mirrored ? '-scale-x-100' : ''}`}
+          muted playsInline aria-label="Camera framing preview" />
+        <canvas ref={canvasRef} className={`pointer-events-none absolute inset-0 h-full w-full object-contain ${mirrored ? '-scale-x-100' : ''}`}
+          aria-hidden="true" />
+      </div>
+      {(shareError || !poseInFrame) && <p role="status"
+        className="px-3 pt-1.5 text-center text-xs text-[#b5d1e0]">
+        {shareError || status}
+      </p>}
+      {trackedByTrainer && (
+        <dl className={`mx-1.5 my-1.5 grid items-center divide-x divide-[#2c4a60] rounded-[0.9rem] border border-[#355b73] bg-[#0a1421]/95 py-1.5 ${cue ? 'grid-cols-[1fr_1fr_1.42fr]' : 'grid-cols-2'}`}>
+          <div className="flex min-w-0 items-center justify-center gap-1 px-1.5">
+            <Dumbbell size={20} className="hidden shrink-0 text-[#b5d1e0] min-[380px]:block" aria-hidden="true" />
+            <div className="min-w-0 text-center">
+              <dd className="whitespace-nowrap text-sm font-extrabold tabular-nums min-[380px]:text-base">{reps}</dd>
+              <dt className="whitespace-nowrap text-[10px] font-semibold text-[#b5d1e0]">Reps</dt>
+            </div>
+          </div>
+          <div className="flex min-w-0 items-center justify-center gap-1 px-1.5">
+            <Timer size={20} className="hidden shrink-0 text-[#b5d1e0] min-[380px]:block" aria-hidden="true" />
+            <div className="text-center">
+              <dd className="whitespace-nowrap text-sm font-extrabold tabular-nums min-[380px]:text-base">{timing}</dd>
+              <dt className="whitespace-nowrap text-[10px] font-semibold text-[#b5d1e0]" title="Time between rep completions">Per Rep</dt>
+            </div>
+          </div>
+          {cue && <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 px-1.5" role="status">
+            <dt className="flex items-center gap-1 text-[11px] font-bold">
+              <BicepsFlexed size={16} className="hidden text-sky-400 min-[380px]:block" aria-hidden="true" />{joint}
+            </dt>
+            <dd className={`flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[10px] font-bold ${cue === 'Similar' ? 'border-emerald-500/45 bg-emerald-500/10 text-[#35efae]' : 'border-sky-400/40 bg-sky-500/10 text-sky-200'}`}>
+              {cue === 'Similar' && <CircleCheck size={11} aria-hidden="true" />}{cue}
+            </dd>
+          </div>}
+        </dl>
       )}
     </section>
   );

@@ -41,6 +41,12 @@ export class RepMotionTracker {
   private lastFrameAt?: number;
   private gapInRep = false;
 
+  constructor(private startsAtBoundary = false) {}
+
+  markVideoGap() {
+    this.gapInRep = true;
+  }
+
   sample(angles: readonly (number | null)[], time: number) {
     if (this.lastFrameAt !== undefined && time - this.lastFrameAt > 350) this.gapInRep = true;
     this.lastFrameAt = time;
@@ -60,7 +66,7 @@ export class RepMotionTracker {
 
   finish(time: number, skipped = false): RepFeedback {
     const seconds = skipped || this.lastRepAt === undefined ? undefined : (time - this.lastRepAt) / 1000;
-    const validRep = !skipped && !this.gapInRep && this.lastFrameAt !== undefined && time - this.lastFrameAt < 350;
+    const validRep = this.startsAtBoundary && !skipped && !this.gapInRep && this.lastFrameAt !== undefined && time - this.lastFrameAt < 350;
     const ranges = JOINTS.map((_, index) => {
       const range = this.samples[index];
       return validRep && range && range.samples >= Math.max(6, this.frameCount * 0.85)
@@ -85,7 +91,7 @@ export class RepMotionTracker {
     this.previousRanges = ranges;
     this.samples = [];
     this.frameCount = 0;
-    this.lastFrameAt = time;
+    this.startsAtBoundary = true;
     this.gapInRep = false;
     return { seconds, comparison };
   }
