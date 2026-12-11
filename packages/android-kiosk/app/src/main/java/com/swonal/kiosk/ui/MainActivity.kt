@@ -8,6 +8,8 @@ import android.graphics.Outline
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.content.res.ColorStateList
 import android.graphics.drawable.LayerDrawable
 import android.media.AudioManager
 import android.os.Bundle
@@ -348,6 +350,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        app.repository.trainerCamera.start()
         app.repository.markUiHeartbeat(true)
         // Re-sync video player if Form Demo card was active before backgrounding
         val ui = app.repository.uiStateFlow.value
@@ -361,12 +364,12 @@ class MainActivity : AppCompatActivity() {
         profileMenu?.dismiss()
         super.onStop()
         app.repository.markUiHeartbeat(false)
+        app.repository.trainerCamera.stop()
         // Physical safety: disengage live resistance if user switches away from kiosk
         if (app.repository.isWeightCurrentlyEngaged()) {
             app.repository.disableWeight()
         }
         releaseFormDemoVideo()
-        app.repository.trainerCamera.clear()
         renderTrainerCamera(null)
     }
 
@@ -2266,6 +2269,36 @@ class MainActivity : AppCompatActivity() {
             binding.trainerCameraDragHandle, binding.trainerCameraReps, binding.trainerCameraTiming,
             binding.trainerCameraLive, binding.trainerCameraJoint, binding.trainerCameraCue
         ).forEach { it.typeface = cameraBold }
+
+        binding.trainerCameraPanel.background = p.solidSurfaceDrawable(d, 22f)
+        binding.trainerCameraMetrics.background = p.elevatedPillDrawable(d, 14f, interactive = false)
+        binding.trainerCameraVideo.background = GradientDrawable().apply {
+            setColor(p.bgCanvas)
+            cornerRadius = 13f * d
+        }
+        listOf(
+            binding.trainerCameraDragHandle, binding.trainerCameraReps, binding.trainerCameraTiming,
+            binding.trainerCameraJoint
+        ).forEach {
+            it.setTextColor(p.textPrimary)
+            it.compoundDrawableTintList = ColorStateList.valueOf(p.textMuted)
+        }
+        binding.trainerCameraRepsLabel.setTextColor(p.textMuted)
+        binding.trainerCameraTimingLabel.setTextColor(p.textMuted)
+        listOf(binding.trainerCameraTimingDivider, binding.trainerCameraComparisonDivider)
+            .forEach { it.setBackgroundColor(p.borderSubtle) }
+
+        val selected = intArrayOf(android.R.attr.state_selected)
+        val anyState = intArrayOf()
+        val pillColors = ColorStateList(arrayOf(selected, anyState), intArrayOf(p.successText, p.textPrimary))
+        listOf(binding.trainerCameraLive, binding.trainerCameraCue).forEach {
+            it.background = StateListDrawable().apply {
+                addState(selected, p.successPillDrawable(d, 16f, interactive = false))
+                addState(anyState, p.elevatedPillDrawable(d, 16f, interactive = false))
+            }
+            it.setTextColor(pillColors)
+            it.compoundDrawableTintList = pillColors
+        }
         binding.setControlDeck.background = p.surfaceCardDrawable(d, 18f)
         binding.musicDock.background = p.secondaryBarDrawable(d, 18f)
         binding.telemetryStrip.background = p.recessedStripDrawable(d, 18f)

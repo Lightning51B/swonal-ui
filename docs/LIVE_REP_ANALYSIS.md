@@ -17,9 +17,9 @@ For squats, deadlifts, and other leg exercises, use a side view that shows your 
 
 **Live camera** is also available for timed or off-trainer exercises. It shows the movement overlay. Rep timing and comparisons use rep events from the trainer.
 
-Tap the close button in the preview to stop the camera. Camera access also ends when you change profiles, leave Lift, or put the browser in the background. Video stays on the phone by default. Swonal requests camera access only.
+Open **Camera options** and select **Stop camera**. Camera access also ends when you change profiles, leave Lift, or put the browser in the background. Video stays on the phone by default. Swonal requests camera access only.
 
-To watch on the wall screen, open Companion from the **trainer’s HTTPS QR code**, turn on the camera, and choose **Show on trainer** in the camera options menu. The Tonal shows the annotated preview and rep feedback in a floating panel. Drag its **Live camera** header to move it. The panel stays clear of the weight dial. **Stop showing on trainer** closes the panel and keeps the phone preview running. When sharing stops or the connection drops, the trainer clears the preview within a short timeout.
+To watch on the wall screen, enable **Passcode Lock** in the trainer’s **Network & TLS** settings. Open Companion from the **trainer’s HTTPS QR code** and sign in with the passcode. Turn on the camera, then choose **Show on trainer** in **Camera options**. The Tonal shows the annotated preview and rep feedback in a floating panel. Drag its **Live camera** header to move it. The panel stays clear of the weight dial. **Stop showing on trainer** closes the panel and keeps the phone preview running. When sharing stops or the connection drops, the trainer clears the preview within a short timeout.
 
 Trainer display sends small annotated images and the live rep summary directly to the trainer over HTTPS. There is no audio capture or recording, and the trainer holds only the latest image in memory. If you normally open Companion through a separate server, use the trainer’s own HTTPS address for this display.
 

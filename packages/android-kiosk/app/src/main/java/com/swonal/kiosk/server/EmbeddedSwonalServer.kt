@@ -65,19 +65,20 @@ class EmbeddedSwonalServer(
     private val mediaAssetOpener: (String) -> InputStream?,
     private val allowTestRemoteIpHeader: Boolean = false,
     val caCertPemProvider: (() -> String?)? = null,
-    private val secureCompanion: Boolean = false
+    private val secureCompanion: Boolean = false,
+    private val authSessions: ConcurrentHashMap<String, Long> = ConcurrentHashMap()
 ) : NanoWSD("0.0.0.0", port) {
 
     data class RequestAuthContext(
         val isLoopback: Boolean,
         val authenticated: Boolean,
         val authEnabled: Boolean,
-        val hasValidCredentials: Boolean = false
+        val hasValidCredentials: Boolean = false,
+        val hasValidSessionCookie: Boolean = false
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val router = EmbeddedApiRouter(this, repo)
-    private val authSessions = ConcurrentHashMap<String, Long>()
     private val sockets = CopyOnWriteArraySet<SwonalWsClient>()
     private var broadcastJob: Job? = null
 
@@ -146,9 +147,11 @@ class EmbeddedSwonalServer(
     }
 
     override fun serveHttp(session: IHTTPSession): Response {
+        val cameraPost = session.uri == "/api/trainer-camera" && session.method == Method.POST
         val origin = session.headers["origin"]
         if (origin != null && !isAllowedOrigin(origin)) {
             return textResponse(Response.Status.FORBIDDEN, "CORS origin not allowed")
+                .apply { if (cameraPost) closeConnection(true) }
         }
         if (session.method == Method.OPTIONS) {
             val preflight = newFixedLengthResponse(Response.Status.NO_CONTENT, MIME_PLAINTEXT, "")
@@ -180,6 +183,8 @@ class EmbeddedSwonalServer(
         } catch (t: Throwable) {
             jsonError(Response.Status.INTERNAL_ERROR, t.message ?: "Internal server error")
         }
+        // Errors may be returned before the request body has been fully read.
+        if (cameraPost && response.status != Response.Status.NO_CONTENT) response.closeConnection(true)
         return applyCors(session, response)
     }
 
@@ -198,17 +203,18 @@ class EmbeddedSwonalServer(
                 return jsonError(Response.Status.FORBIDDEN, "Open the trainer's HTTPS Companion")
             }
         }
-        if (repo.uiStateFlow.value.authRequired || !runBlocking { checkRequestAuth(session) }.authenticated) {
-            return jsonError(Response.Status.UNAUTHORIZED, "Authentication required")
+        val auth = runBlocking { checkRequestAuth(session) }
+        if (!auth.authEnabled || !auth.hasValidSessionCookie || repo.uiStateFlow.value.authRequired) {
+            return jsonError(Response.Status.UNAUTHORIZED, "Enable Passcode Lock on the trainer and sign in")
         }
         if (session.method == Method.GET) return noContent()
 
         val preview = repo.trainerCamera
-        val receivedAt = android.os.SystemClock.elapsedRealtime()
         if (!repo.isUiAliveForWatchdog()) {
             return jsonError(Response.Status.SERVICE_UNAVAILABLE, "Open the workout screen on the trainer")
         }
-        if (!preview.admit(receivedAt)) return noContent()
+        val receivedAt = android.os.SystemClock.elapsedRealtime()
+        val admission = preview.admit(receivedAt) ?: return noContent().apply { closeConnection(true) }
         val body = runCatching {
             val text = readRequestBody(session, TrainerCameraPreview.MAX_REQUEST_BYTES)
             SwonalJson.parseToJsonElement(text).jsonObject
@@ -231,7 +237,7 @@ class EmbeddedSwonalServer(
                 ?.takeIf { it.isString }?.contentOrNull.orEmpty().take(limit).filterNot { it.isISOControl() }
             TrainerCameraPreview.Metrics(metric("reps", 17), metric("timing", 10), metric("joint", 10), metric("cue", 8))
         }
-        preview.publish(TrainerCameraPreview.Frame(profileId, image, metrics, receivedAt))
+        preview.publish(admission, TrainerCameraPreview.Frame(profileId, image, metrics, receivedAt))
         return noContent()
     }
 
@@ -486,7 +492,8 @@ class EmbeddedSwonalServer(
             isLoopback = isLoop,
             authenticated = status.authenticated,
             authEnabled = status.enabled,
-            hasValidCredentials = hasCredentials
+            hasValidCredentials = hasCredentials,
+            hasValidSessionCookie = validCookie
         )
     }
 

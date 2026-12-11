@@ -54,6 +54,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -115,13 +116,18 @@ class EmbeddedSwonalServerTest {
             localDbPath = ":memory:",
             secretCipherOverride = PlaintextTestCipher
         )
-        fun server(port: Int, secure: Boolean, ca: () -> String?) = EmbeddedSwonalServer(
+        fun server(
+            port: Int,
+            secure: Boolean,
+            sessions: ConcurrentHashMap<String, Long> = ConcurrentHashMap(),
+            ca: () -> String?
+        ) = EmbeddedSwonalServer(
             repo, port, tempDir, { null }, { null }, allowTestRemoteIpHeader = true,
-            caCertPemProvider = ca, secureCompanion = secure
+            caCertPemProvider = ca, secureCompanion = secure, authSessions = sessions
         )
         var httpsPort = 0
-        val listener = LocalHttpsListener(LocalTlsCertManager(tempDir)) { material ->
-            server(httpsPort, true) { material.caPem }
+        val listener = LocalHttpsListener(LocalTlsCertManager(tempDir)) { material, sessions ->
+            server(httpsPort, true, sessions) { material.caPem }
         }
         val http = server(0, false) { listener.connection.value?.caPem }
         val plain = OkHttpClient()
@@ -158,6 +164,50 @@ class EmbeddedSwonalServerTest {
             }
 
             assertTrue(peerCertificate().subjectAlternativeNames.any { it[1] == "192.168.0.140" })
+            fun loginRequest(base: String) = request("$base/api/auth/login")
+                .header("x-swonal-test-remote-ip", "192.168.0.142")
+                .post("""{"passcode":"2468"}""".toRequestBody(json)).build()
+            fun trainerCamera(cookie: String? = null) = request("$httpsBase/api/trainer-camera")
+                .header("x-swonal-test-remote-ip", "192.168.0.142")
+                .apply { if (cookie != null) header("Cookie", cookie) }
+            https.newCall(trainerCamera()
+                .header("Origin", httpsBase)
+                .post("{}".toRequestBody(json)).build()).execute().use {
+                assertEquals(401, it.code)
+                assertEquals("close", it.header("Connection"))
+            }
+            https.newCall(loginRequest(httpsBase)).execute().use {
+                assertEquals(401, it.code)
+                assertFalse(it.headers.names().contains("Set-Cookie"))
+            }
+            fun configure() = request("$httpBase/api/auth/configure")
+                .post("""{"enabled":true,"passcode":"2468","trustLocalhost":true}""".toRequestBody(json))
+            plain.newCall(configure().header("x-swonal-test-remote-ip", "192.168.0.142").build())
+                .execute().use { assertEquals(403, it.code) }
+            plain.newCall(configure().build()).execute().use { assertEquals(200, it.code) }
+
+            fun cookie(client: OkHttpClient, req: Request): Cookie = client.newCall(req).execute().use {
+                assertEquals(200, it.code)
+                checkNotNull(Cookie.parse(req.url, it.header("Set-Cookie")!!))
+            }
+            val login = loginRequest(httpsBase)
+            val secureCookie = cookie(https, login)
+            val plainCookie = cookie(plain, loginRequest(httpBase))
+            assertEquals("__Host-swonal_session", secureCookie.name)
+            assertTrue(secureCookie.secure)
+            assertTrue(secureCookie.matches(login.url))
+            assertFalse(secureCookie.matches(loginRequest(httpBase).url))
+            assertEquals("swonal_session", plainCookie.name)
+            assertFalse(plainCookie.secure)
+            val secureHeader = "${secureCookie.name}=${secureCookie.value}"
+            val plainHeader = "${plainCookie.name}=${plainCookie.value}"
+            fun assertCameraAccess(header: String?, status: Int) {
+                https.newCall(trainerCamera(header).build()).execute().use { assertEquals(status, it.code) }
+            }
+            assertCameraAccess(secureHeader, 204)
+            assertCameraAccess(plainHeader, 401)
+            assertCameraAccess("${secureCookie.name}=${plainCookie.value}", 401)
+
             listener.refresh(true, setOf("192.168.0.141", "10.0.0.12"))
             val refreshed = checkNotNull(listener.connection.value)
             assertEquals(httpsPort, refreshed.port)
@@ -166,30 +216,17 @@ class EmbeddedSwonalServerTest {
             val sans = peerCertificate().subjectAlternativeNames.map { it[1] }.toSet()
             assertTrue(sans.containsAll(listOf("192.168.0.141", "10.0.0.12")))
             assertFalse("192.168.0.140" in sans)
+            assertCameraAccess(secureHeader, 204)
 
-            plain.newCall(request("$httpBase/api/auth/configure")
-                .post("""{"enabled":true,"passcode":"2468","trustLocalhost":true}""".toRequestBody(json)).build())
-                .execute().use { assertEquals(200, it.code) }
-            fun authRequest(base: String, action: String) = request("$base/api/auth/$action")
+            val logoutRequest = request("$httpsBase/api/auth/logout")
                 .header("x-swonal-test-remote-ip", "192.168.0.142")
-                .post("""{"passcode":"2468"}""".toRequestBody(json)).build()
-            fun cookie(client: OkHttpClient, req: Request): Cookie = client.newCall(req).execute().use {
-                assertEquals(200, it.code)
-                checkNotNull(Cookie.parse(req.url, it.header("Set-Cookie")!!))
-            }
-            val login = authRequest(httpsBase, "login")
-            val secureCookie = cookie(https, login)
-            val plainCookie = cookie(plain, authRequest(httpBase, "login"))
-            assertEquals("__Host-swonal_session", secureCookie.name)
-            assertTrue(secureCookie.secure)
-            assertTrue(secureCookie.matches(login.url))
-            assertFalse(secureCookie.matches(authRequest(httpBase, "login").url))
-            assertEquals("swonal_session", plainCookie.name)
-            assertFalse(plainCookie.secure)
-            val logout = cookie(https, authRequest(httpsBase, "logout"))
+                .header("Cookie", secureHeader)
+                .post("".toRequestBody()).build()
+            val logout = cookie(https, logoutRequest)
             assertEquals(secureCookie.name, logout.name)
             assertTrue(logout.secure)
             assertEquals(Long.MIN_VALUE, logout.expiresAt)
+            assertCameraAccess(secureHeader, 401)
 
             listener.refresh(false, emptySet())
             plain.newCall(request("$httpBase/api/tls/ca.crt").build()).execute().use { assertEquals(404, it.code) }

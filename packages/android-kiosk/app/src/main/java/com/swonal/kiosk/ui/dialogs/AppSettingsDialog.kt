@@ -17,6 +17,7 @@ import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.combine
 import com.swonal.kiosk.BuildConfig
 import com.swonal.kiosk.history.HistoryCalendar
 import com.swonal.kiosk.model.AccessoryCatalog
@@ -235,7 +236,8 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    app.localHttpsConnection.collect { updateNetworkTlsStatus() }
+                    combine(app.localHttpsConnection, app.localLanIp) { _, _ -> Unit }
+                        .collect { updateNetworkTlsStatus() }
                 }
                 launch {
                     repo.uiStateFlow.collect { st ->
@@ -1348,7 +1350,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         val ui = repo.uiStateFlow.value
         val https = app.localHttpsConnection.value
         val lanIp = https?.lanIps?.firstOrNull()
-        val httpIp = lanIp ?: ui.networkInfo?.primaryIp
+        val httpIp = app.localLanIp.value
         label.text = buildString {
             val httpPort = app.prefs.embeddedPort
             appendLine("Companion HTTP: ${httpIp?.let { "http://$it:$httpPort/companion" } ?: ui.localWebServerUrl}")

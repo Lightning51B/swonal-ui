@@ -6,8 +6,6 @@ import android.os.SystemClock
 import com.swonal.kiosk.util.Base64Compat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import java.util.concurrent.atomic.AtomicLong
 
 /** Latest in-memory image only, independent of the motor telemetry and command sockets. */
 class TrainerCameraPreview {
@@ -22,11 +20,22 @@ class TrainerCameraPreview {
 
     private val latest = MutableStateFlow<Frame?>(null)
     val frames = latest.asStateFlow()
-    private val lastRequest = AtomicLong(-MIN_INTERVAL_MS)
+    private var activeGeneration: Any? = null
+    private var lastRequest = -MIN_INTERVAL_MS
 
-    fun admit(now: Long = SystemClock.elapsedRealtime()): Boolean {
-        val previous = lastRequest.get()
-        return now - previous >= MIN_INTERVAL_MS && lastRequest.compareAndSet(previous, now)
+    @Synchronized
+    fun start() {
+        activeGeneration = Any()
+        lastRequest = -MIN_INTERVAL_MS
+        latest.value = null
+    }
+
+    @Synchronized
+    fun admit(now: Long = SystemClock.elapsedRealtime()): Any? {
+        val generation = activeGeneration ?: return null
+        if (now - lastRequest < MIN_INTERVAL_MS) return null
+        lastRequest = now
+        return generation
     }
 
     fun decode(jpeg: String): Bitmap? {
@@ -38,9 +47,12 @@ class TrainerCameraPreview {
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }
 
-    fun publish(frame: Frame) {
-        latest.update { current ->
-            if (current == null || frame.receivedAt > current.receivedAt) frame else current
+    @Synchronized
+    fun publish(generation: Any, frame: Frame) {
+        if (generation !== activeGeneration) return
+        val current = latest.value
+        if (current == null || frame.receivedAt > current.receivedAt) {
+            latest.value = frame
         }
     }
 
@@ -48,7 +60,9 @@ class TrainerCameraPreview {
         latest.compareAndSet(frame, null)
     }
 
-    fun clear() {
+    @Synchronized
+    fun stop() {
+        activeGeneration = null
         latest.value = null
     }
 
