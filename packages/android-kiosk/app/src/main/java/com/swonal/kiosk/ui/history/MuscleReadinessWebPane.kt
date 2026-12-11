@@ -80,15 +80,19 @@ internal class MuscleReadinessWebPane(private val host: HistoryHost, private val
         }
         runtime.webExtensionController.ensureBuiltIn(EXTENSION_PATH, EXTENSION_ID).then<Void>(
             { extension ->
-                if (extension == null || activeSession !== session) return@then null
-                session.webExtensionController.setMessageDelegate(extension, readinessDelegate(session), NATIVE_APP)
-                session.open(runtime)
-                web.setSession(session)
-                session.loadUri(dashboardUrl().toString())
+                if (extension != null) web.post {
+                    if (activeSession !== session) return@post
+                    session.webExtensionController.setMessageDelegate(extension, readinessDelegate(session), NATIVE_APP)
+                    session.open(runtime)
+                    web.setSession(session)
+                    session.loadUri(dashboardUrl().toString())
+                }
                 null
             },
             {
-                if (activeSession === session) status.text = "Couldn’t open muscle recovery."
+                web.post {
+                    if (activeSession === session) status.text = "Couldn’t open muscle recovery."
+                }
                 null
             }
         )
