@@ -66,7 +66,7 @@ class PeriodSummaryScreen(private var kind: PeriodKind, private var anchorMs: Lo
 /**
  * The body shared by [SummaryTab] and [PeriodSummaryScreen]: optional 7 days/30 days/Week/Month toggle, arrows,
  * the period's numbers with their change vs the previous period, sets per muscle group, and the
- * weekly streak. The Summary tab also shows current muscle readiness independently of the period.
+ * weekly streak.
  *
  * [anchorMs] is any instant in the period shown (see [HistoryCalendar.anchorOf]); null means "the
  * period holding now", which for a rolling window is the one ending today.
@@ -134,7 +134,6 @@ internal class PeriodSummaryPanel(
         addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(host.dp(24), host.dp(8), host.dp(24), host.dp(32))
-            if (showKindToggle) addView(MuscleReadinessCard(host, lifterId).view)
             addView(controls)
             addView(body)
         })

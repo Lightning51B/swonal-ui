@@ -76,12 +76,10 @@ comparisons, and the exercise chart.
 - Muscle groups: Chest, Back, Shoulders, Arms, Core, Legs (squat), Legs (hinge), Other (any custom
   group). "Legs (squat)"/"Legs (hinge)" are display labels for the catalog's "Legs" and
   "Legs / Posterior".
-- **Muscle Recovery & Readiness** on the Tonal's **History → Summary** uses the same local
-  readiness calculation and anatomy as Companion. The front and back heatmaps and the recent-load
-  table cover the last 72 hours, with a seven-day summary and training recommendation. Tap a region
-  or use **Inspect a muscle** to see when it was last trained. The panel follows the selected
-  lifter and stays current while the Summary tab is visible. The period controls apply to the
-  summary totals and set-count bars below.
+- **Muscle Recovery & Readiness** opens by default in the Tonal's **History → Summary**.
+  It renders the same dashboard as Companion, with 72-hour muscle load, a seven-day summary,
+  and selectable front and back heatmaps. It reads on-device workout data for the selected
+  lifter and works offline. Use **Period totals** for the date filters and set-count bars.
 
 ## 7. Workout detail
 

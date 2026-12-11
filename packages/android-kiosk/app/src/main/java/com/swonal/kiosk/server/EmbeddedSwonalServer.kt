@@ -1041,6 +1041,7 @@ class EmbeddedSwonalServer(
                 lower.endsWith(".json") || lower.endsWith(".map") -> "application/json; charset=utf-8"
                 lower.endsWith(".woff2") -> "font/woff2"
                 lower.endsWith(".woff") -> "font/woff"
+                lower.endsWith(".ttf") -> "font/ttf"
                 lower.endsWith(".ico") -> "image/x-icon"
                 else -> "application/octet-stream"
             }

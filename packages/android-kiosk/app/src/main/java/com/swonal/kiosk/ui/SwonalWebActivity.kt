@@ -58,7 +58,7 @@ class SwonalWebActivity : AppCompatActivity() {
             }
         }
 
-        private fun getOrCreateRuntime(appContext: Context, isDark: Boolean): GeckoRuntime {
+        internal fun getOrCreateRuntime(appContext: Context, isDark: Boolean): GeckoRuntime {
             val existing = sharedRuntime
             if (existing != null) {
                 existing.settings.preferredColorScheme = if (isDark) {
