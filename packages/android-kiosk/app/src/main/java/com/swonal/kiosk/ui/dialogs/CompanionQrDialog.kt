@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
+import com.swonal.kiosk.SwonalApp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -138,10 +139,13 @@ class CompanionQrDialog : BaseSwonalDialog() {
         } else {
             null
         }
+        val httpsPort = (requireContext().applicationContext as? SwonalApp)
+            ?.embeddedHttpsServer?.listeningPort?.takeIf { it > 0 }
         val candidates = buildCandidateUrls(
             publicUrl = localPublicUrl,
             ips = discoveredIps,
             port = effectivePort,
+            httpsPort = httpsPort,
             activeSessionId = ui.sessionState.activeSessionId
         )
         selectedUrl = candidates.firstOrNull()?.second.orEmpty()
@@ -162,6 +166,7 @@ class CompanionQrDialog : BaseSwonalDialog() {
         publicUrl: String?,
         ips: List<String>,
         port: Int,
+        httpsPort: Int?,
         activeSessionId: String?
     ): List<Pair<String, String>> {
         val suffix = if (!activeSessionId.isNullOrBlank()) {
@@ -175,6 +180,9 @@ class CompanionQrDialog : BaseSwonalDialog() {
         }
         ips.filter { it != "127.0.0.1" && it != "localhost" }.forEach { ip ->
             list += "LAN $ip" to "http://$ip:$port$suffix"
+            if (httpsPort != null) {
+                list += "HTTPS · $ip" to "https://$ip:$httpsPort$suffix"
+            }
         }
         return list.distinctBy { it.second }
     }

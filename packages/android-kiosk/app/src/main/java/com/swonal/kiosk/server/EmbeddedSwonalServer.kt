@@ -1032,6 +1032,7 @@ class EmbeddedSwonalServer(
             return when {
                 lower.endsWith(".html") -> "text/html; charset=utf-8"
                 lower.endsWith(".js") || lower.endsWith(".mjs") -> "application/javascript; charset=utf-8"
+                lower.endsWith(".wasm") -> "application/wasm"
                 lower.endsWith(".css") -> "text/css; charset=utf-8"
                 lower.endsWith(".svg") -> "image/svg+xml"
                 lower.endsWith(".png") -> "image/png"
