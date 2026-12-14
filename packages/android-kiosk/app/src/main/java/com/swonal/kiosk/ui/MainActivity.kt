@@ -61,6 +61,7 @@ import com.swonal.kiosk.model.SwonalJson
 import com.swonal.kiosk.model.WorkoutSession
 import kotlinx.serialization.encodeToString
 import com.swonal.kiosk.net.KioskEffect
+import com.swonal.kiosk.net.FormDemoPack
 import com.swonal.kiosk.net.KioskUiState
 import com.swonal.kiosk.net.MISSING_EXERCISE_HINT
 import com.swonal.kiosk.net.MISSING_EXERCISE_TITLE
@@ -84,6 +85,8 @@ import com.swonal.kiosk.ui.dialogs.WeightKeypadDialog
 import com.swonal.kiosk.ui.dialogs.WorkoutLibraryDialog
 import com.swonal.kiosk.ui.history.PrCelebrationOverlay
 import com.swonal.kiosk.ui.history.SummaryQueue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -340,12 +343,6 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         app.repository.markUiHeartbeat(true)
-        // Re-sync video player if Form Demo card was active before backgrounding
-        val ui = app.repository.uiStateFlow.value
-        val mediaUrl = resolveMediaUrl(ui.serverUrl, ui.activeExercise?.mediaUrl)
-        if (ui.showDemoPip && !mediaUrl.isNullOrBlank()) {
-            loadFormDemoMedia(mediaUrl)
-        }
     }
 
     override fun onStop() {
@@ -1176,6 +1173,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                // Re-resolve on resume or selection changes, never on the telemetry path.
+                launch {
+                    repo.uiStateFlow.distinctUntilChanged { a, b ->
+                        a.activeExercise == b.activeExercise && a.serverUrl == b.serverUrl &&
+                            a.showDemoPip == b.showDemoPip && a.activeTemplateName == b.activeTemplateName &&
+                            a.currentStepIdx == b.currentStepIdx && a.routineSteps.size == b.routineSteps.size
+                    }.collectLatest { ui -> renderFormDemo(ui) }
+                }
+
                 // 3. Discrete UI / Session / Music / Theme State
                 launch {
                     repo.uiStateFlow.collect { ui ->
@@ -1685,26 +1691,6 @@ class MainActivity : AppCompatActivity() {
         val inRoutine = ui.routineSteps.isNotEmpty()
         binding.tvPrevLabel.text = if (inRoutine) "Prev Step" else "Prev Exercise"
         binding.tvNextLabel.text = if (inRoutine) "Next Step" else "Next Exercise"
-
-        val mediaUrl = resolveMediaUrl(ui.serverUrl, ex?.mediaUrl)
-        if (ui.showDemoPip && !mediaUrl.isNullOrBlank() && ex != null) {
-            binding.formDemoCard.visibility = View.VISIBLE
-            binding.tvCenteredStepStatus.visibility = View.GONE
-            binding.btnRestoreFormDemo.visibility = View.GONE
-            binding.tvFormDemoName.text = ex.name
-            loadFormDemoMedia(mediaUrl)
-        } else {
-            binding.formDemoCard.visibility = View.GONE
-            releaseFormDemoVideo()
-            if (ui.activeTemplateName != null && ui.routineSteps.isNotEmpty()) {
-                binding.tvCenteredStepStatus.visibility = View.VISIBLE
-                binding.tvCenteredStepStatus.text = "${ui.activeTemplateName} • Step ${ui.currentStepIdx + 1} / ${ui.routineSteps.size}"
-            } else {
-                binding.tvCenteredStepStatus.visibility = View.GONE
-            }
-            binding.btnRestoreFormDemo.visibility =
-                if (!mediaUrl.isNullOrBlank() && !ui.showDemoPip) View.VISIBLE else View.GONE
-        }
 
         // 9. Weight Stepper Labels (LB vs KG)
         if (Units.isKg(ui.activeUnit)) {
@@ -2459,6 +2445,47 @@ class MainActivity : AppCompatActivity() {
         return LayerDrawable(arrayOf(bg, clip)).apply {
             setId(0, android.R.id.background)
             setId(1, android.R.id.progress)
+        }
+    }
+
+    private val formDemoPack by lazy {
+        val lines = runCatching {
+            assets.open("form-demos.sha256").bufferedReader().use { it.readLines() }
+        }.getOrDefault(emptyList())
+        FormDemoPack(lines)
+    }
+
+    private suspend fun renderFormDemo(ui: KioskUiState) {
+        val ex = ui.activeExercise
+        // Hide the previous exercise while the selected clip is being verified.
+        binding.formDemoCard.visibility = View.GONE
+        releaseFormDemoVideo()
+        val mediaUrl = withContext(Dispatchers.IO) {
+            val media = ex?.let { exercise ->
+                app.repository.formDemos?.resolve(exercise) { key ->
+                    if (!ui.showDemoPip) return@resolve null
+                    val dir = runCatching { getExternalFilesDir(null) }.getOrNull() ?: return@resolve null
+                    val zip = java.io.File(dir, FormDemoPack.FILE_NAME)
+                    formDemoPack.clip(key, zip, cacheDir)?.let { android.net.Uri.fromFile(it).toString() }
+                } ?: exercise.mediaUrl
+            }
+            resolveMediaUrl(ui.serverUrl, media)
+        }
+        if (ui.showDemoPip && !mediaUrl.isNullOrBlank() && ex != null) {
+            binding.formDemoCard.visibility = View.VISIBLE
+            binding.tvCenteredStepStatus.visibility = View.GONE
+            binding.btnRestoreFormDemo.visibility = View.GONE
+            binding.tvFormDemoName.text = ex.name
+            loadFormDemoMedia(mediaUrl)
+        } else {
+            if (ui.activeTemplateName != null && ui.routineSteps.isNotEmpty()) {
+                binding.tvCenteredStepStatus.visibility = View.VISIBLE
+                binding.tvCenteredStepStatus.text = "${ui.activeTemplateName} • Step ${ui.currentStepIdx + 1} / ${ui.routineSteps.size}"
+            } else {
+                binding.tvCenteredStepStatus.visibility = View.GONE
+            }
+            binding.btnRestoreFormDemo.visibility =
+                if (!mediaUrl.isNullOrBlank() && !ui.showDemoPip) View.VISIBLE else View.GONE
         }
     }
 
