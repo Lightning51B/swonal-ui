@@ -208,6 +208,15 @@ lifter has no score or the read fails.
   change since the previous workout that had a scored set ("▲ 8 since Mar 3" / "▼ 3 since …"; nothing
   when it is unchanged or the first score). Below it, Upper body, Lower body and Core, each with its
   muscle groups; a part the lifter hasn't trained reads "Not counted yet".
+- Between the score and the parts, "Over time" charts the score after each workout that had a scored set
+  (the exercise chart's view): Overall or one trained part (from that part's first score on, each scored
+  workout is a point; a workout that didn't train it repeats its score), over
+  3 months / 1 year / All (opens on the shortest range with two workouts). A ringed dot beat every earlier
+  score of that line, over all history; tapping one shows "Mar 3, 2026 · 512" (plus "New high" when it
+  is ringed). The chips only change the view, and start over when the tab rebuilds its body: a tab or
+  lifter switch, or a reload that changes what the tab shows (the report, the weight unit or the score
+  card). A reload that changes none of these keeps them. Hidden until the lifter has two scored workouts;
+  a range or part with fewer than two says so instead of drawing.
 - With no scored set yet it says "No Strength Score yet" and "Do any workout to get your first Strength
   Score." A failed read shows an error with Try again, never zeros.
 - It reads `strengthReportFor` off the main thread and reloads while shown when a set is logged, edited or
