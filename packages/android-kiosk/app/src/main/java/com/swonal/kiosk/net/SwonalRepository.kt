@@ -7151,6 +7151,29 @@ class SwonalRepository(
         }
 
     /**
+     * For a phone's set log in a routine the Companion runs (its body's `nextStep`): the step it is followed by,
+     * for a Work-In partner's weight ([LocalWorkoutEngine.logSet]'s `partnerNextStep`). Its prescribed weight for
+     * the partner is the one the kiosk's own Next loads for them ([routineStepWeightFor]): a fixed step's typed
+     * weight, an AUTO one (an [autoRepGoal]) their own AUTO weight at that rep goal.
+     */
+    fun companionPartnerNextStep(
+        exerciseId: String,
+        mode: String,
+        modifierPct: Int,
+        targetWeightLb: Double,
+        autoRepGoal: Int?
+    ): PartnerNextStep {
+        // Only the fields routineStepWeightFor reads matter (a fixed step's weight reads no rep goal); the rest
+        // place no step.
+        val step = RoutineStep(
+            blockIndex = 0, blockType = "STRAIGHT_SET", itemIndex = 0, exerciseId = exerciseId, setNumber = 1,
+            totalSetsInItem = 1, targetReps = autoRepGoal ?: 1, targetWeightLb = targetWeightLb, mode = mode,
+            modifierPct = modifierPct, restSeconds = 0, autoWeight = autoRepGoal != null
+        )
+        return PartnerNextStep(exerciseId, mode, modifierPct) { partnerId -> routineStepWeightFor(partnerId, step) }
+    }
+
+    /**
      * Under [telemetryLock]: what a Free Lift pick of [exercise] loads for [userId]: their remembered
      * Free Lift weight, mode and modifier on it, else [fallbackWeightLb] (the PR-based suggestion; null
      * leaves the weight), with load-adding modes reset to standard at 0% on an exercise they never did
@@ -9722,6 +9745,10 @@ class SwonalRepository(
      * that is due then goes through [switchUser], like a profile tap (a newer one wins), with the partner's weight owed until the weight is off
      * ([applyWorkInWeight]).
      *
+     * @param partnerNextStep the step the set is followed by, when a Companion running a routine names it (the
+     *   same one [save] passes the engine). While the kiosk runs no routine of its own, a rotation's partner gets
+     *   their weight for it in its mode and % ([PartnerRotation.nextStepTargetLb]), as the Companion moves on to
+     *   it; a step the kiosk holds as logged keeps the load for the logged exercise, as its own held log does.
      * @return failure ([IllegalStateException], its message for the client) when nothing was
      *   logged: another log still running after [LOG_SET_WAIT_MS], or the routine step shown is
      *   already logged for that lifter and waiting to advance. A set numbered other than the
@@ -9739,6 +9766,7 @@ class SwonalRepository(
         exerciseId: String,
         userId: String?,
         setNumber: Int,
+        partnerNextStep: PartnerNextStep? = null,
         save: suspend (lifterId: String?) -> SetLogResponse
     ): Result<SetLogResponse> {
         // A flag, not the result: the timeout can still fire once the block has returned.
@@ -9916,6 +9944,17 @@ class SwonalRepository(
         // Only for the set still shown as logged ([consumed]): not one the lifter came back to or
         // picked while it saved, whose live reps are a new set of theirs.
         val rotation = resp.partnerRotation?.takeIf { consumed }
+        // The partner's weight for the Companion's next step, when it differs from the set and the kiosk shows no
+        // routine of its own (the set shown is not a step it holds as logged): the Companion moves on to that step.
+        // An experimental one only while the owner is opted in (the router checked it as the log came in, but the owner
+        // can opt out since): setWeight would refuse it and owe it, and the previous lifter's weight would stay on. Read
+        // once here, the rotation's choice, which the response reports; without it, the set's load goes out. The switch
+        // reads it again as it applies the load, so a refused command never goes out: after an opt-out from here on it
+        // loads the set's instead, while the response still states the weight the rotation chose (as server-app's does).
+        val nextStepAllowed = { c: WeightCommand -> !Units.isExperimentalMode(c.mode) || prefs.experimentalModesEnabled }
+        val nextStepLoad = rotation?.nextStepTargetLb?.takeIf { stepsAtLog.isEmpty() }?.let { lb ->
+            partnerNextStep?.let { weightCommandFor(lb, it.mode, it.modifierPct) }
+        }?.takeIf(nextStepAllowed)
         if (rotation != null) beforeRemoteRotationForTest?.invoke()
         val rotated = rotation != null && switchUser(
             rotation.rotatedToUserId,
@@ -9934,11 +9973,12 @@ class SwonalRepository(
             }
         ) {
             // Still the set that was logged (in a routine, the step held as logged), for the lifter
-            // rotated to, at the load it was logged at: never this exercise's partner weight on
-            // another choice made since.
+            // rotated to, with nothing changed since: never this exercise's partner weight on another
+            // choice made since. In the mode and % the set was logged at, or the Companion's next step's.
             val ui = _uiStateFlow.value
             val frame = _telemetryFlow.value
-            val load = weightCommandFor(rotation.targetWeightLb, frame.profileMode, frame.modifierPct)
+            val load = nextStepLoad?.takeIf(nextStepAllowed)
+                ?: weightCommandFor(rotation.targetWeightLb, frame.profileMode, frame.modifierPct)
             load.takeIf {
                 localEngine.workInRevision() == pairAtLog &&
                     ui.routineSteps === stepsAtLog && ui.currentStepIdx == idxAtLog &&
@@ -9949,7 +9989,8 @@ class SwonalRepository(
                     frame.modifierPct == frameAtLog.modifierPct
             }
         }
-        val applied = rotation?.takeIf { rotated }
+        // Answered with the weight loaded for the partner, as server-app answers it.
+        val applied = rotation?.takeIf { rotated }?.let { r -> nextStepLoad?.let { r.copy(targetWeightLb = it.weightLb) } ?: r }
         // Work-In is on, but this log moved no one (the lifter it logged for isn't the active one,
         // say a second client's log of a set the first already rotated, or its rotation didn't
         // apply): the logging web client must not load its next step over the partner's turn.
