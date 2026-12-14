@@ -54,7 +54,7 @@ comparisons, and the exercise chart.
 
 - Replaces today's History screen.
 - Lifter pills at the top choose whose history you see; they apply to every tab.
-- Tabs: **Summary · Calendar · Exercises · PRs · Lifetime · Awards**.
+- Tabs: **Summary · Calendar · Exercises · PRs · Strength · Lifetime · Awards**.
 - Partner workouts show only the selected lifter's sets, labelled "Partner workout with …".
 
 ## 5. Calendar
@@ -197,6 +197,20 @@ The active lifter's pill on the main screen shows a dumbbell and their overall s
 the weekly streak flame ("Sam [dumbbell] 512 [flame] 3"; `ui/StrengthBadge.kt`). It is read again after any
 change to logged sets (a new set, a History edit or delete, a sync) or to an exercise, and hidden when the
 lifter has no score or the read fails.
+
+### Strength tab
+
+- History's Strength tab (between PRs and Lifetime; the tab labels stay on one line) shows the
+  selected lifter's Strength Score: the big overall number, "Average of the parts you train", and the
+  change since the previous workout that had a scored set ("▲ 8 since Mar 3" / "▼ 3 since …"; nothing
+  when it is unchanged or the first score). Below it, Upper body, Lower body and Core, each with its
+  muscle groups; a part the lifter hasn't trained reads "Not counted yet".
+- With no scored set yet it says "No Strength Score yet" and "Do any workout to get your first Strength
+  Score." A failed read shows an error with Try again, never zeros.
+- It reads `strengthReportFor` off the main thread and reloads while shown when a set is logged, edited or
+  undone, when the lifter's weight unit changes, or when an exercise is edited (a changed group,
+  accessory, place, sides or tracking can change what counts). Like the rest of History it stays viewable
+  while the kiosk is locked; it has no controls that change data or weights.
 
 ### Post-workout summary
 
