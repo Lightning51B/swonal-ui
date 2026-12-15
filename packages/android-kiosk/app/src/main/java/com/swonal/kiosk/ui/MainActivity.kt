@@ -8,11 +8,13 @@ import android.graphics.Outline
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.media.AudioManager
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -39,7 +41,10 @@ import coil.load
 import com.swonal.kiosk.BuildConfig
 import com.swonal.kiosk.R
 import com.swonal.kiosk.SwonalApp
+import com.swonal.kiosk.audio.DeviceVolumePolicy
+import com.swonal.kiosk.audio.DeviceVolumeState
 import com.swonal.kiosk.audio.SwonalSoundEngine
+import com.swonal.kiosk.audio.VolumeKeyAdoption
 import com.swonal.kiosk.databinding.ActivityKioskBinding
 import com.swonal.kiosk.model.AccessoryCatalog
 import com.swonal.kiosk.model.ArmAlignmentHelper
@@ -49,11 +54,17 @@ import com.swonal.kiosk.model.ArmAlignmentStatus
 import com.swonal.kiosk.model.ArmPositions
 import com.swonal.kiosk.model.ArmSetupDiagram
 import com.swonal.kiosk.model.ArmSetupDiagramState
+import com.swonal.kiosk.model.CoachSuggestedAction
 import com.swonal.kiosk.model.ColorMath
 import com.swonal.kiosk.model.SymmetryStatus
 import com.swonal.kiosk.model.TelemetryFrame
 import com.swonal.kiosk.model.Units
 import com.swonal.kiosk.model.VbtMetrics
+import com.swonal.kiosk.model.CardMode
+import com.swonal.kiosk.model.WorkoutCard
+import com.swonal.kiosk.model.WorkoutLayout
+import com.swonal.kiosk.model.WeightOffGate
+import com.swonal.kiosk.model.WorkoutLayoutGate
 import com.swonal.kiosk.model.PrHit
 import com.swonal.kiosk.model.RepAdjustPolicy
 import com.swonal.kiosk.model.SidesLabel
@@ -119,7 +130,14 @@ class MainActivity : AppCompatActivity() {
     private var exoPlayer: ExoPlayer? = null
     private var seekingVolume: Boolean = false
     private var seekingDeviceVolume: Boolean = false
-    private lateinit var audioManager: AudioManager
+    /** The speaker icon's last drawn state (null = not drawn yet), so a render only swaps the image on change. */
+    private var deviceVolumeIconSilent: Boolean? = null
+    /** The speaker icon's current 48dp touch area in [deviceMuteTouchHost] coordinates, so a layout pass only rebuilds it on change. */
+    private var deviceMuteTouchBounds: HitBounds? = null
+    /** The view holding the speaker icon's widened touch area: musicDock, or the speaker-button popup while the row is in it. */
+    private var deviceMuteTouchHost: ViewGroup? = null
+    private val deviceMuteTouchListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateDeviceMuteTouchTarget() }
+    private val volumeKeys by lazy { VolumeKeyAdoption(app.deviceVolume) }
     private var statusDotAnimator: ObjectAnimator? = null
     private var inlineVoiceActive: Boolean = false
     private var inlineVoiceLoading: Boolean = false
@@ -129,7 +147,9 @@ class MainActivity : AppCompatActivity() {
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            startInlineVoiceControl()
+            // The lifter's layout may have hidden the Voice toggle while the permission prompt was
+            // up (a profile handover): don't start Voice with no way to stop it.
+            if (shownLayout.offersVoiceToggle) startInlineVoiceControl()
         } else {
             Toast.makeText(this, "Microphone permission denied", Toast.LENGTH_SHORT).show()
         }
@@ -173,6 +193,19 @@ class MainActivity : AppCompatActivity() {
     private var lastObservedWeightEngaged: Boolean = false
     private var lastObservedAuthRequired: Boolean = false
 
+    /**
+     * The lifter's workout-screen layout as shown. [layoutGate] only lets it change while the weight
+     * is off, so cards never appear, shrink or vanish under a lifter mid-set.
+     */
+    private val layoutGate = WorkoutLayoutGate()
+    private val shownLayout: WorkoutLayout get() = layoutGate.applied
+    /** Whether the AI coach bar can show ([KioskUiState.coachConfigured]), held like [layoutGate]. */
+    private val coachBarGate = WeightOffGate(false)
+    private var layoutShowsSymmetry = true
+    private var layoutShowsVelocity = true
+    private var lastTimeText: String? = null
+    private var audioPopup: AudioControlsPopup? = null
+
     // Auto-Complete Set countdown on the Complete & Log Set button
     private var completeSetIdleBg: Drawable? = null
     private var completeSetCountdownBg: LayerDrawable? = null
@@ -209,9 +242,19 @@ class MainActivity : AppCompatActivity() {
 
         app = application as SwonalApp
         screenSleepController = ScreenSleepController(this).also { it.attach() }
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         binding = ActivityKioskBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        audioPopup = AudioControlsPopup(
+            dock = binding.musicDock,
+            row = binding.deviceVolumeRow,
+            keepClear = listOf(
+                binding.queuedWorkoutBanner,
+                binding.safetyCutoutBanner,
+                binding.motorUnreachableBanner,
+                binding.bootMotorNoticeBanner,
+                binding.centerLoadStage
+            )
+        )
         // PR 13: touch-through celebration layer that keeps clear of the WEIGHT OFF dial; under the
         // auth-lock scrim so a locked kiosk shows nothing.
         prCelebration = PrCelebrationOverlay(this, listOf(binding.loadDialView, binding.restTimerOverlay))
@@ -223,7 +266,7 @@ class MainActivity : AppCompatActivity() {
         binding.rightCableBar.label = "RIGHT"
         applyTypographyAndClipping()
         wireClickListeners()
-        syncDeviceVolumeSlider()
+        installDeviceMuteTouchTarget()
 
         app.repository.start()
         supportFragmentManager.setFragmentResultListener(
@@ -241,15 +284,40 @@ class MainActivity : AppCompatActivity() {
         }
 
         // A Restart / Shut Down that didn't take the device down keeps the motor locked until reboot,
-        // even across a kiosk process restart.
-        if (com.swonal.kiosk.util.DevicePower.restoreLockedUntilReboot(applicationContext)) {
-            app.repository.holdEngageBlockForPowerAction()
-            // The daemon may have restarted (and dropped its in-memory lock), or not be reachable
-            // yet: keep re-taking the lock until reboot.
-            com.swonal.kiosk.util.DevicePower.keepLockedUntilReboot(app.prefs.localDaemonUrl)
-        }
-        // Release any stale daemon maintenance lock left over from a completed update on fresh launch
+        // even across a kiosk process restart. Restoring that reads the disk, so it runs off the main
+        // thread, once per process (a recreated activity awaits the same result); power actions and
+        // Stock Tonal changes are refused until it is done (MotorAdmission).
+        val powerRestore = com.swonal.kiosk.util.DevicePower.restoreAtStartup(applicationContext)
+        // Release any stale daemon maintenance lock left over from a completed update on fresh launch,
+        // but only once the restore has decided whether a pending Restart / Shut Down owns it.
+        // Engaging and updates stay refused (MotorAdmission's startup gate, installed when the process
+        // started) until the result below is applied.
         startupLockReleaseJob = lifecycleScope.launch {
+            val restored = try {
+                powerRestore.await()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Fail closed: the startup gate stays installed, and nothing is released.
+                android.util.Log.e("SwonalPower", "The startup power-state restore failed; keeping weight and updates locked", e)
+                // Not RECORD_UNREADABLE_MESSAGE: Restart stays refused too while the gate is installed.
+                Toast.makeText(applicationContext, com.swonal.kiosk.util.STARTUP_RESTORE_FAILED_MESSAGE, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (restored && com.swonal.kiosk.util.DevicePower.lockedUntilReboot.get()) {
+                app.repository.holdEngageBlockForPowerAction()
+                // The daemon may have restarted (and dropped its in-memory lock), or not be reachable
+                // yet: keep re-taking the lock until reboot. Turned away while a Restart / Shut Down
+                // attempt is live (this may be a recreated activity): the attempt restarts it.
+                com.swonal.kiosk.util.DevicePower.keepLockedUntilReboot(app.prefs.localDaemonUrl)
+            }
+            // Applied: a pending Restart / Shut Down now holds the engage block and actionInProgress
+            // (set by the restore), so engaging and updates are refused by those from here.
+            com.swonal.kiosk.util.MotorAdmission.liftStartupGate()
+            if (com.swonal.kiosk.util.DevicePower.restoreFailed.getAndSet(false)) {
+                android.util.Log.e("SwonalPower", "Couldn't read the pending-power record; holding the motor lock")
+                Toast.makeText(applicationContext, com.swonal.kiosk.util.DevicePower.RECORD_UNREADABLE_MESSAGE, Toast.LENGTH_LONG).show()
+            }
             // A pending Restart / Shut Down (even from before this activity was recreated) owns the lock.
             if (!com.swonal.kiosk.net.AppUpdateManager.isUpdateInProgress.get() &&
                 !com.swonal.kiosk.util.DevicePower.actionInProgress.get()
@@ -266,7 +334,9 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         applyImmersiveFullscreen()
         com.swonal.kiosk.util.ScreenBrightnessControl.applyToWindow(window, app.prefs.screenBrightnessPct)
-        syncDeviceVolumeSlider()
+        // Put the lifter's DEVICE volume (and mute) back: something outside Swonal (stock Tonal, the
+        // system) may have changed it while the kiosk was away.
+        app.deviceVolume.restore()
         renderBootMotorNotice()
         // If the user returned after cancelling or dismissing the fallback system installer,
         // release the maintenance lock and clear update ownership.
@@ -333,9 +403,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val volumeKey = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (volumeKey) volumeKeys.beforeKey(pressStart = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
         val handled = super.dispatchKeyEvent(event)
-        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            binding.root.post { syncDeviceVolumeSlider() }
+        if (volumeKey) {
+            // A key that changed the stream itself: keep that level as the lifter's choice.
+            val pressEnded = event.action == KeyEvent.ACTION_UP
+            binding.root.post { volumeKeys.afterKey(pressEnded) }
         }
         return handled
     }
@@ -348,6 +422,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         profileMenu?.dismiss()
         super.onStop()
+        audioPopup?.dismiss()
         app.repository.markUiHeartbeat(false)
         // Physical safety: disengage live resistance if user switches away from kiosk
         if (app.repository.isWeightCurrentlyEngaged()) {
@@ -501,6 +576,14 @@ class MainActivity : AppCompatActivity() {
             if (inlineVoiceActive && !inlineVoiceLoading) p.successText else p.textPrimary
         )
         binding.tvVoiceControl.text = if (inlineVoiceLoading) "..." else "Voice"
+        // The top-bar speaker button (audio layout "Speaker button") shows when Voice is listening.
+        val listening = inlineVoiceActive && !inlineVoiceLoading
+        // Inset 4dp: a 48dp touch target that looks like the 40dp top-bar buttons beside it.
+        binding.btnAudioControls.background = InsetDrawable(
+            if (listening) p.successPillDrawable(d, 12f) else p.elevatedPillDrawable(d, 12f),
+            (4 * d).toInt()
+        )
+        binding.ivAudioControls.setColorFilter(if (listening) p.successText else p.accentInk)
     }
 
     /**
@@ -560,6 +643,8 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onDestroy() {
+        audioPopup?.dismiss()
+        audioPopup = null
         bootMotorOutcomeListener?.let { app.prefs.unregisterBootMotorOutcomeListener(it) }
         bootMotorOutcomeListener = null
         stopInlineVoiceControl()
@@ -773,6 +858,24 @@ class MainActivity : AppCompatActivity() {
         binding.btnHardwareStatus.setOnClickListener {
             showDialogOnce("diagnostics") { DiagnosticsDialog() }
         }
+        binding.btnAudioControls.setOnClickListener { anchor ->
+            // Only while live telemetry confirms the weight off: it closes as the weight comes on,
+            // so it is never up mid-set.
+            if (audioPopup?.isShowing != true && !repo.workoutScreenMayChange()) {
+                val msg = if (repo.isWeightCurrentlyEngaged()) {
+                    "Turn the weight off to change the volume"
+                } else {
+                    "Waiting for the Tonal to report the weight off"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            // The bar already follows the controller; render once more so the popup opens on the current level.
+            renderDeviceVolume(app.deviceVolume.state.value)
+            if (audioPopup?.toggle(anchor, currentPalette) == AudioControlsPopup.ShowResult.NO_ROOM) {
+                Toast.makeText(this, "No room for the volume popup while a banner is showing", Toast.LENGTH_SHORT).show()
+            }
+        }
 
         // Banners
         binding.btnDismissQueued.setOnClickListener { repo.clearQueuedWorkout() }
@@ -866,12 +969,8 @@ class MainActivity : AppCompatActivity() {
 
         // PR & Progressive Overload
         binding.prBadgePill.setOnClickListener { openServerWebPath("/history", "History & PRs") }
-        binding.overloadReadyPill.setOnClickListener {
-            val sug = repo.uiStateFlow.value.overloadSuggestion ?: return@setOnClickListener
-            if (sug.ready && sug.recommendedWeightLb >= Units.MIN_WEIGHT_LB) {
-                repo.setWeight(sug.recommendedWeightLb, allowWhileEngaged = false, byLifter = true)
-            }
-        }
+        // Only while it raises the dial (never lowers it): checked again at the tap
+        binding.overloadReadyPill.setOnClickListener { repo.applyOverloadSuggestion() }
 
         // VBT Fatigue Spotter Alert
         binding.btnEnableSpotterAlert.setOnClickListener { repo.setDynamicMode("spotter") }
@@ -921,7 +1020,9 @@ class MainActivity : AppCompatActivity() {
             openAgentCallDialog()
         }
         binding.btnCoachSuggestedAction.setOnClickListener {
-            val act = repo.uiStateFlow.value.coachAction ?: return@setOnClickListener
+            // The suggestion this button shows, not a newer one the screen hasn't caught up with.
+            val act = binding.btnCoachSuggestedAction.tag as? CoachSuggestedAction
+                ?: return@setOnClickListener
             repo.executeCoachAction(act)
         }
 
@@ -949,16 +1050,21 @@ class MainActivity : AppCompatActivity() {
                 onOpenMusicLibrary = { showDialogOnce("music_picker") { MusicPickerDialog() } }
             )
         }
+        binding.btnDeviceMute.setOnClickListener {
+            if (repo.uiStateFlow.value.authRequired) return@setOnClickListener
+            app.deviceVolume.toggleMute()
+        }
+        // The DEVICE volume bar goes through the controller, which saves the level and unmutes. A drag is
+        // saved once, on release; a change without a drag (an accessibility action) is saved at once.
         binding.deviceVolumeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
                     binding.tvDeviceVolumePct.text = "$progress%"
-                    val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                    val target = ((progress / 100f) * maxVol).roundToInt().coerceIn(0, maxVol)
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                    val sysMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_SYSTEM).coerceAtLeast(1)
-                    val sysTarget = ((progress / 100f) * sysMax).roundToInt().coerceIn(0, sysMax)
-                    audioManager.setStreamVolume(AudioManager.STREAM_SYSTEM, sysTarget, 0)
+                    val max = app.deviceVolume.state.value.maxIndex
+                    app.deviceVolume.setLevel(
+                        DeviceVolumePolicy.indexForPercent(progress, max),
+                        persist = !seekingDeviceVolume
+                    )
                 }
             }
 
@@ -968,14 +1074,14 @@ class MainActivity : AppCompatActivity() {
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 seekingDeviceVolume = false
-                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                val target = ((binding.deviceVolumeSeek.progress / 100f) * maxVol).roundToInt().coerceIn(0, maxVol)
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                val sysMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_SYSTEM).coerceAtLeast(1)
-                val sysTarget = ((binding.deviceVolumeSeek.progress / 100f) * sysMax).roundToInt().coerceIn(0, sysMax)
-                audioManager.setStreamVolume(AudioManager.STREAM_SYSTEM, sysTarget, 0)
+                val max = app.deviceVolume.state.value.maxIndex
+                app.deviceVolume.setLevel(
+                    DeviceVolumePolicy.indexForPercent(binding.deviceVolumeSeek.progress, max),
+                    persist = true
+                )
                 app.soundEngine.play(SwonalSoundEngine.Cue.COUNTDOWN_TICK)
-                syncDeviceVolumeSlider()
+                // Snap the bar to the stream step the level landed on.
+                renderDeviceVolume(app.deviceVolume.state.value)
             }
         })
         binding.musicVolumeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -998,6 +1104,7 @@ class MainActivity : AppCompatActivity() {
         // Tactile press-scale, opacity dip & haptic/click feedback on all interactive kiosk buttons
         PressFeedback.attach(
             binding.btnPartnerMode,
+            binding.btnAudioControls,
             binding.btnCompanionQr,
             binding.btnSwocial,
             binding.btnHistory,
@@ -1050,17 +1157,127 @@ class MainActivity : AppCompatActivity() {
             binding.btnMuteChimes,
             binding.btnMusicPicker,
             binding.btnSelectSpeaker,
-            binding.btnCallAgent
+            binding.btnCallAgent,
+            binding.btnDeviceMute
         )
     }
 
-    private fun syncDeviceVolumeSlider() {
-        if (seekingDeviceVolume || !::audioManager.isInitialized) return
-        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val pct = ((curVol.toFloat() / maxVol.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
-        binding.deviceVolumeSeek.progress = pct
-        binding.tvDeviceVolumePct.text = "$pct%"
+    /** Draws the DEVICE volume bar, percent and speaker icon from the controller's state. */
+    private fun renderDeviceVolume(state: DeviceVolumeState) {
+        if (!seekingDeviceVolume) {
+            val pct = state.effectivePercent
+            binding.deviceVolumeSeek.progress = pct
+            binding.tvDeviceVolumePct.text = "$pct%"
+        }
+        renderDeviceVolumeIcon(state.isSilent, currentPalette)
+    }
+
+    /** Crossed-out, muted-colour speaker while the Tonal is silent; the accent speaker otherwise. */
+    private fun renderDeviceVolumeIcon(silent: Boolean, p: SwonalPalette) {
+        if (deviceVolumeIconSilent != silent) {
+            deviceVolumeIconSilent = silent
+            binding.ivDeviceVolume.setImageResource(if (silent) R.drawable.ic_volume_x else R.drawable.ic_volume)
+            binding.btnDeviceMute.contentDescription = if (silent) "Unmute" else "Mute"
+        }
+        binding.ivDeviceVolume.setColorFilter(if (silent) p.textMuted else p.accentInk)
+    }
+
+    /**
+     * The speaker icon is 34dp tall. A TouchDelegate on the view holding the DEVICE row (musicDock, or the
+     * speaker-button popup while [AudioControlsPopup] has moved the row there) makes its touch area at
+     * least 48dp each way without moving anything. Rebuilt only when the row moves or a layout changes.
+     */
+    private fun installDeviceMuteTouchTarget() {
+        binding.btnDeviceMute.addOnLayoutChangeListener(deviceMuteTouchListener)
+        binding.deviceVolumeRow.addOnLayoutChangeListener(deviceMuteTouchListener)
+        // The popup moves the row to another window and back: follow it to its new holder.
+        binding.deviceVolumeRow.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = updateDeviceMuteTouchTarget()
+            override fun onViewDetachedFromWindow(v: View) = Unit
+        })
+        updateDeviceMuteTouchTarget()
+    }
+
+    private fun updateDeviceMuteTouchTarget() {
+        val button = binding.btnDeviceMute
+        val host = binding.deviceVolumeRow.parent as? ViewGroup
+        if (host !== deviceMuteTouchHost) {
+            // The row moved (dock to popup or back): no stale delegate left behind pointing at it.
+            deviceMuteTouchHost?.let { old ->
+                old.removeOnLayoutChangeListener(deviceMuteTouchListener)
+                if (deviceMuteTouchBounds != null) old.touchDelegate = null
+            }
+            deviceMuteTouchBounds = null
+            deviceMuteTouchHost = host
+            host?.addOnLayoutChangeListener(deviceMuteTouchListener)
+        }
+        if (host == null || !isDescendantOf(button, host) || button.width == 0 || button.height == 0 ||
+            host.width == 0 || host.height == 0
+        ) {
+            // Not laid out yet (its layout calls this again), or the row has no holder: no delegate.
+            if (host != null && deviceMuteTouchBounds != null) {
+                deviceMuteTouchBounds = null
+                host.touchDelegate = null
+            }
+            return
+        }
+        val rect = android.graphics.Rect(0, 0, button.width, button.height)
+        host.offsetDescendantRectToMyCoords(button, rect)
+        val bounds = TouchTargets.expandToMinimum(
+            left = rect.left,
+            top = rect.top,
+            right = rect.right,
+            bottom = rect.bottom,
+            minSizePx = (MIN_TOUCH_TARGET_DP * resources.displayMetrics.density).roundToInt(),
+            containerWidth = host.width,
+            containerHeight = host.height
+        )
+        if (bounds == deviceMuteTouchBounds) return
+        deviceMuteTouchBounds = bounds
+        rect.set(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        // Only while the icon is on screen: a GONE row isn't laid out again and keeps its old bounds, and an
+        // INVISIBLE one (or a hidden parent) keeps its space with nothing to see, so a tap on space where the
+        // icon was would otherwise toggle mute unseen.
+        host.touchDelegate = object : android.view.TouchDelegate(rect, button) {
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                if (button.isShown) return super.onTouchEvent(event)
+                // Hidden: deliver nothing, and the holder handles the tap as if there were no delegate. A
+                // gesture this delegate sent to the icon (hidden after its DOWN) gets a cancel instead, so it
+                // ends without a click; a cancel to an idle icon is harmless.
+                val cancel = MotionEvent.obtain(event)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                try {
+                    super.onTouchEvent(cancel)
+                } finally {
+                    cancel.recycle()
+                }
+                return false
+            }
+        }
+    }
+
+    /**
+     * Plays a cue the repository asked for. The safety cutout goes to the alarm stream while the music
+     * stream is silent (the speaker-icon mute, or a level of 0), so it is still heard; every other cue
+     * stays on the music stream and is silent with it. The beeps-only Sound Mute silences both routes.
+     */
+    private fun playRepositoryCue(cue: SwonalSoundEngine.Cue) {
+        val engine = app.soundEngine
+        if (app.deviceVolume.cueNeedsAlarmStream(cue)) {
+            if (!engine.muted) app.deviceVolume.ensureAlarmAudible()
+            engine.playOnAlarm(cue)
+        } else {
+            engine.play(cue)
+        }
+    }
+
+    private fun isDescendantOf(view: View, ancestor: View): Boolean {
+        var parent = view.parent
+        while (parent is View) {
+            if (parent === ancestor) return true
+            parent = parent.parent
+        }
+        return false
     }
 
     private fun observeStateFlows() {
@@ -1075,11 +1292,17 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                // 0a. DEVICE volume bar and speaker icon (own flow: never rendered from telemetry frames)
+                launch {
+                    app.deviceVolume.state.collect { renderDeviceVolume(it) }
+                }
+
                 // 1. High-Frequency 30Hz Telemetry Hot Path (Canvas + strictly diffed discrete labels)
                 launch {
                     repo.telemetryFlow.collect { frame ->
                         renderTelemetryHotPath(frame, repo.uiStateFlow.value)
                         val engagedNow = frame.weightEnabled || repo.isWeightCurrentlyEngaged()
+                        onWeightObserved(engagedNow)
                         if (engagedNow) {
                             profileMenu?.dismiss()
                             dismissWorkoutSummaryForWeight()
@@ -1098,6 +1321,7 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     repo.localDaemon.localTelemetry.collect { frame ->
                         val engagedNow = frame.weightEnabled || repo.isWeightCurrentlyEngaged()
+                        onWeightObserved(engagedNow)
                         if (engagedNow) {
                             profileMenu?.dismiss()
                             dismissWorkoutSummaryForWeight()
@@ -1109,6 +1333,15 @@ class MainActivity : AppCompatActivity() {
                             maybeShowPendingWorkoutSummary()
                         }
                         lastObservedWeightEngaged = engagedNow
+                    }
+                }
+
+                // 1a'. A server frame's "off" counts only once the repository has stamped it, after
+                // telemetryFlow published it (and a same frame after it doesn't emit): check a held
+                // layout or coach bar change again then, instead of waiting for a frame that differs.
+                launch {
+                    repo.serverFrameReconciledFlow.collect {
+                        onWeightObserved(repo.isWeightCurrentlyEngaged())
                     }
                 }
 
@@ -1142,7 +1375,10 @@ class MainActivity : AppCompatActivity() {
                 // lifter, exercise, workout or logged-set count changes; a newer lookup drops an older one.
                 launch {
                     LastTimeLine.texts(repo.localDb, repo.uiStateFlow, repo.setsLoggedFlow)
-                        .collect { text -> LastTimeLine.render(binding.tvLastTime, text) }
+                        .collect { text ->
+                            lastTimeText = text
+                            renderLastTime()
+                        }
                 }
 
                 // 1d. Live Heart Rate & Wearable status pill (filtered to active lifter)
@@ -1210,7 +1446,7 @@ class MainActivity : AppCompatActivity() {
                         when (effect) {
                             is KioskEffect.PlayCue -> {
                                 app.soundEngine.muted = repo.uiStateFlow.value.soundMuted
-                                app.soundEngine.play(effect.cue)
+                                playRepositoryCue(effect.cue)
                             }
                             is KioskEffect.ShowWorkoutSummary -> {
                                 // Queued, then shown at once if it can be. Locked: its own window would
@@ -1275,6 +1511,14 @@ class MainActivity : AppCompatActivity() {
                                 delay(AUTO_COMPLETE_REFRESH_MS)
                             }
                         }
+                }
+
+                // 5b. Strength Score on the active lifter's pill, between the name and the streak flame:
+                // read on IO when the lifter, logged-set count or exercise list changes. Report-only.
+                launch {
+                    val pills = binding.profilePillsContainer
+                    StrengthBadge.scores(pills, repo.localDb, repo.uiStateFlow, repo.setsLoggedFlow)
+                        .collect { shown -> StrengthBadge.show(pills, shown, currentPalette) }
                 }
 
                 // 6. Weekly streak flame on the active lifter's pill ("Try new History" only): read on IO
@@ -1430,7 +1674,9 @@ class MainActivity : AppCompatActivity() {
             binding.tvWeightCenterInfo.text = centerInfo
         }
 
-        val showTelemetry = ui.telemetryDisplayMode == TelemetryDisplayMode.ALWAYS
+        // Kiosk-wide VBT & Symmetry switch, then the lifter's layout (both halves hidden = no strip)
+        val showTelemetry = ui.telemetryDisplayMode == TelemetryDisplayMode.ALWAYS &&
+            (layoutShowsSymmetry || layoutShowsVelocity)
         val targetVis = if (showTelemetry) View.VISIBLE else View.GONE
         if (binding.telemetryStrip.visibility != targetVis) {
             binding.telemetryStrip.visibility = targetVis
@@ -1449,6 +1695,20 @@ class MainActivity : AppCompatActivity() {
             ui.experimentalModesEnabled
         )
         renderAutoCompleteCountdown(ui)
+        renderOverloadPillVisibility(ui, frame)
+    }
+
+    /**
+     * The "+N Ready" overload pill: shown only while the repository offers its hint against [frame]'s
+     * target ([SwonalRepository.overloadPillOffered]: never a "+5" that lowers the dial, nor on an AUTO
+     * step that Auto-Adjust handles), so it follows the dial; never while the lifter's layout hides the
+     * PR line it sits on ([WorkoutCard.PR_LINE]). Visibility only (its label is set with the hint, in
+     * [renderDiscreteUiState]); diffed and allocation-free for the 30 Hz hot path.
+     */
+    private fun renderOverloadPillVisibility(ui: KioskUiState, frame: TelemetryFrame) {
+        val offered = !shownLayout.isHidden(WorkoutCard.PR_LINE) && app.repository.overloadPillOffered(ui, frame)
+        val visibility = if (offered) View.VISIBLE else View.GONE
+        if (binding.overloadReadyPill.visibility != visibility) binding.overloadReadyPill.visibility = visibility
     }
 
     /**
@@ -1584,6 +1844,7 @@ class MainActivity : AppCompatActivity() {
         if (ui.authRequired) {
             profileMenu?.dismiss()
             prCelebration?.dismiss()
+            audioPopup?.dismiss()
             hideWorkoutSummaryForLock()
         } else {
             maybeShowPendingWorkoutSummary()
@@ -1604,6 +1865,9 @@ class MainActivity : AppCompatActivity() {
         val p = currentPalette
         val d = resources.displayMetrics.density
 
+        // 2b. The lifter's workout-screen layout (applied only while live telemetry confirms the weight off)
+        syncWorkoutLayout(ui, !telemetry.weightEnabled && app.repository.workoutScreenMayChange())
+
         // 3. Household Profile Pills
         val usersKey = ui.users.joinToString("|") { "${it.id}:${it.name}:${it.accentColor}" } +
             "::active=${ui.activeUser?.id}::dark=${p.isDark}"
@@ -1611,6 +1875,7 @@ class MainActivity : AppCompatActivity() {
             lastUsersKey = usersKey
             rebuildProfilePills(ui)
             StreakFlame.onPillsRebuilt(binding.profilePillsContainer, ui, currentPalette)
+            StrengthBadge.onPillsRebuilt(binding.profilePillsContainer, ui, currentPalette)
         }
 
         // 4. Partner Work-In Toggle (diffed to avoid per-second drawable reallocations)
@@ -1737,16 +2002,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         val overload = ui.overloadSuggestion
-        // On AUTO routine steps Auto-Adjust Weights already handles progression and the older +5 lb hint
-        // could contradict it. Everywhere else (Free Lift, fixed-weight steps) Auto-Adjust doesn't apply.
-        val autoAdjustHandles = ui.autoAdjustWeights && step?.autoWeight == true
-        if (overload != null && overload.ready && !autoAdjustHandles) {
-            binding.overloadReadyPill.visibility = View.VISIBLE
+        if (overload != null && overload.ready) {
             val bump = Units.formatCompactWeight(overload.recommendedBumpLb, ui.activeUnit)
             binding.tvOverloadReady.text = "+$bump ${ui.activeUnit} Ready"
-        } else {
-            binding.overloadReadyPill.visibility = View.GONE
         }
+        // Its visibility follows the dial: renderTelemetryHotPath (also re-run below)
 
         // 12. Set Control Deck
         if (step != null) {
@@ -1762,11 +2022,16 @@ class MainActivity : AppCompatActivity() {
         val nextStep = ui.nextStep
         // In Work-In the next set is the next partner's, so preview their attachment.
         val nextEx = ui.nextExercise?.let { ex -> ex.copy(accessory = ui.accessoryFor(ex, nextStep, ui.nextLifterId)) }
+        val upNextMode = shownLayout.modeOf(WorkoutCard.UP_NEXT)
+        binding.upNextCard.visibility = if (upNextMode == CardMode.HIDDEN) View.GONE else View.VISIBLE
         if (nextStep != null && nextEx != null) {
-            // The sides word goes in the heading: the one-line meta is cut off at the end.
-            binding.tvUpNextLabel.text = SidesLabel.upNextLabel(SidesLabel.sidesOf(nextEx))
-            binding.tvUpNextTitle.text = nextEx.name
-            binding.tvUpNextMeta.visibility = View.VISIBLE
+            val nextSides = SidesLabel.sidesOf(nextEx)
+            // The sides word goes in the heading: the one-line meta is cut off at the end. Compact shows
+            // the title line only (no heading), so the word goes at the start of that line instead.
+            binding.tvUpNextLabel.text = SidesLabel.upNextLabel(nextSides)
+            binding.tvUpNextTitle.text =
+                if (upNextMode == CardMode.COMPACT) SidesLabel.compactUpNextTitle(nextEx.name, nextSides) else nextEx.name
+            binding.tvUpNextMeta.visibility = if (upNextMode == CardMode.SHOWN) View.VISIBLE else View.GONE
             binding.tvUpNextMeta.text =
                 "${nextEx.accessory} • ${ArmPositionSets.targetCoords(nextEx)} • ${nextStep.targetReps} reps"
         } else {
@@ -1780,9 +2045,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         val coachCfg = ui.coachConfig
-        val showCoach = coachCfg != null &&
-            (coachCfg.provider != "local" || coachCfg.hasApiKey || !coachCfg.baseUrl.isNullOrBlank())
-        binding.inlineCoachRow.visibility = if (showCoach) View.VISIBLE else View.GONE
+        // A coach set up or removed mid-set shows or hides the bar once the weight is off (syncWorkoutLayout).
+        val showCoach = coachBarGate.applied
+        binding.inlineCoachRow.visibility =
+            if (showCoach && !shownLayout.isHidden(WorkoutCard.COACH)) View.VISIBLE else View.GONE
         if (showCoach) {
             binding.tvCoachPreview.text = ui.coachReply
                 ?: "Ask AI Coach (${coachCfg?.provider?.uppercase()}) about PRs, form, or say 'Add 5 lbs'..."
@@ -1790,8 +2056,10 @@ class MainActivity : AppCompatActivity() {
             if (act != null && act.label.isNotBlank()) {
                 binding.btnCoachSuggestedAction.visibility = View.VISIBLE
                 binding.btnCoachSuggestedAction.text = act.label
+                binding.btnCoachSuggestedAction.tag = act
             } else {
                 binding.btnCoachSuggestedAction.visibility = View.GONE
+                binding.btnCoachSuggestedAction.tag = null
             }
         }
 
@@ -1801,6 +2069,58 @@ class MainActivity : AppCompatActivity() {
         // 14. Re-sync telemetry & VBT-coupled highlights (cheap due to diff caches)
         renderTelemetryHotPath(telemetry, ui)
         renderVbtHotPath(app.repository.vbtFlow.value, ui)
+    }
+
+    /**
+     * Offers the lifter's layout to [layoutGate] and, if it changed, lays the optional cards out
+     * again. Only hides or shrinks optional cards ([WorkoutCard]). Also offers whether a coach is set
+     * up to [coachBarGate] (the bar itself is shown by the render). Returns true when either changed.
+     */
+    private fun syncWorkoutLayout(ui: KioskUiState, mayChange: Boolean): Boolean {
+        val coachChanged = coachBarGate.offer(ui.coachConfigured, weightEngaged = !mayChange)
+        if (!layoutGate.offer(ui.workoutLayout, weightEngaged = !mayChange)) return coachChanged
+        applyWorkoutLayout(layoutGate.applied)
+        return true
+    }
+
+    /**
+     * Per telemetry frame: closes the audio popup while the weight is on, applies a held layout (or
+     * coach bar change) once live telemetry confirms the weight off ([com.swonal.kiosk.net.SwonalRepository.workoutScreenMayChange]).
+     */
+    private fun onWeightObserved(engagedNow: Boolean) {
+        if (engagedNow) {
+            if (audioPopup?.isShowing == true) audioPopup?.dismiss()
+        } else if (layoutGate.pending != null || coachBarGate.pending != null) {
+            val repo = app.repository
+            if (!repo.workoutScreenMayChange()) return
+            val ui = repo.uiStateFlow.value
+            if (syncWorkoutLayout(ui, mayChange = true)) renderDiscreteUiState(ui, repo.telemetryFlow.value)
+        }
+    }
+
+    /** The parts of a layout that don't depend on other state; the rest is read by the render functions. */
+    private fun applyWorkoutLayout(layout: WorkoutLayout) {
+        audioPopup?.dismiss()
+        layoutShowsSymmetry = layout.isShown(WorkoutCard.SYMMETRY)
+        layoutShowsVelocity = layout.isShown(WorkoutCard.VELOCITY)
+        binding.symmetryColumn.visibility = if (layoutShowsSymmetry) View.VISIBLE else View.GONE
+        binding.velocityColumn.visibility = if (layoutShowsVelocity) View.VISIBLE else View.GONE
+        binding.telemetryDivider.visibility =
+            if (layoutShowsSymmetry && layoutShowsVelocity) View.VISIBLE else View.GONE
+        binding.tvUpNextLabel.visibility =
+            if (layout.modeOf(WorkoutCard.UP_NEXT) == CardMode.SHOWN) View.VISIBLE else View.GONE
+        binding.prBadgePill.visibility = if (layout.isHidden(WorkoutCard.PR_LINE)) View.GONE else View.VISIBLE
+        if (!layout.offersVoiceToggle && inlineVoiceActive) stopInlineVoiceControl()
+        renderLastTime()
+    }
+
+    /** The "Last time" line: gone when the lifter hid it, otherwise as [LastTimeLine.render] shows it. */
+    private fun renderLastTime() {
+        if (shownLayout.isHidden(WorkoutCard.LAST_TIME)) {
+            if (binding.tvLastTime.visibility != View.GONE) binding.tvLastTime.visibility = View.GONE
+        } else {
+            LastTimeLine.render(binding.tvLastTime, lastTimeText)
+        }
     }
 
     private fun updateStatusDotPulse(shouldPulse: Boolean) {
@@ -1821,12 +2141,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderMusicDock(ui: KioskUiState) {
-        binding.musicDock.visibility = View.VISIBLE
+        // The lifter's audio layout: the DEVICE volume + Voice row in the dock (today), behind a
+        // top-bar speaker button (popup), or hidden. The row shows with or without a music provider
+        // set up; a music error still shows in the dock.
+        val audioMode = shownLayout.modeOf(WorkoutCard.AUDIO)
+        val showAudioButton = audioMode == CardMode.BUTTON
+        binding.btnAudioControls.visibility = if (showAudioButton) View.VISIBLE else View.GONE
+        if (!showAudioButton) audioPopup?.dismiss()
+        val showRow = audioMode == CardMode.SHOWN
+        val hasError = ui.musicConfigured && !ui.musicError.isNullOrBlank()
+        binding.musicDock.visibility = if (showRow || hasError) View.VISIBLE else View.GONE
+        if (audioPopup?.isShowing != true) {
+            binding.deviceVolumeRow.visibility = if (showRow) View.VISIBLE else View.GONE
+        }
         if (!ui.musicConfigured) {
             binding.musicErrorRow.visibility = View.GONE
             binding.ivMuteChimes.setImageResource(if (ui.soundMuted) R.drawable.ic_volume_x else R.drawable.ic_activity)
             binding.ivMuteChimes.setColorFilter(if (ui.soundMuted) currentPalette.textMuted else currentPalette.accentInk)
-            syncDeviceVolumeSlider()
             return
         }
         val ms = ui.musicState
@@ -1885,7 +2216,6 @@ class MainActivity : AppCompatActivity() {
             binding.musicVolumeSeek.progress = vol
             binding.tvVolumePct.text = "$vol%"
         }
-        syncDeviceVolumeSlider()
 
         binding.ivMuteChimes.setImageResource(if (ui.soundMuted) R.drawable.ic_volume_x else R.drawable.ic_activity)
         binding.ivMuteChimes.setColorFilter(if (ui.soundMuted) currentPalette.textMuted else currentPalette.accentInk)
@@ -2249,6 +2579,7 @@ class MainActivity : AppCompatActivity() {
         binding.ivHistory.setColorFilter(p.accentInk)
         binding.btnQuickPrefs.background = p.elevatedPillDrawable(d, 12f)
         binding.ivQuickPrefs.setColorFilter(p.accentInk)
+        audioPopup?.dismiss()
 
         // Exercise Header
         binding.tvRoutinePill.background = p.accentPillDrawable(d, 99f, interactive = false)
@@ -2408,7 +2739,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvSpeakerChevron.setTextColor(p.accentInk)
 
         binding.deviceVolumePill.background = p.elevatedPillDrawable(d, 10f, interactive = false)
-        binding.ivDeviceVolume.setColorFilter(p.accentInk)
+        renderDeviceVolumeIcon(app.deviceVolume.state.value.isSilent, p)
         binding.tvDeviceVolLabel.setTextColor(p.textMuted)
         binding.tvDeviceVolumePct.setTextColor(p.textPrimary)
 
@@ -2571,6 +2902,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (stockHandoffInProgress) return
+        // Not during a Restart / Shut Down attempt (switchToStockMode() enforces it too).
+        if (com.swonal.kiosk.util.DevicePower.actionInProgress.get()) {
+            Toast.makeText(this, com.swonal.kiosk.util.StockTonalControl.POWER_ATTEMPT_RUNNING_MESSAGE, Toast.LENGTH_LONG).show()
+            return
+        }
         stockHandoffInProgress = true
         repo.setEngageBlockedForStockHandoff(true)
         lifecycleScope.launch {
@@ -2585,8 +2921,18 @@ class MainActivity : AppCompatActivity() {
                     return@launch
                 }
                 val confirmResult = repo.disableWeightAndConfirmOff()
-                if (confirmResult != com.swonal.kiosk.util.WeightOffConfirmation.Result.CONFIRMED_OFF ||
-                    repo.isWeightCurrentlyEngaged()
+                // With no daemon installed nothing can confirm the disengage (and nothing of ours drives
+                // the motor), so NO_RESPONSE then passes; an installed daemon that is quiet still stops here.
+                val daemon = if (confirmResult == com.swonal.kiosk.util.WeightOffConfirmation.Result.NO_RESPONSE) {
+                    repo.probeDaemonInstall()
+                } else {
+                    null
+                }
+                if (!com.swonal.kiosk.net.StockHandoffFallback.weightCheckAllowsHandoff(
+                        confirmResult,
+                        repo.isWeightCurrentlyEngaged(),
+                        daemon
+                    )
                 ) {
                     Toast.makeText(
                         applicationContext,
@@ -2624,22 +2970,66 @@ class MainActivity : AppCompatActivity() {
      * Restart / Shut Down from Quick Preferences. Kiosk engage requests are blocked and the
      * daemon's motor maintenance lock is held for the whole attempt (the lock also refuses handle
      * buttons and other clients that reach the daemon directly), and the device only goes down
-     * once fresh telemetry confirms weight is off. The daemon starts unlocked after boot.
+     * once fresh telemetry confirms weight is off. The daemon starts unlocked after boot. If the
+     * daemon doesn't answer the lock request at all while a live check shows it owns the motor,
+     * Restart goes ahead without that confirmation after a second tap, once the daemon has stayed
+     * silent past a supervised restart and unless the weight reads on; Shut Down is refused
+     * ([com.swonal.kiosk.util.PowerActionLockPolicy]).
      */
     private fun runPowerAction(action: com.swonal.kiosk.util.DevicePower.Action) {
         val power = com.swonal.kiosk.util.DevicePower
+        // A Restart waiting for its second tap (the daemon didn't answer): this tap answers it.
+        if (action == com.swonal.kiosk.util.DevicePower.Action.RESTART && power.restartConfirmation.answer()) return
+        // Before either branch: until startup has applied the restored state (the engage block and
+        // the lock keeper for a restored hold), no attempt starts, a retry included, so none sends
+        // a lock request ahead of it (MotorAdmission's startup gate).
+        com.swonal.kiosk.util.MotorAdmission.powerTapRefusal()?.let {
+            Toast.makeText(this, it, Toast.LENGTH_LONG).show()
+            return
+        }
         // Locked until reboot after an earlier attempt: the lock stays held, so retrying is safe.
         val retryWhileLocked = power.lockedUntilReboot.get()
+        // An earlier attempt is still running (e.g. a lock request or its release waiting on a
+        // daemon that doesn't answer): say so rather than drop the tap silently.
+        val showStillRunning = { power.showAttemptInProgress(this) }
         if (retryWhileLocked) {
             // Not while the first attempt is still running: it may yet fail quickly and release.
-            if (power.primaryInFlight.get()) return
-            if (!power.retryInFlight.compareAndSet(false, true)) return
+            if (power.primaryInFlight.get()) {
+                showStillRunning()
+                return
+            }
+            if (!power.retryInFlight.compareAndSet(false, true)) {
+                showStillRunning()
+                return
+            }
             if (power.primaryInFlight.get()) {
                 power.retryInFlight.set(false)
+                showStillRunning()
                 return
             }
         } else {
-            if (!power.actionInProgress.compareAndSet(false, true)) return
+            // One guard with the Stock Tonal toggle and hand-off: whichever starts first refuses
+            // the other (see MotorAdmission), before the maintenance lock is asked for.
+            when (com.swonal.kiosk.util.MotorAdmission.tryAdmitPowerAction()) {
+                null -> Unit
+                com.swonal.kiosk.util.MotorAdmission.Refusal.POWER_ATTEMPT_RUNNING -> {
+                    showStillRunning()
+                    return
+                }
+                com.swonal.kiosk.util.MotorAdmission.Refusal.OWNERSHIP_CHANGE_RUNNING -> {
+                    Toast.makeText(
+                        this,
+                        com.swonal.kiosk.util.MotorAdmission.powerRefusedForOwnershipChange(action.failureVerb),
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return
+                }
+                // The startup restore (off the main thread) hasn't finished yet.
+                com.swonal.kiosk.util.MotorAdmission.Refusal.POWER_STATE_NOT_RESTORED -> {
+                    Toast.makeText(this, com.swonal.kiosk.util.POWER_ACTION_NOT_RESTORED_MESSAGE, Toast.LENGTH_LONG).show()
+                    return
+                }
+            }
             power.primaryInFlight.set(true)
             // The update owns the maintenance lock while it installs; releasing it here would drop
             // that lock. Checked after claiming actionInProgress (the update checks it the other
@@ -2653,66 +3043,182 @@ class MainActivity : AppCompatActivity() {
         }
         val ctx = applicationContext
         val repo = app.repository
+        // The generation first: a change saved after it refuses the attempt right before the command.
+        val endpointGeneration = com.swonal.kiosk.util.DaemonEndpoint.generation()
         val daemonUrl = app.prefs.localDaemonUrl
         // No expiry while confirming weight is off (that has its own timeout).
         repo.holdEngageBlockForPowerAction()
         // Not lifecycleScope: recreating the activity must not cancel the attempt mid-way.
         power.scope.launch {
             var lockAttempted = false
-            // Once the command may still take the device down, nothing is released.
-            var lockedUntilReboot = retryWhileLocked
+            // The pending-power record: no dispatch without a saved DISPATCH_POSSIBLE record, a retry
+            // included. Once the command may still take the device down, a record write failed, or a
+            // rollback couldn't clear the record, nothing is released (record.lockedUntilReboot).
+            val record = com.swonal.kiosk.util.PowerActionLockPolicy.AttemptRecord(
+                retryWhileLocked = retryWhileLocked,
+                // Awaited, off the main thread.
+                write = { phase ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { power.markLockedUntilReboot(ctx, phase) }
+                },
+                clear = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { power.clearLockedUntilReboot(ctx) } }
+            )
+            // Acquisitions this attempt abandons (timed out, may still land at the daemon later).
+            val lockChannelMark = com.swonal.kiosk.net.AppUpdateManager.maintenanceLockChannel.mark()
             try {
-                if (retryWhileLocked) {
-                    // The daemon holds its lock in memory only, so a daemon restart drops it. Take it
-                    // again (it's idempotent) before issuing another command; stay locked if that fails.
-                    if (!com.swonal.kiosk.net.AppUpdateManager.setDaemonMaintenanceLock(daemonUrl, locked = true)) {
-                        showPowerActionNotConfirmedOff(ctx, action, com.swonal.kiosk.util.WeightOffConfirmation.Result.NO_RESPONSE)
-                        return@launch
-                    }
-                } else {
+                // On a retry the daemon holds its lock in memory only, so a daemon restart drops it:
+                // it is requested again below (it's idempotent); stay locked whatever the answer.
+                if (!retryWhileLocked) {
                     // A late startup release must not clear the lock taken below.
                     startupLockReleaseJob?.join()
                     // Daemon-enforced: disengages and refuses every engage path until released or
                     // reboot. Attempted counts too: the daemon may have applied it even if the
                     // response was lost.
                     lockAttempted = true
-                    if (!com.swonal.kiosk.net.AppUpdateManager.setDaemonMaintenanceLock(daemonUrl, locked = true)) {
+                }
+                // An answered lock request confirms off as usual. No answer at all, while Swonal owns
+                // the motor (checked live, as root): Restart asks for a second tap, then goes ahead
+                // without confirming off once the daemon has stayed silent for longer than a
+                // supervised restart (refused while the weight reads on); Shut Down stays refused.
+                var weightOnShown = false
+                // Any frame reading the weight on from here, from either telemetry source, counts
+                // even if it is off again by the next reading, where the daemon never answered (so
+                // it disengaged nothing that could explain a weight-on frame). On the confirm-off
+                // path frames count from the point the weight was confirmed off.
+                val weightOnMark = repo.weightOnMark()
+                val lockOutcome = com.swonal.kiosk.util.PowerActionLockPolicy.resolveLock(
+                    action = action,
+                    // On a retry while locked the keeper is running: it stops first, so every lock
+                    // reply during the attempt is the attempt's own (an error refuses). The
+                    // attempt's own requests ask for the lock meanwhile; the keeper restarts below.
+                    stopKeeper = { power.stopLockKeeper() },
+                    requestLock = { com.swonal.kiosk.net.AppUpdateManager.requestDaemonMaintenanceLock(daemonUrl, locked = true) },
+                    swonalOwnsMotor = { power.swonalOwnsMotorNow(daemonUrl) },
+                    weightReportedOn = { repo.isWeightCurrentlyEngaged() || repo.weightOnFrameSince(weightOnMark) },
+                    ownershipUncertain = { com.swonal.kiosk.util.StockTonalControl.ownershipUncertainty.isUncertain() },
+                    confirmation = power.restartConfirmation,
+                    nowMs = { android.os.SystemClock.elapsedRealtime() },
+                    // The engage block (and any lock the daemon did apply) stays held meanwhile.
+                    onAskToConfirmRestart = {
+                        Toast.makeText(ctx, com.swonal.kiosk.util.PowerActionLockPolicy.RESTART_UNANSWERED_MESSAGE, Toast.LENGTH_LONG).show()
+                    },
+                    onRestartConfirmed = {
+                        Toast.makeText(ctx, com.swonal.kiosk.util.PowerActionLockPolicy.RESTART_CONFIRMED_MESSAGE, Toast.LENGTH_LONG).show()
+                    },
+                    // At once: a hung daemon can hold the requests still out for seconds.
+                    onWeightReadOnAfterTap = {
+                        weightOnShown = true
+                        Toast.makeText(ctx, com.swonal.kiosk.util.PowerActionLockPolicy.RESTART_WEIGHT_ON_MESSAGE, Toast.LENGTH_LONG).show()
+                    }
+                )
+                val confirmOff = when (lockOutcome) {
+                    com.swonal.kiosk.util.PowerActionLockPolicy.Outcome.CONFIRM_OFF -> true
+                    com.swonal.kiosk.util.PowerActionLockPolicy.Outcome.RESTART_WITHOUT_CONFIRMATION -> false
+                    com.swonal.kiosk.util.PowerActionLockPolicy.Outcome.REFUSE -> {
                         showPowerActionNotConfirmedOff(ctx, action, com.swonal.kiosk.util.WeightOffConfirmation.Result.NO_RESPONSE)
                         return@launch
                     }
+                    com.swonal.kiosk.util.PowerActionLockPolicy.Outcome.REFUSE_SHUT_DOWN_UNANSWERED -> {
+                        Toast.makeText(ctx, com.swonal.kiosk.util.PowerActionLockPolicy.SHUT_DOWN_UNANSWERED_MESSAGE, Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    com.swonal.kiosk.util.PowerActionLockPolicy.Outcome.REFUSE_OWNERSHIP_UNCERTAIN -> {
+                        Toast.makeText(ctx, com.swonal.kiosk.util.StockTonalControl.OWNERSHIP_UNCERTAIN_MESSAGE, Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    com.swonal.kiosk.util.PowerActionLockPolicy.Outcome.REFUSE_RESTART_WEIGHT_ON -> {
+                        if (!weightOnShown) {
+                            Toast.makeText(ctx, com.swonal.kiosk.util.PowerActionLockPolicy.RESTART_WEIGHT_ON_MESSAGE, Toast.LENGTH_LONG).show()
+                        }
+                        return@launch
+                    }
+                    com.swonal.kiosk.util.PowerActionLockPolicy.Outcome.RESTART_NOT_CONFIRMED -> {
+                        Toast.makeText(ctx, com.swonal.kiosk.util.PowerActionLockPolicy.RESTART_NOT_CONFIRMED_MESSAGE, Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
                 }
-                val confirmation = repo.disableWeightAndConfirmOff()
-                if (confirmation != com.swonal.kiosk.util.WeightOffConfirmation.Result.CONFIRMED_OFF) {
-                    showPowerActionNotConfirmedOff(ctx, action, confirmation)
-                    return@launch
+                var startedMs = 0L
+                var res: com.swonal.kiosk.util.RootShell.CommandResult? = null
+                val untilCommand = com.swonal.kiosk.util.PowerActionLockPolicy.untilCommand(
+                    startWithConfirmOff = confirmOff,
+                    // The attempt owns the lock channel from here: the keeper stops, open lock
+                    // connections close, and only this attempt's own requests go out.
+                    stopKeeper = { power.stopLockKeeper() },
+                    takeChannel = { com.swonal.kiosk.net.AppUpdateManager.takeMaintenanceLockChannel() },
+                    requestLock = { owner -> owner.request(daemonUrl, locked = true) },
+                    // With the telemetry mark at the reading that confirmed it: the veto starts there.
+                    confirmOff = { repo.disableWeightAndConfirmOffMarked() },
+                    // The separate server app can reach the daemon directly: read it again each time.
+                    weightEngagedNow = { repo.isWeightCurrentlyEngaged() },
+                    weightOnFrameSince = { mark -> repo.weightOnFrameSince(mark) },
+                    attemptWeightMark = weightOnMark,
+                    ownershipUncertain = { com.swonal.kiosk.util.StockTonalControl.ownershipUncertainty.isUncertain() },
+                    // Diagnostics saved another daemon URL since the tap: every check above used the old one.
+                    endpointChanged = { com.swonal.kiosk.util.DaemonEndpoint.generation() != endpointGeneration },
+                    // From here the command may take the device down even if we stop waiting for it
+                    // (a timed-out su client doesn't stop it: Magisk runs it in a shell of its own).
+                    // Record that first.
+                    prepare = { record.prepare() },
+                    // Immediately before the command: from here it may be running, so a later kiosk
+                    // process in this boot must keep the motor locked. Not saved: refused, on every path.
+                    recordDispatch = { record.recordDispatch() },
+                    // Nothing was sent: the lock is released below only once the record is gone from
+                    // the disk, and never after a failed record write or on a retry.
+                    undo = { record.undo() },
+                    dispatch = {
+                        record.dispatched()
+                        // While the command runs, the attempt re-asserts the lock through its own
+                        // ownership of the lock channel (untilCommand); the keeper restarts once it
+                        // lets go (finally, below).
+                        // Taps meanwhile must not queue "still running" toasts ahead of this one.
+                        power.cancelAttemptInProgressToast()
+                        Toast.makeText(ctx, action.progressMessage, Toast.LENGTH_LONG).show()
+                        startedMs = android.os.SystemClock.elapsedRealtime()
+                        res = power.perform(action)
+                    }
+                )
+                when (untilCommand) {
+                    com.swonal.kiosk.util.PowerActionLockPolicy.UntilCommand.Dispatched -> Unit
+                    is com.swonal.kiosk.util.PowerActionLockPolicy.UntilCommand.NotConfirmedOff -> {
+                        showPowerActionNotConfirmedOff(ctx, action, untilCommand.result)
+                        return@launch
+                    }
+                    is com.swonal.kiosk.util.PowerActionLockPolicy.UntilCommand.Refused -> {
+                        when (untilCommand.reason) {
+                            com.swonal.kiosk.util.PowerActionLockPolicy.BeforeCommand.REFUSE_OWNERSHIP_UNCERTAIN ->
+                                Toast.makeText(ctx, com.swonal.kiosk.util.StockTonalControl.OWNERSHIP_UNCERTAIN_MESSAGE, Toast.LENGTH_LONG).show()
+                            // Nothing was sent; the lock is held until reboot (failing storage).
+                            com.swonal.kiosk.util.PowerActionLockPolicy.BeforeCommand.REFUSE_RECORD_NOT_SAVED ->
+                                Toast.makeText(ctx, com.swonal.kiosk.util.PowerActionLockPolicy.recordNotSavedMessage(action), Toast.LENGTH_LONG).show()
+                            com.swonal.kiosk.util.PowerActionLockPolicy.BeforeCommand.REFUSE_LOCK_NOT_CONFIRMED ->
+                                Toast.makeText(ctx, com.swonal.kiosk.util.PowerActionLockPolicy.lockNotConfirmedMessage(action), Toast.LENGTH_LONG).show()
+                            com.swonal.kiosk.util.PowerActionLockPolicy.BeforeCommand.REFUSE_ENDPOINT_CHANGED ->
+                                Toast.makeText(ctx, com.swonal.kiosk.util.PowerActionLockPolicy.endpointChangedMessage(action), Toast.LENGTH_LONG).show()
+                            com.swonal.kiosk.util.PowerActionLockPolicy.BeforeCommand.REFUSE_WEIGHT_ON ->
+                                if (untilCommand.confirmedOff) {
+                                    showPowerActionNotConfirmedOff(ctx, action, com.swonal.kiosk.util.WeightOffConfirmation.Result.STILL_ENGAGED)
+                                } else {
+                                    Toast.makeText(ctx, com.swonal.kiosk.util.PowerActionLockPolicy.RESTART_WEIGHT_ON_MESSAGE, Toast.LENGTH_LONG).show()
+                                }
+                            else -> showPowerActionNotConfirmedOff(ctx, action, com.swonal.kiosk.util.WeightOffConfirmation.Result.NO_RESPONSE)
+                        }
+                        return@launch
+                    }
                 }
-                // Last check right before going down: the separate server app can reach the daemon directly.
-                if (repo.isWeightCurrentlyEngaged()) {
-                    showPowerActionNotConfirmedOff(ctx, action, com.swonal.kiosk.util.WeightOffConfirmation.Result.STILL_ENGAGED)
-                    return@launch
-                }
-                Toast.makeText(ctx, action.progressMessage, Toast.LENGTH_LONG).show()
-                // From here the command may take the device down even if we stop waiting for it (a
-                // timed-out su client doesn't stop it: Magisk runs it in a shell of its own). Record
-                // that first, synchronously, so even a crash mid-command keeps the motor locked.
-                lockedUntilReboot = true
-                power.markLockedUntilReboot(ctx)
-                power.keepLockedUntilReboot(daemonUrl)
-                val startedMs = android.os.SystemClock.elapsedRealtime()
-                val res = power.perform(action)
                 // Only a real non-zero exit (or su not starting at all) proves nothing is pending; if
                 // the outcome couldn't be read, the command may still be running.
-                val quickFailure = res != null && !res.isSuccess &&
-                    res.exitCode != com.swonal.kiosk.util.RootShell.OUTCOME_UNKNOWN &&
+                val result = res
+                val quickFailure = result != null && !result.isSuccess &&
+                    result.exitCode != com.swonal.kiosk.util.RootShell.OUTCOME_UNKNOWN &&
                     android.os.SystemClock.elapsedRealtime() - startedMs < power.QUICK_FAILURE_MS
                 if (quickFailure && !retryWhileLocked) {
                     // su refused or the command was rejected outright: nothing is pending. Stop the
-                    // lock keeper (and wait for its in-flight request) before releasing below.
-                    power.clearLockedUntilReboot(ctx)
+                    // lock keeper (and wait for its in-flight request) before releasing below, once
+                    // the record is gone from the disk; otherwise keep holding until reboot.
                     power.stopLockKeeper()
-                    lockedUntilReboot = false
-                    val reason = res!!.stderr.ifBlank { "root access denied" }
-                    Toast.makeText(ctx, "Couldn't ${action.failureVerb}: $reason", Toast.LENGTH_LONG).show()
+                    val reason = result!!.stderr.ifBlank { "root access denied" }
+                    if (record.rollBack()) {
+                        Toast.makeText(ctx, "Couldn't ${action.failureVerb}: $reason", Toast.LENGTH_LONG).show()
+                    }
                 } else {
                     // Timed out, failed late, returned while still up, or a retry (an earlier command
                     // may still be pending): keep the motor locked until a reboot.
@@ -2724,25 +3230,38 @@ class MainActivity : AppCompatActivity() {
                 }
             } finally {
                 if (retryWhileLocked) power.retryInFlight.set(false) else power.primaryInFlight.set(false)
-                if (lockedUntilReboot) {
-                    // Keep the daemon lock, the engage block and actionInProgress until reboot.
+                if (record.recordNotCleared) {
+                    android.util.Log.e("SwonalPower", "Couldn't clear the pending-power record after a rollback; holding the motor lock until reboot")
+                    Toast.makeText(ctx, power.RECORD_NOT_CLEARED_MESSAGE, Toast.LENGTH_LONG).show()
+                }
+                if (record.lockedUntilReboot) {
+                    // Keep the daemon lock (the keeper re-asserts it; it was stopped while the attempt
+                    // owned the lock channel), the engage block and actionInProgress until reboot.
+                    power.keepLockedUntilReboot(daemonUrl)
                     repo.holdEngageBlockForPowerAction()
                     return@launch
                 }
                 // Aborted before the command, or the command failed quickly: engaging is allowed again.
-                if (lockAttempted) {
-                    val released = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                val channel = com.swonal.kiosk.net.AppUpdateManager.maintenanceLockChannel
+                val released = if (lockAttempted) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                         releaseDaemonLockAfterPowerAction(daemonUrl)
                     }
-                    // Warn after any attempt: the daemon may have applied the lock even if its
-                    // response was lost.
-                    if (!released) {
-                        Toast.makeText(
-                            ctx,
-                            "Couldn't confirm the motor lock was released, so weight may not engage until Tonal restarts.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
+                } else {
+                    true
+                }
+                // Warn after any attempt: the daemon may have applied the lock even if its response
+                // was lost, or may still apply an acquisition this attempt abandoned, even after the
+                // release (it can't retire a stale one until the D1 follow-up). Also warn, release
+                // attempted or not, while any abandoned acquisition is newer than the last release
+                // the daemon acknowledged: it can still land now that the lifter may lift again.
+                val abandonedHere = lockAttempted && channel.acquisitionAbandonedSince(lockChannelMark)
+                if (!released || abandonedHere || channel.abandonedAcquisitionUnreleased()) {
+                    Toast.makeText(
+                        ctx,
+                        "Couldn't confirm the motor lock was released, so weight may not engage until Tonal restarts.",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
                 repo.clearPowerActionEngageBlock()
                 power.actionInProgress.set(false)
@@ -2839,6 +3358,8 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val SUMMARY_TAG = "summary"
+        /** Smallest touch area for a control on the wall screen (AGENTS.md: >= 48dp). */
+        const val MIN_TOUCH_TARGET_DP = 48f
         const val STATE_PENDING_SUMMARY = "pr13.pendingSummary"
         const val STATE_SHOWN_SUMMARY = "pr13.shownSummary"
         const val COMPLETE_SET_LABEL = "Complete & Log Set"

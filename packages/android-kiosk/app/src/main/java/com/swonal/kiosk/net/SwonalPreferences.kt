@@ -158,7 +158,15 @@ class SwonalPreferences(context: Context) {
             prefs.getString(KEY_DAEMON_URL, DEFAULT_DAEMON_URL) ?: DEFAULT_DAEMON_URL
         )
         set(value) {
-            prefs.edit().putString(KEY_DAEMON_URL, normalizeLoopbackDaemonUrl(value)).apply()
+            val normalized = normalizeLoopbackDaemonUrl(value)
+            // One writer at a time, so the comparison and the save can't interleave with another.
+            synchronized(com.swonal.kiosk.util.DaemonEndpoint) {
+                val changed = normalized != localDaemonUrl
+                prefs.edit().putString(KEY_DAEMON_URL, normalized).apply()
+                // After the save: a Restart / Shut Down that reads the generation after this uses the
+                // new value throughout; one that read it before refuses (see DaemonEndpoint).
+                if (changed) com.swonal.kiosk.util.DaemonEndpoint.endpointChanged()
+            }
         }
 
     var apiToken: String?
@@ -208,6 +216,31 @@ class SwonalPreferences(context: Context) {
         set(value) {
             prefs.edit().putBoolean(KEY_SOUND_MUTED, value).apply()
         }
+
+    /**
+     * The Tonal's DEVICE volume as the lifter set it, a `STREAM_MUSIC` index; -1 until the first start
+     * saved one. Written through [saveDeviceVolume] by `DeviceVolumeController`, which puts it back
+     * whenever Swonal starts or returns to the screen.
+     */
+    val deviceVolumeIndex: Int
+        get() = prefs.getInt(KEY_DEVICE_VOLUME_INDEX, -1)
+
+    /** The last DEVICE volume index above 0 (what unmuting a level of 0 goes back to); -1 = none yet. */
+    val deviceVolumeLastAudibleIndex: Int
+        get() = prefs.getInt(KEY_DEVICE_VOLUME_LAST_AUDIBLE_INDEX, -1)
+
+    /** The speaker icon's mute: DEVICE volume held at 0 until the lifter taps it again. */
+    val deviceVolumeMuted: Boolean
+        get() = prefs.getBoolean(KEY_DEVICE_VOLUME_MUTED, false)
+
+    /** Saves the three DEVICE volume values together, so a restart never sees half of a change. */
+    fun saveDeviceVolume(index: Int, lastAudibleIndex: Int, muted: Boolean) {
+        prefs.edit()
+            .putInt(KEY_DEVICE_VOLUME_INDEX, index)
+            .putInt(KEY_DEVICE_VOLUME_LAST_AUDIBLE_INDEX, lastAudibleIndex)
+            .putBoolean(KEY_DEVICE_VOLUME_MUTED, muted)
+            .apply()
+    }
 
     /** The Workout Library's routine sort, remembered on this device (default Newest). */
     var routineSort: RoutineSort
@@ -348,6 +381,22 @@ class SwonalPreferences(context: Context) {
             prefs.edit().putString(KEY_CACHED_EXERCISES, value).apply()
         }
 
+    /**
+     * Each lifter's workout-screen layout ([com.swonal.kiosk.model.WorkoutLayoutCodec] JSON) by user id.
+     * Kept on this kiosk only (not synced). Read once at start-up.
+     */
+    fun workoutLayoutJsonByUser(): Map<String, String> =
+        prefs.all.mapNotNull { (key, value) ->
+            val userId = key.removePrefix(KEY_WORKOUT_LAYOUT_PREFIX)
+            if (key.startsWith(KEY_WORKOUT_LAYOUT_PREFIX) && userId.isNotEmpty() && value is String) userId to value else null
+        }.toMap()
+
+    /** Saves a lifter's layout JSON; null (today's layout) removes the entry. */
+    fun setWorkoutLayoutJson(userId: String, json: String?) {
+        val key = KEY_WORKOUT_LAYOUT_PREFIX + userId
+        prefs.edit().apply { if (json == null) remove(key) else putString(key, json) }.apply()
+    }
+
     fun clearCredentials() {
         prefs.edit()
             .remove(KEY_API_TOKEN)
@@ -429,6 +478,15 @@ class SwonalPreferences(context: Context) {
         String(cipher.doFinal(ct), Charsets.UTF_8)
     }
 
+    // --- Auto-Adjust "First Set Only" (per profile, kiosk-only, Off by default) ---
+
+    fun isAutoAdjustFirstSetOnly(userId: String): Boolean =
+        prefs.getBoolean("$KEY_AUTO_ADJUST_FIRST_SET_ONLY_PREFIX$userId", false)
+
+    fun setAutoAdjustFirstSetOnly(userId: String, enabled: Boolean) {
+        prefs.edit().putBoolean("$KEY_AUTO_ADJUST_FIRST_SET_ONLY_PREFIX$userId", enabled).apply()
+    }
+
     // --- Heart Rate Preferences (per profile + workout checkpoint) ---
 
     var heartRateDraft: String?
@@ -495,6 +553,9 @@ class SwonalPreferences(context: Context) {
         private const val KEY_AUTH_ENABLED = "last_known_auth_enabled"
         private const val KEY_TELEMETRY_MODE = "telemetry_display_mode"
         private const val KEY_SOUND_MUTED = "sound_muted"
+        private const val KEY_DEVICE_VOLUME_INDEX = "device_volume_index"
+        private const val KEY_DEVICE_VOLUME_LAST_AUDIBLE_INDEX = "device_volume_last_audible_index"
+        private const val KEY_DEVICE_VOLUME_MUTED = "device_volume_muted"
         private const val KEY_ROUTINE_SORT = "routine_sort"
         private const val KEY_DEV_MODE = "developer_mode"
         private const val KEY_CACHED_USERS = "cached_users_json"
@@ -512,12 +573,14 @@ class SwonalPreferences(context: Context) {
         private const val KEY_BOOT_MOTOR_NOTICE_DISMISSED = "boot_motor_notice_dismissed"
         private const val KEY_SAFETY_DISCLAIMER_VERSION = "safety_disclaimer_accepted_version"
         private const val KEY_HEART_RATE_DRAFT = "heart_rate_draft_json"
+        private const val KEY_AUTO_ADJUST_FIRST_SET_ONLY_PREFIX = "auto_adjust_first_set_only:"
         private const val KEY_HR_MAX_PREFIX = "hr_max_"
         private const val KEY_HR_ZONES_PREFIX = "hr_zones_"
         private const val KEY_HR_SENSOR_ADDR_PREFIX = "hr_sensor_addr_"
         private const val KEY_HR_SENSOR_NAME_PREFIX = "hr_sensor_name_"
         private const val KEY_EXPERIMENTAL_MODES_ENABLED = "experimental_modes_enabled"
         private const val KEY_EXPERIMENTAL_MODES_SYNC_PENDING = "experimental_modes_sync_pending"
+        private const val KEY_WORKOUT_LAYOUT_PREFIX = "workout_screen_prefs_"
 
         fun normalizeBaseUrl(raw: String, fallback: String = DEFAULT_SERVER_URL): String {
             val trimmed = raw.trim().removeSuffix("/")
