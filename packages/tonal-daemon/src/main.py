@@ -398,6 +398,9 @@ async def get_health():
         "composite_modes": True,
         # Answers a flagged set_weight / set_accessory with load_applied once it went to the motor.
         "load_acks": True,
+        # Latest motor board thermal sample per location (0x1018: temperatures, fan duty and rpm,
+        # read only), each with its age in seconds; null until the board sends one.
+        "thermal": motor.get_thermal_status(),
     }
 
 
