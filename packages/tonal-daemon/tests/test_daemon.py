@@ -7108,9 +7108,11 @@ async def test_held_press_stays_possibly_on_without_fresh_telemetry_after_its_wr
 @pytest.mark.asyncio
 async def test_held_press_confirms_again_after_a_weight_off_sent_meanwhile(monkeypatch, tmp_path):
     """A WEIGHT OFF goes past the lock while the held press confirms, and its write is still in
-    flight when that confirmation finishes; the board then latches on again and that write
-    doesn't turn it off. The press waits for the write and confirms again from samples received
-    after it, so it ends in FAULT with the weight possibly on, not IDLE_WEIGHT_OFF."""
+    flight when the press's own write has landed and the board reads off; the board then latches
+    on again and that write doesn't turn it off. The press doesn't report off on its own write's
+    samples: the newer write supersedes that confirmation, and the press waits for the write and
+    confirms again from samples received after it, so it ends in FAULT with the weight possibly
+    on, not IDLE_WEIGHT_OFF."""
     log: list = []
     bridge, first, _gate = _link_bridge_with_reconnect(monkeypatch, tmp_path, log)
     await bridge.initialize()
@@ -7154,10 +7156,11 @@ async def test_held_press_confirms_again_after_a_weight_off_sent_meanwhile(monke
         weight_off = asyncio.ensure_future(bridge.disable_resistance())  # past the lock
         assert await _wait_for(started[1].is_set)
         gates[0].set()  # the press's write lands: the board reports off
-        assert await _wait_for(lambda: len(confirmations) == 1)  # its first confirmation
+        assert await _wait_for(lambda: first.telemetry.device_enabled is False)
         await asyncio.sleep(0.5)  # longer than a confirmation takes while the latch reads off
         assert not press.done()
-        assert len(confirmations) == 1  # it waits for the WEIGHT OFF's write before the next
+        # Nothing confirmed yet: the WEIGHT OFF's write is the latest, and the press waits for it.
+        assert confirmations == []
         first._new_sample(device_enabled=True)  # the board latched on again
         gates[1].set()
         await asyncio.wait_for(weight_off, 3.0)
@@ -7169,6 +7172,84 @@ async def test_held_press_confirms_again_after_a_weight_off_sent_meanwhile(monke
         for gate in gates:
             gate.set()
         await _finish_task(weight_off)
+        await _finish_task(press)
+        await _stop_loop(bridge)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("more_presses", [1, 2])
+@pytest.mark.parametrize("latch", ["turns_off", "stays_on"])
+async def test_a_press_while_a_held_press_confirms_joins_its_confirmation(
+    monkeypatch, tmp_path, more_presses, latch
+):
+    """Button mashing on a held step: the next press (or two) comes while the first refused
+    press is still confirming its disengage. The board latches each press on by itself, so the
+    first confirmation sees the latch on again, and the press goes out as a WEIGHT OFF past the
+    lock (the weight reads possibly on meanwhile). That WEIGHT OFF's write is the latest: the
+    first press confirms from samples after it, instead of failing on its own write's window
+    (which ran out while the board read the new press's latch). If the board turns off, the
+    press ends in IDLE_WEIGHT_OFF with the weight off, not in FAULT; if the latch stays on, it
+    still ends in FAULT with the weight possibly on."""
+    log: list = []
+    bridge, first, _gate = _link_bridge_with_reconnect(monkeypatch, tmp_path, log)
+    broadcasts = _capture_broadcasts(monkeypatch, bridge)
+    await bridge.initialize()
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)  # only the refusal acts
+    monkeypatch.setattr(motor_bridge_mod, "LINK_DISENGAGE_CONFIRM_SEC", 0.6)  # after bring-up
+    real_disable = first.disable_resistance
+    second_write = threading.Event()
+    release = threading.Event()
+    calls: list = []
+
+    def disable():
+        calls.append("disable_resistance")
+        if len(calls) == 2:  # the next press's WEIGHT OFF: lands once released
+            second_write.set()
+            release.wait(5.0)
+        real_disable()
+
+    first.disable_resistance = disable
+    press = None
+    later: list = []
+    try:
+        bridge.set_button_engage_hold(True)
+        writes_before = len(log)
+        first._new_sample(device_enabled=True)  # the board latched button 2 on by itself
+        (relayed,) = _bar_button_press(bridge, button_byte=0x11)
+        press = asyncio.ensure_future(daemon_main.handle_ble_event(relayed))
+        assert await _wait_for(lambda: len(_motor_writes(log, "old", writes_before)) == 1)
+        assert not press.done()  # still confirming its disengage
+        for _ in range(more_presses):
+            first._new_sample(device_enabled=True)  # the board latches this press on too
+            (relayed,) = _bar_button_press(bridge, button_byte=0x11)
+            later.append(asyncio.ensure_future(daemon_main.handle_ble_event(relayed)))
+            assert await _wait_for(second_write.is_set)
+        assert bridge.state == "FAULT"
+        assert bridge.weight_enabled is True  # possibly on while it confirms
+        # Longer than the first write's own confirmation window: the board reads the latch on
+        # (the new press's) until the WEIGHT OFF's write lands.
+        await asyncio.sleep(0.8)
+        assert not press.done()
+        if latch == "stays_on":
+            first.disable_takes_effect = False  # the board ignores the WEIGHT OFF too
+        release.set()
+        await asyncio.wait_for(asyncio.gather(press, *later), 3.0)  # the refusal is broadcast
+        # One write per press: the third press shares the follow-up write (_held_press_off_to_join).
+        assert _motor_writes(log, "old", writes_before) == ["disable_resistance"] * (1 + more_presses)
+        if latch == "turns_off":
+            assert bridge.state == "IDLE_WEIGHT_OFF"
+            assert bridge.weight_enabled is False
+            assert bridge._board_disengage_confirmed()
+        else:
+            assert bridge.state == "FAULT"
+            assert bridge.weight_enabled is True
+        reasons = [b.get("reason") for b in broadcasts if b["type"] == "safety_event"]
+        assert reasons == ["STEP_LOAD_PENDING"]  # the later presses were WEIGHT OFFs
+        assert [b["type"] for b in broadcasts].count("handle_event") == 1 + more_presses
+    finally:
+        release.set()
+        for task in later:
+            await _finish_task(task)
         await _finish_task(press)
         await _stop_loop(bridge)
 
@@ -7349,6 +7430,60 @@ async def test_failsafe_stop_parked_before_a_held_press_goes_past_it(monkeypatch
         if held:
             bridge._cmd_lock.release()
         await _finish_task(failsafe)
+        await _finish_task(press)
+        await _stop_loop(bridge)
+
+
+@pytest.mark.asyncio
+async def test_failsafe_fault_during_a_held_press_stands_when_its_stop_queues_behind_it(
+    monkeypatch, tmp_path
+):
+    """The telemetry-loop fail-safe enters FAULT while a refused press, begun outside FAULT,
+    holds its provisional FAULT, and its stop only reaches the bridge once the press's
+    confirmation has closed the WEIGHT OFF bypass, before the press commits: the stop waits for
+    the lock and its write starts only after the press. The press must not publish
+    IDLE_WEIGHT_OFF over that FAULT (the fail-safe's own decision, not the press's), and FAULT
+    must stay once the stop has gone out and the ticks have recovered: only a re-init ends it."""
+    log: list = []
+    bridge, first, _gate = _link_bridge_with_reconnect(monkeypatch, tmp_path, log)
+    await bridge.initialize()
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)  # only the refusal acts
+    monkeypatch.setattr(motor_bridge_mod, "LINK_DISENGAGE_CONFIRM_SEC", 0.6)  # after bring-up
+    await _stop_loop(bridge)  # drive the fail-safe by hand
+    real_confirm = bridge._send_and_confirm_held_press_off
+    stop_parked: list = []
+
+    async def confirm_then_failsafe(epoch, watches):
+        result = await real_confirm(epoch, watches)
+        # The press's confirmation is done; the press itself hasn't resumed yet. A failed tick
+        # past the threshold dispatches the fail-safe's stop, which reaches the bridge now.
+        now = time.monotonic()
+        bridge._loop_errors_since = now - motor_bridge_mod.TELEMETRY_LOOP_FAULT_SEC - 1.0
+        await bridge._telemetry_loop_failsafe(TypeError("frame build failed"), now)
+        for _ in range(5):
+            await asyncio.sleep(0)  # the stop task's first steps
+        stop_parked.append(bool(bridge._cmd_lock.locked()) and not bridge._loop_stop_task.done())
+        return result
+
+    monkeypatch.setattr(bridge, "_send_and_confirm_held_press_off", confirm_then_failsafe)
+    press = None
+    try:
+        bridge.set_button_engage_hold(True)
+        assert bridge.state == "IDLE_WEIGHT_OFF"
+        writes_before = len(log)
+        first._new_sample(device_enabled=True)  # the board latched button 2 on by itself
+        press = asyncio.ensure_future(bridge.toggle_resistance(from_button=True))
+        with pytest.raises(StepLoadPendingRefused):
+            await asyncio.wait_for(press, 4.0)
+        assert stop_parked == [True]  # it reached the bridge while the press held the lock
+        assert bridge.state == "FAULT"
+        assert bridge.weight_enabled is True
+        await asyncio.wait_for(bridge._settle_loop_stop(), 3.0)
+        assert _motor_writes(log, "old", writes_before) == ["disable_resistance"] * 2
+        bridge._end_loop_error_streak(recovered=True)  # the ticks recover
+        assert bridge.state == "FAULT"
+    finally:
+        bridge._loop_errors_since = None
         await _finish_task(press)
         await _stop_loop(bridge)
 
@@ -7829,12 +7964,12 @@ async def test_weight_off_queued_behind_refused_presses_does_not_wait_for_them(
         press_writing = asyncio.Event()
         press_go = asyncio.Event()
 
-        async def gated_send():
+        async def gated_send(superseded=None):
             press_sends.append(True)
             if len(press_sends) == 1:  # the first press's
                 press_writing.set()
                 await press_go.wait()
-            return await real_send()
+            return await real_send(superseded)
 
         monkeypatch.setattr(bridge, "_send_disengage_after_reconnect", gated_send)
         mark = len(log)  # before anything can write
@@ -8272,7 +8407,7 @@ async def test_held_press_watches_the_latch_without_a_gap_after_its_confirmation
     ctrl = _TapController()
     bridge._controller = ctrl
 
-    async def confirm():
+    async def confirm(superseded=None):
         tap = bridge._latch_tap_for(ctrl)
         tap.start()
         if not after_the_last_look:
