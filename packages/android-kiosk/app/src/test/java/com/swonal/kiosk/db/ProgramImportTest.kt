@@ -2,6 +2,14 @@ package com.swonal.kiosk.db
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
+import com.swonal.kiosk.sync.syncCatalog
+import com.swonal.kiosk.util.CryptoCompat
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -61,6 +69,63 @@ class ProgramImportTest {
             BundledSQLiteDriver().open(file.path).use { it.execSQL("DROP VIEW set_details") }
             assertTrue(runCatching { install() }.isFailure)
             assertEquals("Test plan", db.programLibrary.list().single().name)
+        } finally {
+            db.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun catalogSyncChecksHashesRetriesAndSkipsUnchangedPlans() = runBlocking {
+        val root = Files.createTempDirectory("catalog-peer").toFile()
+        val db = SwonalDatabase(File(root, "personal.db").path)
+        try {
+            db.programLibrary.definitions = ExerciseCatalog.parse(File("../../catalog/exercises.json").readText())
+            val fixture = File(root, "peer.db")
+            BundledSQLiteDriver().open(fixture.path).use { c ->
+                ProgramImport.rules.schema.forEach { c.execSQL(it) }
+                c.execSQL("PRAGMA user_version=3")
+                File("../../catalog/program-import-test.sql").readLines().forEach { c.execSQL(it) }
+            }
+            val packet = File(root, "packet.zip")
+            val checksum = ProgramLibrary(fixture).packageMissing(setOf("p"), packet)
+            var corrupt = true
+            var missing = false
+            var requests = 0
+            var pushed = false
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                requests++
+                val req = chain.request()
+                val response = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                val body = when {
+                    req.method == "GET" -> (if (missing) "[]" else """["p"]""").toResponseBody()
+                    req.url.encodedPath.endsWith("/export") -> {
+                        response.header("X-Catalog-SHA256", if (corrupt) "wrong" else checksum)
+                        packet.readBytes().toResponseBody()
+                    }
+                    else -> {
+                        val bytes = Buffer().also { req.body!!.writeTo(it) }.readByteArray()
+                        pushed = CryptoCompat.sha256Hex(bytes) == req.header("X-Catalog-SHA256")
+                        """{"programs":1,"workouts":1,"movementsAdded":1}""".toResponseBody()
+                    }
+                }
+                response.body(body).build()
+            }.build()
+            suspend fun sync() = db.syncCatalog(catalogFingerprint(if (missing) emptyList() else listOf("p")),
+                client, { Request.Builder().url("https://example.test$it") }, { true })
+            assertTrue(runCatching { sync() }.isFailure)
+            assertTrue(db.programLibrary.programIds().isEmpty())
+            corrupt = false
+            assertTrue(sync())
+            assertEquals(listOf("p"), db.programLibrary.programIds())
+            assertEquals(1, db.listExercises().size)
+            val prior = requests
+            assertFalse(sync())
+            assertEquals(prior, requests)
+            missing = true
+            assertFalse(sync())
+            assertTrue(pushed)
+            assertFalse(root.listFiles()!!.any { it.name.startsWith("sync-") })
         } finally {
             db.close()
             root.deleteRecursively()

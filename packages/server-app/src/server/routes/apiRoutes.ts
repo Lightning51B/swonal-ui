@@ -713,7 +713,7 @@ const PUBLIC_USER_SELECT = {
     }
   });
 
-  router.post('/program-library/import', importCatalog);
+  router.post('/program-library/import', (req, res) => importCatalog(req, res));
   router.get('/program-library/workouts', (_req, res) => { res.json(programWorkouts()); });
   router.post('/program-library/workouts', async (req, res, next) => {
     try {
