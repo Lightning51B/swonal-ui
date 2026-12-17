@@ -89,7 +89,7 @@ private fun unpackCatalog(archive: File, output: File) {
 }
 
 internal suspend fun SwonalDatabase.importPrograms(
-    input: InputStream, size: Long, unlocked: () -> Boolean = { true }, authorized: suspend () -> Boolean
+    input: InputStream, size: Long, expectedSha256: String? = null, unlocked: () -> Boolean = { true }, authorized: suspend () -> Boolean
 ): CatalogResult = withContext(Dispatchers.IO) {
     require(size in 512..ProgramImport.MAX_BYTES)
     val target = requireNotNull(programLibrary.file)
@@ -97,16 +97,19 @@ internal suspend fun SwonalDatabase.importPrograms(
     var extracted: File? = null
     var staged: File? = null
     try {
+        val digest = expectedSha256?.let { java.security.MessageDigest.getInstance("SHA-256") }
         upload.outputStream().use { out ->
             val buffer = ByteArray(64 * 1024)
             var left = size
             while (left > 0) {
                 val n = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
                 require(n > 0)
+                digest?.update(buffer, 0, n)
                 out.write(buffer, 0, n)
                 left -= n
             }
         }
+        if (digest != null) require(digest.digest().joinToString("") { "%02x".format(it) } == expectedSha256)
         val zipped = upload.inputStream().use { it.read() == 0x50 && it.read() == 0x4b }
         val source = if (zipped) {
             File.createTempFile("unpacked-", ".db", target.parentFile).also {

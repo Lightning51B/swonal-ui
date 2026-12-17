@@ -1005,6 +1005,7 @@ class SwonalRepository(
             refreshAppState()
             syncMotorAccessoryAfterHydration()
         },
+        catalogUnlocked = { !_uiStateFlow.value.authRequired },
         onWorkoutQueued = { payload -> deliverSyncedQueuedWorkout(payload) }
     )
 
