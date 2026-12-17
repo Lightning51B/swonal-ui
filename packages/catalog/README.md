@@ -151,3 +151,9 @@ The kiosk accepts one authenticated readiness request at a time. An overlapping
 authenticated request gets HTTP 503 with a one-second `Retry-After` header.
 Requests rejected by the kiosk's access policy receive HTTP 401. The dashboard
 keeps the last successful result visible if a refresh fails.
+
+## Program movements
+
+The shared library contains 331 built-in exercises. The program additions include 123 timed bodyweight movements, 15 timed cable movements and 47 rep-tracked cable movements. The bodyweight lateral lunge has its own key because the existing lateral lunge uses resistance. For these additions the SVGs illustrate exercise categories. They are not movement-specific form demos. Imported day prescriptions retain their own timing and rep counts.
+
+The V1 library requires Classic-compatible schedules and movements mapped to supported exercises. Pilates loops and Aero movements are excluded.

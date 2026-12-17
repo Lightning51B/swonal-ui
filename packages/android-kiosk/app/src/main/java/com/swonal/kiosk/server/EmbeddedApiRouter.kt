@@ -1,5 +1,14 @@
 package com.swonal.kiosk.server
 
+import com.swonal.kiosk.db.LibraryProgram
+import com.swonal.kiosk.db.LibrarySet
+import com.swonal.kiosk.db.LibraryDay
+import com.swonal.kiosk.db.TrainingProgram
+import com.swonal.kiosk.db.createProgram
+import com.swonal.kiosk.db.enrollLibraryProgram
+import com.swonal.kiosk.db.changeProgram
+import com.swonal.kiosk.db.ProgramChange
+import com.swonal.kiosk.db.listPrograms
 import com.swonal.kiosk.db.RestoreBundleDto
 import com.swonal.kiosk.db.SyncPullResponse
 import com.swonal.kiosk.db.applyPulledSync
@@ -108,6 +117,16 @@ class EmbeddedApiRouter(
             "auth" -> handleAuth(session, m, segs, auth)
             "users" -> handleUsers(session, m, segs)
             "exercises" -> handleExercises(session, m, segs)
+            "program-library" -> {
+                require(m == Method.GET && segs.size == 2)
+                val id = queryParam(session, "id")
+                val library = engine.db.programLibrary
+                val workoutId = queryParam(session, "workoutId")
+                if (workoutId != null) jsonOk(SwonalJson.encodeToString(ListSerializer(LibrarySet.serializer()), library.sets(workoutId, engine.listExercises())))
+                else if (id == null) jsonOk(SwonalJson.encodeToString(ListSerializer(LibraryProgram.serializer()), library.list()))
+                else jsonOk(SwonalJson.encodeToString(ListSerializer(LibraryDay.serializer()), library.days(id)))
+            }
+            "programs" -> handlePrograms(session, m, segs)
             "templates" -> handleTemplates(session, m, segs)
             "sessions" -> handleSessions(session, m, segs)
             "sets" -> handleStandaloneSet(session, m)
@@ -573,6 +592,28 @@ class EmbeddedApiRouter(
         return arr.mapNotNull { it.jsonPrimitive.intOrNull }.filter { it in 0..6 }.distinct().sorted()
     }
 
+    private suspend fun handlePrograms(session: IHTTPSession, m: Method, segs: List<String>): Response {
+        require(segs.size == 2)
+        if (m == Method.GET) {
+            val plans = engine.db.listPrograms(requireNotNull(queryParam(session, "userId")))
+            return jsonOk(SwonalJson.encodeToString(ListSerializer(TrainingProgram.serializer()), plans))
+        }
+        require(m == Method.POST)
+        if (repo.uiStateFlow.value.authRequired) return server.jsonError(Status.FORBIDDEN, "Kiosk is locked")
+        val body = parseJsonBody(session)
+        val sourceId = body["libraryId"]?.jsonPrimitive?.contentOrNull
+        val plan = if ("action" in body) {
+            engine.db.changeProgram(SwonalJson.decodeFromJsonElement(ProgramChange.serializer(), body))
+        } else if (sourceId != null) {
+            val userId = requireNotNull(body["userId"]?.jsonPrimitive?.contentOrNull)
+            engine.db.enrollLibraryProgram(userId, sourceId, (body["weekdays"] as? JsonArray)?.map { requireNotNull(it.jsonPrimitive.intOrNull) }.orEmpty())
+        } else engine.db.createProgram(SwonalJson.decodeFromJsonElement(TrainingProgram.serializer(), body))
+        repo.notifyDirtySync()
+        repo.refreshAppState()
+        server.broadcastWsEvent("templates_updated")
+        return jsonOk(SwonalJson.encodeToString(TrainingProgram.serializer(), plan), Status.CREATED)
+    }
+
     private suspend fun handleTemplates(session: IHTTPSession, m: Method, segs: List<String>): Response {
         if (segs.size == 2 && m == Method.GET) {
             // Same options as the server app: ?archived=exclude|only|include (default include, so
@@ -818,7 +859,8 @@ class EmbeddedApiRouter(
         } else {
             null
         }
-        return repo.companionPartnerNextStep(exerciseId, mode, modifierPct, targetWeightLb, autoRepGoal)
+        val pct = (o["programLoadPct"] as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.takeIf { it in 1.0..100.0 }
+        return repo.companionPartnerNextStep(exerciseId, mode, modifierPct, targetWeightLb, autoRepGoal, pct)
     }
 
     /**
@@ -917,6 +959,7 @@ class EmbeddedApiRouter(
                     serverTimeMs = System.currentTimeMillis(),
                     users = bundle.users,
                     exercises = bundle.exercises,
+                    programs = bundle.programs,
                     templates = bundle.templates,
                     sessions = bundle.sessions,
                     setLogs = bundle.setLogs,

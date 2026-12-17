@@ -396,7 +396,7 @@ private fun SwonalDatabase.readSetLogSyncRecord(s: SQLiteStatement): StoredSetLo
 }
 
 suspend fun SwonalDatabase.countDirtySyncRows(): Int = withDb { c ->
-    val tables = listOf("users", "exercises", "workout_templates", "workout_sessions", "set_logs", "personal_records", "friends")
+    val tables = listOf("users", "exercises", "workout_templates", "training_programs", "workout_sessions", "set_logs", "personal_records", "friends")
     var total = 0L
     for (t in tables) {
         total += queryLongUnlocked(c, "SELECT COUNT(*) FROM $t WHERE dirty_sync = 1")
@@ -527,6 +527,7 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
         pushedAtMs = System.currentTimeMillis(),
         users = users,
         exercises = exercises,
+        programs = readPrograms(c, dirtyOnly = true),
         templates = templates,
         sessions = sessions,
         setLogs = setLogs,
@@ -558,6 +559,13 @@ suspend fun SwonalDatabase.markPushedClean(
     }
     clearDirty("users", pushed.users.map { it.id }, pushed.users.associate { it.id to it.updatedAtMs })
     clearDirty("exercises", pushed.exercises.map { exerciseIdRemap[it.id] ?: it.id }, pushed.exercises.associate { (exerciseIdRemap[it.id] ?: it.id) to it.updatedAtMs })
+    for (plan in pushed.programs) {
+        c.prepare("UPDATE training_programs SET dirty_sync = 0 WHERE id = ? AND run_revision = ?").useStmt { s ->
+            s.bindText(1, plan.id)
+            s.bindLong(2, plan.run?.revision ?: 0L)
+            s.step()
+        }
+    }
     clearDirty("workout_templates", pushed.templates.map { it.id }, pushed.templates.associate { it.id to it.updatedAtMs })
     clearDirty("workout_sessions", pushed.sessions.map { it.id }, pushed.sessions.associate { it.id to it.updatedAtMs })
     clearDirty("set_logs", pushed.setLogs.map { it.id }, pushed.setLogs.associate { it.id to it.updatedAtMs })
@@ -822,9 +830,28 @@ suspend fun SwonalDatabase.applyPulledSync(
     // On initial server import, clear untouched demo PRs and templates (dirty_sync = 0) so placeholder
     // seed data never inflates real PRs or leaves ghost demo templates alongside real server data.
     if (preferRemoteOnInitialImport && pull.users.isNotEmpty()) {
+        // A locally programmed routine is in use even before its first session. Keep missing
+        // dependencies for the first push, including clean seed routines used by a new plan.
+        val remoteTemplates = pull.templates.map { it.id }.toSet()
+        val remoteUsers = pull.users.map { it.id }.toSet()
+        for (plan in readPrograms(c)) {
+            if (plan.userId !in remoteUsers) {
+                c.prepare("UPDATE users SET dirty_sync = 1 WHERE id = ?").useStmt { s ->
+                    s.bindText(1, plan.userId)
+                    s.step()
+                }
+            }
+            for (id in plan.weeks.flatten().toSet() - remoteTemplates) {
+                c.prepare("UPDATE workout_templates SET dirty_sync = 1 WHERE id = ? AND user_id = ?").useStmt { s ->
+                    s.bindText(1, id)
+                    s.bindText(2, plan.userId)
+                    s.step()
+                }
+            }
+        }
         c.prepare("DELETE FROM personal_records WHERE dirty_sync = 0").useStmt { it.step() }
         c.prepare(
-            "DELETE FROM workout_templates WHERE dirty_sync = 0 AND id NOT IN (SELECT DISTINCT template_id FROM workout_sessions WHERE template_id IS NOT NULL)"
+            "DELETE FROM workout_templates WHERE dirty_sync = 0 AND id NOT IN (SELECT DISTINCT template_id FROM workout_sessions WHERE template_id IS NOT NULL) AND id NOT IN (SELECT template_id FROM training_program_days)"
         ).useStmt { it.step() }
     }
 
@@ -984,6 +1011,7 @@ suspend fun SwonalDatabase.applyPulledSync(
             WHERE u.dirty_sync = 0
               AND NOT EXISTS (SELECT 1 FROM workout_sessions ws WHERE ws.user_id = u.id)
               AND NOT EXISTS (SELECT 1 FROM set_logs sl WHERE sl.user_id = u.id)
+              AND NOT EXISTS (SELECT 1 FROM training_programs tp WHERE tp.user_id = u.id)
               AND NOT EXISTS (SELECT 1 FROM workout_templates wt WHERE wt.user_id = u.id)
               AND NOT EXISTS (SELECT 1 FROM friends f WHERE f.user_id = u.id)
             """.trimIndent()
@@ -1032,6 +1060,8 @@ suspend fun SwonalDatabase.applyPulledSync(
             s.step()
         }
     }
+
+    for (plan in pull.programs) insertProgram(c, plan, false)
 
     // 4. Sessions & SetLogs (union; edits and deletion marks from an edit-aware server apply
     // update-if-newer, see db/history/HistoryEditSync.kt; total_volume = the live sets). A set's lifter
@@ -1293,6 +1323,7 @@ suspend fun SwonalDatabase.exportRestoreBundle(): RestoreBundleDto = withDb { c 
         exportedAt = IsoTime.nowIso(),
         users = users,
         exercises = exercises,
+        programs = readPrograms(c),
         templates = templates,
         sessions = sessions,
         setLogs = setLogs,

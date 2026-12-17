@@ -1,5 +1,7 @@
 package com.swonal.kiosk.engine
 
+import com.swonal.kiosk.db.upgradeLibrarySlots
+
 import com.swonal.kiosk.db.BuiltInExerciseCatalog
 import com.swonal.kiosk.db.CatalogReconcileReport
 import com.swonal.kiosk.db.LOCAL_AUTH_API_TOKEN_SETTING
@@ -139,6 +141,7 @@ class LocalWorkoutEngine(
         catalogInsertsDirty: Boolean = false
     ): CatalogReconcileReport? {
         val report = db.seedIfEmpty(seedJson, includeDemoUsersAndRoutines, catalog, catalogInsertsDirty)
+        db.upgradeLibrarySlots(db.listTemplates(archived = ArchivedFilter.ONLY))
         val users = db.listUsers()
         val firstUserId = users.firstOrNull()?.id.orEmpty()
         val partnerIds = users.take(2).map { it.id }
@@ -1054,7 +1057,9 @@ class LocalWorkoutEngine(
     ): Double? =
         try {
             beforeLookup?.invoke()
-            partnerTargetLb(userId, next.exerciseId, setWeightLb, next.mode, next.modifierPct, prescribedWeightLb = next.prescribedWeightLb)
+            // Program steps already account for this partner's records, rep goal and warm-up percentage.
+            if (next.program) Units.clampWeightForDynamicMode(next.prescribedWeightLb(userId), next.mode, next.modifierPct)
+            else partnerTargetLb(userId, next.exerciseId, setWeightLb, next.mode, next.modifierPct, prescribedWeightLb = next.prescribedWeightLb)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {

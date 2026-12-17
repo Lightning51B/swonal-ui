@@ -80,7 +80,7 @@ class ExerciseCatalogTest {
     @Test
     fun `every entry has exactly the known fields`() {
         val raw = SwonalJson.parseToJsonElement(catalogJson()).jsonObject["exercises"]!!.jsonArray
-        assertEquals(146, raw.size)
+        assertEquals(331, raw.size)
         for (entry in raw) {
             val obj = entry as JsonObject
             assertEquals(FIELDS, obj.keys, "fields of ${obj["key"]}")
