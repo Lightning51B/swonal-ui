@@ -205,6 +205,32 @@ describe('Routine archive: REST, sync and MCP', () => {
     await prisma.$disconnect();
   });
 
+  it('keeps the imported warm-up prescription after a companion edit and reload', async () => {
+    const warmup = {
+      ...block(exerciseId).items[0], autoWeight: true, programLoadPct: 60, sourceSet: 'Round 1',
+      targetSeconds: 30, targetWeightLb: 5,
+    };
+    const blocks = [{ blockType: 'WARMUP', restSeconds: 0, items: [warmup] }];
+    const tpl = await prisma.workoutTemplate.create({
+      data: { userId: USER_ID, name: 'Imported', archivedAt: new Date(), blocksJson: JSON.stringify(blocks) },
+    });
+    try {
+      const response = await fetch(`${baseUrl}/api/templates/${tpl.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Renamed', unit: 'LB', blocks }),
+      });
+      expect(response.ok).toBe(true);
+      expect(await list()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: tpl.id, name: 'Renamed', blocks: [expect.objectContaining({
+          items: [expect.objectContaining(warmup)],
+        })] }),
+      ]));
+    } finally {
+      await prisma.workoutTemplate.delete({ where: { id: tpl.id } });
+    }
+  });
+
   it('lists every live routine by default with archivedAt and lastCompletedAt, newest first', async () => {
     const all = await list();
     expect(all.map((t) => t.id)).toEqual([ids.newer, ids.zulu, ids.older]);

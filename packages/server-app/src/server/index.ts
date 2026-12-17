@@ -1,3 +1,4 @@
+import { upgradeLibrarySlots } from './services/libraryEnrollment';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import cors from 'cors';
@@ -128,6 +129,12 @@ export async function createSwonalServer(
     await initializeCatalog();
   } catch (err) {
     console.error('[catalog] exercise catalog reconcile failed:', err);
+  }
+
+  try {
+    await upgradeLibrarySlots();
+  } catch {
+    console.warn('[programs] Could not refresh legacy library workouts. Keeping saved templates.');
   }
 
   // Never auto-seed dummy profiles (Alex & Taylor) on startup. Built-in exercises are already

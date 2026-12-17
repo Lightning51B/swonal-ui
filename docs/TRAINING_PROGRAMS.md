@@ -6,6 +6,29 @@ A program belongs to one lifter. Each training day points to a saved routine, in
 
 On the trainer, tap **Choose a Program** below the profile bar. If a program is already active, tap **Change Program** beside its name. Browsing keeps your current program active. Starting another program pauses the previous one. Use **My Programs** to review or resume saved programs.
 
+## Import from a phone
+
+1. Open the trainer's companion in your phone browser and select the lifter. Tap the calendar next to your profile, then **Import catalog**. When connected to a sync server, use **Workouts** instead.
+2. Select a trusted version 3 SQLite catalog file (up to 128 MiB). Choose **Import to trainer** or **Import to server**. This adds to the connected device for all profiles. Import separately on each device that needs the library.
+3. Review the added counts. Existing program and workout IDs keep their saved versions. Shared workouts appear once. Only workouts linked to programs and missing movements used by those workouts are added. User edits and deleted movements are preserved. If a movement is unavailable, check for a deleted exercise or a conflicting name.
+4. Select **Programs** to enroll or **Workouts** to search by title, program, area or difficulty. On the trainer, choose **Browse standalone workouts**. Choosing the next scheduled catalog workout uses the active program’s routine and earns credit on completion, even early. Other selections use a separate archived routine and leave progress unchanged. Neither action enrolls you.
+
+The database is supplied separately. You can always use **Create Your Own** without it.
+
+## Enroll from the companion
+
+On the companion, use the calendar button next to your profile. Find a program and select **Start program** or **Start or resume program**. This enrolls the active lifter and starts the next workout through the normal workout flow. In Settings the action queues it for the trainer. **Use my saved routines** remains available for a custom version.
+
+The trainer shows the active unfinished program under the active profile. Select a week, swipe, or use the arrows. Day 1 starts on the enrollment date. Later weeks can appear if workouts move past the original schedule. Tap the week counter to return to today. Select a day and choose **View workout** to see logged exercises or preview a routine. Tap the program title to open the full calendar. **Start workout** launches the next unfinished workout. The calendar collapses during a session. When there is no active unfinished program, **Choose a Program** appears between workouts.
+
+Library rows show the schedule and total workouts alongside the longest workout duration and difficulty. Open a row for the full program.
+
+Swonal prepares each scheduled workout once and archives the generated templates so they stay out of the main routine list. They remain available to the local workout engine after the library file is removed. Enrollment is per lifter. Starting the same program again selects the latest run and its first unfinished workout. If chosen training days put the first workout in the future, enrollment can finish without launching a session. Completing it leaves a finished calendar.
+
+The schedule follows the imported cadence relative to the local enrollment date. Custom weeks spread their workouts evenly across seven days. Each missed workout moves forward to today, shifting all later dates by the same number of days. A late completion preserves that delay. Finished days list the exercises actually logged for that lifter. Days without a scheduled session appear as rest. Reopen the calendar or refresh to recalculate dates.
+
+Search by name and combine level, length, days per week, goal, training type, maximum session duration, included body area and excluded gear. Maximum duration uses the longest listed workout. Body area matches a program containing a workout tagged for that area. Equipment exclusions use the library's program accessory list.
+
 ## Build a program
 
 1. Select the lifter. Save their routines first.
@@ -31,6 +54,14 @@ To resume an interrupted session on the trainer, open the active run with no oth
 
 Progress uses completed, undeleted sessions that started in the run's active windows and contain at least one live set for this lifter. Workouts count in sequence. You can finish the next workout before its scheduled date, either from the program or by starting the same routine from Saved Routines. Swonal matches the routine ID, so a different routine with the same name does not count. Free Lift, standalone calendar extras and later workouts done out of order stay in your workout history without advancing the program. Deleting history can reduce progress. The run report shows total loaded volume, training time, the percentage of processed slots trained, first and best loads, run bests and the previous completed run's volume. The trainer also uses local PR events and Strength Score history when available. Completing every day earns the all-workouts badge. Skips never earn credit toward the badge.
 
+## REST and sync
+
+For library enrollment, send `{ "userId": "lifter-id", "libraryId": "program-id" }` to `POST /api/programs`. The returned plan includes the ordered weeks, progress and matching session history. For custom creation the embedded kiosk and server accept the same body at `POST /api/programs`. The name is required (up to 100 characters), description is optional (up to 2,000 characters) and level can be `All levels`, `Beginner`, `Intermediate` or `Advanced`. The response adds `id`, `createdAtMs` and `completed`. Use `GET /api/programs?userId=...` to list by lifter, newest first.
+
+POST the same action object to `/api/programs` on either engine. Run state is carried in the optional `run` object. It includes the root ID, active windows, status, scheduling preferences and private template references. Newer revisions replace older state for that run. Independently edited offline copies do not merge field by field. If two devices activate different programs offline, the latest activation ends the earlier run’s active window. Earlier workouts keep their credit. For simultaneous activations, the newer creation date wins, then the lowest program ID. Pausing the winner leaves the other run paused until you resume it.
+
+The offline SQLite library works without a server. Sync and restore carry an optional `programs` array, with progress computed locally from session history. Update both peers to sync programs. An older server that ignores the field leaves new programs pending on the trainer.
+
 ## Optional Tonal library
 
 The trainer and server read a separate, private SQLite catalog offline. On the trainer, open **Calendar → Choose a Program** to search by name, view the schedule and inspect a day's sets. The workout engine preserves exercise order, warm-ups, rep targets, duration targets and explicit rest breaks. Round and repetition labels come from the source set. Each row executes once in source order. Imported cable steps use the active lifter’s saved weight for that exercise and rep target, then Free Lift memory, then a starting estimate from personal records. Without history they start at 5 lb. The standalone web server uses personal records because saved exercise preferences live on the trainer. Check the displayed load before lifting.
@@ -43,7 +74,7 @@ Administrators can also provision a catalog manually. Copy `program-library.db` 
 
 Each program has ordered week/day entries in `program_workouts`. Repeated workouts share one record in `workouts`. Its ordered `workout_sets` reference movements and can have several `set_modes`. The `movement_matches` table stores the Swonal catalog key and matching method. A match requires a unique normalized name or reviewed alias, compatible equipment and matching side behavior. The local engine resolves the key to a single active exercise. Unmatched movements retain their source names. Each rest applies only after the immediately preceding exercise. With the original catalog present, startup also corrects repeated rest breaks in unchanged archived library workouts.
 
-A client sends the file as a fixed-length `application/octet-stream` body to `POST /api/program-library/import`. The response includes `programs`, `workouts` and `movementsAdded` counts for new entries. Both engines validate the schema in `packages/catalog/program-import.json` and merge into a temporary database. Allow space for the upload and the merged catalog. The server process needs write access to the catalog directory.
+The companion sends the file as a fixed-length `application/octet-stream` body to `POST /api/program-library/import`. The response includes `programs`, `workouts` and `movementsAdded` counts for new entries. Both engines validate the schema in `packages/catalog/program-import.json` and merge into a temporary database. Allow space for the upload and the merged catalog. The server process needs write access to the catalog directory.
 
 `GET /api/program-library/workouts` lists distinct scheduled workouts. `POST` to the same endpoint with `userId` and `workoutId` prepares a standalone routine for the existing start or queue flow. Neither endpoint engages resistance.
 

@@ -126,7 +126,7 @@ Once running, enter `http://<SERVER_IP>:3000` under **Settings → Application S
 
 ## Training programs
 
-Tap **Choose a Program** below the trainer profiles. Browse the optional V1 library and start a program directly. Arrange saved routines by week, repeat weeks and resume the next workout for the active lifter. Choose preferred weekdays, move individual workouts, swap exercises and review results for each run. See [Training programs](docs/TRAINING_PROGRAMS.md) for progress rules.
+Open **Calendar** next to your profile on the trainer or companion. Browse the optional V1 library and start a program directly. Arrange saved routines by week, repeat weeks and resume the next workout for the active lifter. Choose preferred weekdays, move individual workouts, swap exercises and review results for each run. See [Training programs](docs/TRAINING_PROGRAMS.md) for progress rules.
 
 ## AI Addons for MCP & Voice
 
