@@ -54,6 +54,39 @@ To resume an interrupted session on the trainer, open the active run with no oth
 
 Progress uses completed, undeleted sessions that started in the run's active windows and contain at least one live set for this lifter. Workouts count in sequence. You can finish the next workout before its scheduled date, either from the program or by starting the same routine from Saved Routines. Swonal matches the routine ID, so a different routine with the same name does not count. Free Lift, standalone calendar extras and later workouts done out of order stay in your workout history without advancing the program. Deleting history can reduce progress. The run report shows total loaded volume, training time, the percentage of processed slots trained, first and best loads, run bests and the previous completed run's volume. The trainer also uses local PR events and Strength Score history when available. Completing every day earns the all-workouts badge. Skips never earn credit toward the badge.
 
+## Create through MCP
+
+On the optional server, use `list_workout_templates` for the lifter or create missing routines with `create_custom_workout`. Pass the resulting IDs to `create_training_program`. For example, replace the illustrative IDs in this two-week plan with real IDs.
+
+```json
+{
+  "userId": "lifter-id",
+  "name": "Two-week rotation",
+  "level": "Intermediate",
+  "description": "Alternate the two saved routines.",
+  "weeks": [
+    ["routine-a", "routine-b", "routine-a"],
+    ["routine-b", "routine-a", "routine-b"]
+  ]
+}
+```
+
+For an imported program, call `browse_program_library` and pass the selected id as `libraryId` with `userId` to `enroll_library_program`. The MCP enrollment tool prepares the schedule without initiating a session. Search accepts `level`, `weeks`, `daysPerWeek`, `goal`, `trainingType`, `maxMinutes`, `bodyArea` and `excludeEquipment`.
+
+Use `list_training_programs` with `userId` to check each run. The backward-compatible `completed` cursor includes skipped slots. Count history entries without `skipped` for the workouts actually done. The next template ID is at that zero-based index in the flattened weeks, if any. To queue it, call `queue_workout_for_session` separately with `userId` and `templateId`.
+
+The optional `weekdays` array uses Sunday 0 through Saturday 6 for creation and enrollment. Use `manage_training_program` with `userId`, `programId`, the current `run.revision` as `revision`, and one action.
+
+| Action | Additional fields |
+| --- | --- |
+| pause, resume, leave, repeat | None. Repeat also restarts unfinished programs. |
+| schedule | `weekdays`, or an empty array to restore cadence |
+| move | Zero-based `index`, `day` as a civil day number, for example Date.UTC(year, monthIndex, date) / 86400000 |
+| skip | Next unprocessed index only |
+| extra | `day` and the lifter's `templateId` |
+| replace | `exerciseId`, `replacementId`, optional `index`, `remaining` for subsequent slots |
+| favorite, remind | Toggle the corresponding run flag |
+
 ## REST and sync
 
 For library enrollment, send `{ "userId": "lifter-id", "libraryId": "program-id" }` to `POST /api/programs`. The returned plan includes the ordered weeks, progress and matching session history. For custom creation the embedded kiosk and server accept the same body at `POST /api/programs`. The name is required (up to 100 characters), description is optional (up to 2,000 characters) and level can be `All levels`, `Beginner`, `Intermediate` or `Advanced`. The response adds `id`, `createdAtMs` and `completed`. Use `GET /api/programs?userId=...` to list by lifter, newest first.
@@ -73,6 +106,8 @@ Each set selects Standard, Eccentric, Chains or Smart Flex with at most one assi
 Administrators can also provision a catalog manually. Copy `program-library.db` to `packages/server-app/data/` or set `SWONAL_PROGRAM_LIBRARY_DB` to its absolute path for the server and stdio MCP. On Android the file belongs in the app's private `databases/` directory. Provision it separately on each device. Personal plan sync excludes this file.
 
 Each program has ordered week/day entries in `program_workouts`. Repeated workouts share one record in `workouts`. Its ordered `workout_sets` reference movements and can have several `set_modes`. The `movement_matches` table stores the Swonal catalog key and matching method. A match requires a unique normalized name or reviewed alias, compatible equipment and matching side behavior. The local engine resolves the key to a single active exercise. Unmatched movements retain their source names. Each rest applies only after the immediately preceding exercise. With the original catalog present, startup also corrects repeated rest breaks in unchanged archived library workouts.
+
+Use MCP `browse_program_library` with `search` for programs, `id` for days, or `workoutId` for sets. Increase `offset` by 25 for additional results. The same queries are available at `GET /api/program-library` with `id` or `workoutId` and return the full list. Use resolved `exerciseId` values when composing a workout, and review any missing matches before saving. Use local workout template IDs in `create_training_program`.
 
 The companion sends the file as a fixed-length `application/octet-stream` body to `POST /api/program-library/import`. The response includes `programs`, `workouts` and `movementsAdded` counts for new entries. Both engines validate the schema in `packages/catalog/program-import.json` and merge into a temporary database. Allow space for the upload, any extracted database and the merged catalog. The server process needs write access to the catalog directory.
 

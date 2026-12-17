@@ -1219,7 +1219,10 @@ export async function createSwonalServer(
   app.use('/api/friends', createFriendsRouter());
 
   // A tool that adds or changes an exercise refreshes web clients and pokes the Tonal to sync, as REST does.
-  const mcpOptions = { onExercisesChanged: () => broadcastToClients({ type: 'exercises_updated' }) };
+  const mcpOptions = {
+    onExercisesChanged: () => broadcastToClients({ type: 'exercises_updated' }),
+    onProgramsChanged: () => broadcastToClients({ type: 'templates_updated' }),
+  };
 
   // Built-in MCP SSE Transport
   const sseTransports = new Map<
