@@ -1,3 +1,4 @@
+import { zipSync } from 'fflate';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,15 +26,24 @@ it('imports only program workouts and their missing movements, without overwriti
   fixture.close();
   const server = await createSwonalServer({ port: 0, connectDaemonWs: false });
   const url = 'http://127.0.0.1:' + server.port + '/api/program-library';
-  const upload = () => fetch(url + '/import', { method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream' }, body: readFileSync(src) });
+  const upload = (body = readFileSync(src)) => fetch(url + '/import', { method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' }, body });
   try {
     await prisma.exercise.deleteMany({ where: { catalogKey: { in: [key, unused] } } });
     let checks = 0;
     await expect(mergeCatalog(src, join(dir, 'expired.db'), () => ++checks === 1)).rejects.toThrow('Authentication expired');
     expect(await prisma.exercise.count({ where: { catalogKey: key } })).toBe(0);
     expect(await (await fetch(url)).json()).toEqual([]);
-    expect(await (await upload()).json()).toEqual({ programs: 1, workouts: 1, movementsAdded: 1 });
+    const data = readFileSync(src);
+    const zipped = (entries: Record<string, Uint8Array>) => Buffer.from(zipSync(entries));
+    expect((await upload(zipped({ '../unsafe.db': data }))).status).toBe(400);
+    expect((await upload(zipped({ 'one.db': data, 'two.db': data }))).status).toBe(400);
+    const corrupt = zipped({ 'catalog.db': data });
+    corrupt[corrupt.lastIndexOf(Buffer.from('PK\x01\x02')) + 16] ^= 1;
+    expect((await upload(corrupt)).status).toBe(400);
+    expect(await prisma.exercise.count({ where: { catalogKey: key } })).toBe(0);
+    const imported = await upload(zipped({ 'program-library.db': data }));
+    expect(await imported.json()).toEqual({ programs: 1, workouts: 1, movementsAdded: 1 });
     expect(await prisma.exercise.count({ where: { catalogKey: unused } })).toBe(0);
     const id = CATALOG_EXERCISES.find(e => e.key === key)!.id;
     await prisma.exercise.update({ where: { id }, data: { name: 'Edited' } });

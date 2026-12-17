@@ -9,7 +9,7 @@ On the trainer, tap **Choose a Program** below the profile bar. If a program is 
 ## Import from a phone
 
 1. Open the trainer's companion in your phone browser and select the lifter. Tap the calendar next to your profile, then **Import catalog**. When connected to a sync server, use **Workouts** instead.
-2. Select a trusted version 3 SQLite catalog file (up to 128 MiB). Choose **Import to trainer** or **Import to server**. This adds to the connected device for all profiles. Import separately on each device that needs the library.
+2. Select a trusted version 3 SQLite catalog (.db) or its ZIP file directly. A ZIP must contain one database at its root. Both the upload and the extracted database must fit within 128 MiB. Choose **Import to trainer** or **Import to server**. This adds to the connected device for all profiles. Import separately on each device that needs the library.
 3. Review the added counts. Existing program and workout IDs keep their saved versions. Shared workouts appear once. Only workouts linked to programs and missing movements used by those workouts are added. User edits and deleted movements are preserved. If a movement is unavailable, check for a deleted exercise or a conflicting name.
 4. Select **Programs** to enroll or **Workouts** to search by title, program, area or difficulty. On the trainer, choose **Browse standalone workouts**. Choosing the next scheduled catalog workout uses the active program’s routine and earns credit on completion, even early. Other selections use a separate archived routine and leave progress unchanged. Neither action enrolls you.
 
@@ -74,7 +74,7 @@ Administrators can also provision a catalog manually. Copy `program-library.db` 
 
 Each program has ordered week/day entries in `program_workouts`. Repeated workouts share one record in `workouts`. Its ordered `workout_sets` reference movements and can have several `set_modes`. The `movement_matches` table stores the Swonal catalog key and matching method. A match requires a unique normalized name or reviewed alias, compatible equipment and matching side behavior. The local engine resolves the key to a single active exercise. Unmatched movements retain their source names. Each rest applies only after the immediately preceding exercise. With the original catalog present, startup also corrects repeated rest breaks in unchanged archived library workouts.
 
-The companion sends the file as a fixed-length `application/octet-stream` body to `POST /api/program-library/import`. The response includes `programs`, `workouts` and `movementsAdded` counts for new entries. Both engines validate the schema in `packages/catalog/program-import.json` and merge into a temporary database. Allow space for the upload and the merged catalog. The server process needs write access to the catalog directory.
+The companion sends the file as a fixed-length `application/octet-stream` body to `POST /api/program-library/import`. The response includes `programs`, `workouts` and `movementsAdded` counts for new entries. Both engines validate the schema in `packages/catalog/program-import.json` and merge into a temporary database. Allow space for the upload, any extracted database and the merged catalog. The server process needs write access to the catalog directory.
 
 `GET /api/program-library/workouts` lists distinct scheduled workouts. `POST` to the same endpoint with `userId` and `workoutId` prepares a standalone routine for the existing start or queue flow. Neither endpoint engages resistance.
 

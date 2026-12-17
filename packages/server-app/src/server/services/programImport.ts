@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { copyFileSync, createWriteStream, existsSync, renameSync } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
+import { crc32 } from 'node:zlib';
+import { openPromise } from 'yauzl';
 import { pipeline } from 'node:stream/promises';
 import { dirname, join } from 'node:path';
 import type { Request, Response } from 'express';
@@ -91,6 +93,47 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
   return { programs, workouts, movementsAdded };
 }
 
+// Sniff the uploaded bytes. Neither the filename nor the archive controls the output path.
+async function catalogSource(upload: string, directory: string) {
+  const handle = await open(upload, 'r');
+  try {
+    const signature = Buffer.alloc(2);
+    await handle.read(signature);
+    if (signature.toString('hex') !== '504b') return upload;
+  } finally {
+    await handle.close();
+  }
+
+  const zip = await openPromise(upload, { autoClose: false, strictFileNames: true });
+  try {
+    if (zip.entryCount !== 1) throw new Error('Expected one catalog');
+    for await (const entry of zip.eachEntry()) {
+      if (!/^[^/\\]+\.(db|sqlite3?)$/i.test(entry.fileName) || entry.isEncrypted() ||
+          entry.uncompressedSize < 512 || entry.uncompressedSize > MAX_BYTES) throw new Error('Invalid entry');
+      const dest = join(directory, 'catalog.db');
+      let checksum = 0;
+      let bytes = 0;
+      await pipeline(
+        await zip.openReadStreamPromise(entry),
+        async function* (chunks) {
+          for await (const chunk of chunks) {
+            bytes += chunk.length;
+            if (bytes > entry.uncompressedSize) throw new Error('Invalid size');
+            checksum = crc32(chunk, checksum);
+            yield chunk;
+          }
+        },
+        createWriteStream(dest, { flags: 'wx', mode: 0o600 }),
+      );
+      if (bytes !== entry.uncompressedSize || checksum !== entry.crc32) throw new Error('Corrupt catalog');
+      return dest;
+    }
+    throw new Error('Empty archive');
+  } finally {
+    zip.close();
+  }
+}
+
 let importing = false;
 export async function importCatalog(req: Request, res: Response) {
   const size = Number(req.headers['content-length']);
@@ -111,7 +154,8 @@ export async function importCatalog(req: Request, res: Response) {
     temp = await mkdtemp(join(parent, '.catalog-'));
     const upload = join(temp, 'upload.db');
     await pipeline(req, createWriteStream(upload, { flags: 'wx', mode: 0o600 }));
-    res.json(await mergeCatalog(upload, join(temp, 'merged.db'), () => isRequestAuthenticated(req)));
+    const source = await catalogSource(upload, temp);
+    res.json(await mergeCatalog(source, join(temp, 'merged.db'), () => isRequestAuthenticated(req)));
   } catch {
     res.status(400).json({ error: 'Could not import. Check the version 3 catalog and available storage.' });
   } finally {
