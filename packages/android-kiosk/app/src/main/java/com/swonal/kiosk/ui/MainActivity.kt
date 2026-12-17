@@ -57,6 +57,7 @@ import com.swonal.kiosk.model.ArmSetupDiagram
 import com.swonal.kiosk.model.ArmSetupDiagramState
 import com.swonal.kiosk.model.CoachSuggestedAction
 import com.swonal.kiosk.model.ColorMath
+import com.swonal.kiosk.model.ModeCombos
 import com.swonal.kiosk.model.SymmetryStatus
 import com.swonal.kiosk.model.TelemetryFrame
 import com.swonal.kiosk.model.Units
@@ -1094,7 +1095,7 @@ class MainActivity : AppCompatActivity() {
         binding.overloadReadyPill.setOnClickListener { repo.applyOverloadSuggestion() }
 
         // VBT Fatigue Spotter Alert
-        binding.btnEnableSpotterAlert.setOnClickListener { repo.setDynamicMode("spotter") }
+        binding.btnEnableSpotterAlert.setOnClickListener { repo.setAssist("spotter") }
 
         // Set Control Deck
         binding.btnCompleteSet.setOnClickListener { repo.logCompletedSet() }
@@ -2662,17 +2663,21 @@ class MainActivity : AppCompatActivity() {
 
         val p = currentPalette
         val d = resources.displayMetrics.density
+        // A weight pill lights for the weight part, an assist pill for the assist: "chains+burnout" lights both.
+        val weightPart = ModeCombos.weightPart(norm)
+        val assistPart = ModeCombos.assistPart(norm)
         val modes = listOf(
             Triple("standard", "Standard", binding.btnModeStandard),
-            Triple("spotter", "Spotter", binding.btnModeSpotter),
-            Triple("burnout", "Burnout", binding.btnModeBurnout),
             Triple("eccentric", "Eccentric", binding.btnModeEccentric),
             Triple("chains", "Chains", binding.btnModeChains),
-            Triple("smart_flex", "Smart Flex", binding.btnModeSmartFlex)
+            Triple("smart_flex", "Smart Flex", binding.btnModeSmartFlex),
+            Triple("spotter", "Spotter", binding.btnModeSpotter),
+            Triple("burnout", "Burnout", binding.btnModeBurnout)
         )
         modes.forEach { (id, label, view) ->
-            val selected = norm == id
+            val selected = id == weightPart || id == assistPart
             view.text = label
+            view.isSelected = selected
             view.background = if (selected) p.accentPillDrawable(d, 12f) else p.elevatedPillDrawable(d, 12f)
             view.setTextColor(if (selected) p.accentTextColor else p.textPrimary)
         }
@@ -2698,6 +2703,7 @@ class MainActivity : AppCompatActivity() {
             expModes.forEach { (id, label, view) ->
                 val selected = norm == id
                 view.text = label
+                view.isSelected = selected
                 view.background = if (selected) p.accentPillDrawable(d, 10f) else p.elevatedPillDrawable(d, 10f)
                 view.setTextColor(if (selected) p.accentTextColor else p.textPrimary)
             }

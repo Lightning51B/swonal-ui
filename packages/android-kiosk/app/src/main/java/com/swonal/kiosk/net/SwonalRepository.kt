@@ -126,6 +126,13 @@ data class KioskUiState(
     val autoAdjustWeights: Boolean = false,
     val experimentalModesEnabled: Boolean = false,
     val daemonExperimentalModesUnsupported: Boolean = false,
+    /**
+     * True only while the daemon's last `/health` read said it can run a combined mode
+     * (`composite_modes: true`); false before any read, after one that failed, from an older daemon,
+     * and from when the local daemon disconnects until a read says true again (a read started before
+     * the disconnect can still land after it: the flag isn't tied to a socket).
+     */
+    val compositeModesSupported: Boolean = false,
     val musicProviders: List<MusicProviderInfo> = emptyList(),
     val musicState: MusicPlaybackState = MusicPlaybackState(),
     val musicDevices: List<MusicDevice> = emptyList(),
@@ -1830,7 +1837,9 @@ class SwonalRepository(
                     _uiStateFlow.update {
                         it.copy(
                             localFailSafeConnected = connected,
-                            daemonConnected = if (it.syncMode == SyncMode.STANDALONE) connected else it.daemonConnected
+                            daemonConnected = if (it.syncMode == SyncMode.STANDALONE) connected else it.daemonConnected,
+                            // A daemon that comes back may be another version: its /health says again.
+                            compositeModesSupported = connected && it.compositeModesSupported
                         )
                     }
                     if (connected) {
@@ -1839,6 +1848,8 @@ class SwonalRepository(
                         if (health != null) {
                             noteDirectHoldSupport(ws, health)
                             applyDaemonHealth(health)
+                        } else {
+                            noteDaemonHealthUnread()
                         }
                         scheduleLaunchRestoreIfPending()
                         if (prefs.experimentalModesEnabled || experimentalSyncPending.get()) {
@@ -2290,8 +2301,11 @@ class SwonalRepository(
             ?: runCatching {
                 if (prefs.syncMode == SyncMode.SERVER_SYNC && prefs.syncServerUrl.isNotBlank()) api.getDaemonHealth() else null
             }.getOrNull()
-        if (health != null) applyDaemonHealth(health)
+        if (health != null) applyDaemonHealth(health) else noteDaemonHealthUnread()
     }
+
+    /** No `/health` could be read: mode picks don't combine until a read says `composite_modes: true` (or one is shown). */
+    private fun noteDaemonHealthUnread() = _uiStateFlow.update { it.copy(compositeModesSupported = false) }
 
     /**
      * The direct daemon socket whose daemon's `/health` was last read while that socket was open, and
@@ -2338,7 +2352,9 @@ class SwonalRepository(
     private fun applyDaemonHealth(health: DaemonHealth) {
         val limits = WeightLimits.fromDaemon(health)
         val previous = _uiStateFlow.value.weightLimits
-        _uiStateFlow.update { it.copy(isMockMode = health.mockMode, weightLimits = limits) }
+        _uiStateFlow.update {
+            it.copy(isMockMode = health.mockMode, weightLimits = limits, compositeModesSupported = health.compositeModes == true)
+        }
         if (limits != previous) {
             // The overload pill was worked out against the old range
             val ui = _uiStateFlow.value
@@ -3055,6 +3071,8 @@ class SwonalRepository(
             publishSetRepsLocked()
             if (frame.weightEnabled) weightOnFramesSeen.incrementAndGet()
             _telemetryFlow.value = frame
+            // The daemon's own mode is shown now, not a pick no link carried.
+            if (modeShownUnsent != null) modeShownUnsent = null
             // Any frame reading the weight on, live or not: closing the prompt only uncovers WEIGHT OFF.
             if (frame.weightEnabled) dismissRepPromptLocked()
             noteFrameForLaunchRestoreLocked(frame, live)
@@ -5938,9 +5956,42 @@ class SwonalRepository(
         }
     }
 
+    /**
+     * A mode pill tap ([mode] is the pill's own mode): sends the mode [ModePills.next] makes of the
+     * one shown, at the weight shown, allowed while engaged like the lifter's other buttons. A weight
+     * pill keeps the assist, an assist pill turns it on or off. Combining is available while the
+     * daemon says it runs combined modes ([KioskUiState.compositeModesSupported]) or one is shown
+     * (normally one the daemon took). Where it isn't (or an experimental mode is shown), every pill
+     * gives its own mode alone, exactly as before combined modes (Standard turns Spotter off), and a
+     * pick that would have combined reads `/health` again. Nothing is sent for an experimental mode
+     * while they're off.
+     */
     fun setDynamicMode(mode: String) {
+        changeMode(mode, toggle = true)
+    }
+
+    /**
+     * Turns [assist] (Spotter or Burnout; anything else is ignored) on with the weight mode shown,
+     * replacing the other assist, and never turns it off: VBT "Enable Spotter". Sends nothing when that
+     * assist is on already, unless no link carried the pick that shows it and no frame has replaced it since.
+     * Where it can't combine (see [setDynamicMode]) it is the assist alone, as
+     * before combined modes.
+     */
+    fun setAssist(assist: String) {
+        if (assist.lowercase(Locale.US) in ModeCombos.ASSISTS) changeMode(assist, toggle = false)
+    }
+
+    /**
+     * The mode a pick (a pill or [setAssist]) last showed without any link carrying it ([MotorSend.NO_LINK]):
+     * shown, but never sent. A repeat [setAssist] of that mode sends it again instead of taking it as on already.
+     * A pick a link carried clears it, and so does any telemetry frame (the daemon's own mode is shown then); a
+     * refused pick, which shows nothing, leaves it. Other weight sends don't touch it: at worst one more send of
+     * the mode shown, as every tap was before combined modes. Guarded by [telemetryLock].
+     */
+    private var modeShownUnsent: String? = null
+
+    private fun changeMode(mode: String, toggle: Boolean) {
         if (_uiStateFlow.value.authRequired) return
-        val current = _telemetryFlow.value
         val norm = mode.lowercase(Locale.US)
         if (Units.isExperimentalMode(norm) && !prefs.experimentalModesEnabled) {
             _effectsFlow.tryEmit(
@@ -5948,12 +5999,36 @@ class SwonalRepository(
             )
             return
         }
-        val targetPct = if (current.profileMode.equals(norm, ignoreCase = true) && current.modifierPct > 0) {
-            Units.clampModifierPctForMode(norm, current.modifierPct)
-        } else {
-            Units.dynamicModeDefaultPct(norm)
+        // Serialized with telemetry frame publication/clearing under [telemetryLock] so an older frame
+        // cannot clear a newer NO_LINK pick's [modeShownUnsent] marker while the optimistic mode is shown.
+        var shouldRefreshHealth = false
+        synchronized(telemetryLock) {
+            if (_uiStateFlow.value.authRequired) return@synchronized
+            val current = _telemetryFlow.value
+            val shown = current.profileMode.lowercase(Locale.US)
+            val combined = ModePills.next(shown, norm, toggle)
+            // A combined mode shown (normally one the daemon took, though its /health didn't say so; for a frame, one
+            // just sent and not yet answered) lets the picks combine too.
+            val canCombine = _uiStateFlow.value.compositeModesSupported || ModeCombos.isComposite(shown)
+            // Can't combine (not confirmed, or an experimental mode shown): the picked mode alone, exactly as on main.
+            val next = if (canCombine && combined != null) combined else norm
+            // setAssist with that assist on already: nothing to change, unless no link carried the pick that shows it.
+            if (!toggle && next == shown && shown != modeShownUnsent) return@synchronized
+            // Not confirmed (perhaps a read failed just after a restart): read /health again so a later pick can combine.
+            if (!canCombine && combined != null && ModeCombos.isComposite(combined)) shouldRefreshHealth = true
+            val targetPct = if (canCombine && combined != null) {
+                ModePills.modifierPct(shown, current.modifierPct, next, norm)
+            } else {
+                ModePills.alonePct(shown, current.modifierPct, next)
+            }
+            val sent = setWeight(current.targetWeightLb, next, targetPct, allowWhileEngaged = true)
+            when (sent) {
+                MotorSend.NO_LINK -> modeShownUnsent = next
+                MotorSend.SENT -> modeShownUnsent = null
+                else -> Unit
+            }
         }
-        setWeight(current.targetWeightLb, norm, targetPct, allowWhileEngaged = true)
+        if (shouldRefreshHealth) scope.launch { refreshDaemonHealth() }
     }
 
     fun stepModifierPct(deltaPct: Int) {
@@ -7798,9 +7873,9 @@ class SwonalRepository(
     /**
      * Under [telemetryLock]: what a Free Lift pick of [exercise] loads for [userId]: their remembered
      * Free Lift weight, mode and modifier on it, else [fallbackWeightLb] (the PR-based suggestion; null
-     * leaves the weight), with load-adding modes reset to standard at 0% on an exercise they never did
-     * ([ExerciseSettingsPolicy.forFreeLift]). The attachment is not part of it: it resolves through
-     * [KioskUiState.accessoryFor].
+     * leaves the weight), with a load-adding weight mode reset to standard at 0% on an exercise they
+     * never did, keeping Spotter or Burnout ([ExerciseSettingsPolicy.forFreeLift]). The attachment is
+     * not part of it: it resolves through [KioskUiState.accessoryFor].
      */
     private fun freeLiftSettingsLocked(userId: String?, exercise: Exercise, fallbackWeightLb: Double?): ExerciseSettings {
         val pref = userId?.let { rememberedCache.freeLift(it, exercise.id) }
