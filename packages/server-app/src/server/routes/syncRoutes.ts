@@ -1,3 +1,4 @@
+import { exportCatalog, programCatalogFingerprint, programIds, receiveCatalog } from '../services/catalogSync';
 import { insertProgram, programRecord, unpackProgram, withDays } from '../services/programs';
 import { Router } from 'express';
 import { endDeletedActiveSession, sessionCoordinator } from '../services/sessionState';
@@ -341,6 +342,10 @@ export interface SyncRouterDeps {
 
 export function createSyncRouter(deps: SyncRouterDeps): Router {
   const router = Router();
+
+  router.get('/program-catalog', (_req, res) => { res.json(programIds()); });
+  router.post('/program-catalog', receiveCatalog);
+  router.post('/program-catalog/export', exportCatalog);
 
   router.get('/status', async (_req, res, next) => {
     try {
@@ -1067,7 +1072,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
       const sinceRaw = typeof req.query.since === 'string' ? Number(req.query.since) : 0;
       const sinceMs = Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : 0;
       const payload = await buildPullPayload(sinceMs, sinceMs > 0);
-      res.json(payload);
+      res.json({ ...payload, programCatalogSha256: programCatalogFingerprint() });
     } catch (err) {
       next(err);
     }

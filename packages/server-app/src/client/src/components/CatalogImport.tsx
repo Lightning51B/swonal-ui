@@ -55,8 +55,8 @@ export function CatalogImport({ disabled, server, onImported }: {
     <details className="rounded-xl border border-current/20 px-3">
       <summary className="cursor-pointer py-3 font-bold"><Upload className="inline mr-2" size={17} />Import catalog</summary>
       <div className="space-y-3 pb-3 text-sm">
-        <p>{server ? 'Adds to this server only. Connect directly to the trainer to install there.' :
-          'Adds to this trainer for all profiles.'} Existing programs, workouts and movements are kept.</p>
+        <p>Imports for all profiles. With server sync enabled, paired trainers and servers
+          share missing programs automatically. Existing programs, workouts and movements are kept.</p>
         <label className="block">Version 3 catalog (.zip or .db) · up to 128 MiB
           <input type="file" accept=".zip,.db,.sqlite,.sqlite3" ref={input} disabled={uploading}
             className="mt-2 block w-full file:mr-2 file:rounded-xl file:px-3 file:min-h-12"

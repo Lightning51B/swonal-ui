@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { copyFileSync, createWriteStream, existsSync, renameSync } from 'node:fs';
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
@@ -13,7 +14,7 @@ import { CATALOG_EXERCISES, reconcileExerciseCatalog } from './exerciseCatalog';
 import { programLibraryPath } from './programLibrary';
 
 const optional = new Set(rules.programKeys);
-const MAX_BYTES = 128 * 1024 * 1024;
+export const MAX_BYTES = 128 * 1024 * 1024;
 
 function query(path: string, sql: string) {
   const db = new DatabaseSync(path, { readOnly: true });
@@ -135,7 +136,7 @@ async function catalogSource(upload: string, directory: string) {
 }
 
 let importing = false;
-export async function importCatalog(req: Request, res: Response) {
+export async function importCatalog(req: Request, res: Response, expectedSha?: string) {
   const size = Number(req.headers['content-length']);
   if (!req.is('application/octet-stream') || req.headers['content-encoding'] ||
       req.headers['transfer-encoding'] || !Number.isSafeInteger(size) || size < 512 || size > MAX_BYTES) {
@@ -153,7 +154,10 @@ export async function importCatalog(req: Request, res: Response) {
     await mkdir(parent, { recursive: true });
     temp = await mkdtemp(join(parent, '.catalog-'));
     const upload = join(temp, 'upload.db');
+    const digest = expectedSha ? createHash('sha256') : undefined;
+    if (digest) req.on('data', (chunk) => digest.update(chunk));
     await pipeline(req, createWriteStream(upload, { flags: 'wx', mode: 0o600 }));
+    if (digest && digest.digest('hex') !== expectedSha) throw new Error('Catalog checksum mismatch');
     const source = await catalogSource(upload, temp);
     res.json(await mergeCatalog(source, join(temp, 'merged.db'), () => isRequestAuthenticated(req)));
   } catch {
