@@ -7,6 +7,8 @@ import com.swonal.kiosk.model.SwonalJson
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
+import java.util.zip.CRC32
+import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -60,12 +62,39 @@ internal suspend fun SwonalDatabase.addProgramMovements(keys: Set<String>, dirty
     }
 }
 
+// Never extract a path supplied by an archive. Enforce both the declared and actual byte counts.
+private fun unpackCatalog(archive: File, output: File) {
+    ZipFile(archive).use { zip ->
+        require(zip.size() == 1)
+        val entry = zip.entries().nextElement()
+        require(entry.name.matches(Regex("""[^/\\]+\.(db|sqlite|sqlite3)""", RegexOption.IGNORE_CASE)))
+        require(entry.size in 512..ProgramImport.MAX_BYTES)
+        val crc = CRC32()
+        var written = 0L
+        zip.getInputStream(entry).use { input ->
+            output.outputStream().use { out ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    written += count
+                    require(written <= entry.size)
+                    crc.update(buffer, 0, count)
+                    out.write(buffer, 0, count)
+                }
+            }
+        }
+        require(written == entry.size && crc.value == entry.crc)
+    }
+}
+
 internal suspend fun SwonalDatabase.importPrograms(
     input: InputStream, size: Long, unlocked: () -> Boolean = { true }, authorized: suspend () -> Boolean
 ): CatalogResult = withContext(Dispatchers.IO) {
     require(size in 512..ProgramImport.MAX_BYTES)
     val target = requireNotNull(programLibrary.file)
     val upload = File.createTempFile("catalog-", ".db", target.parentFile)
+    var extracted: File? = null
     var staged: File? = null
     try {
         upload.outputStream().use { out ->
@@ -78,8 +107,15 @@ internal suspend fun SwonalDatabase.importPrograms(
                 left -= n
             }
         }
+        val zipped = upload.inputStream().use { it.read() == 0x50 && it.read() == 0x4b }
+        val source = if (zipped) {
+            File.createTempFile("unpacked-", ".db", target.parentFile).also {
+                extracted = it
+                unpackCatalog(upload, it)
+            }
+        } else upload
         val driver = BundledSQLiteDriver()
-        driver.open(upload.path).use { it.validatePackage() }
+        driver.open(source.path).use { it.validatePackage() }
         val dest = File.createTempFile("merged-", ".db", target.parentFile)
         staged = dest
         if (target.exists()) target.copyTo(dest, overwrite = true)
@@ -89,7 +125,7 @@ internal suspend fun SwonalDatabase.importPrograms(
                 ProgramImport.rules.schema.forEach { db.execSQL(it) }
                 db.execSQL("PRAGMA user_version=3")
             }
-            db.prepare("ATTACH DATABASE ? AS incoming").useStmt { it.bindText(1, upload.path); it.step() }
+            db.prepare("ATTACH DATABASE ? AS incoming").useStmt { it.bindText(1, source.path); it.step() }
             db.execSQL("BEGIN")
             ProgramImport.rules.merge.forEach { db.execSQL(it) }
             db.execSQL("COMMIT")
@@ -110,6 +146,7 @@ internal suspend fun SwonalDatabase.importPrograms(
         CatalogResult(counts.first, counts.second, added)
     } finally {
         upload.delete()
+        extracted?.delete()
         staged?.delete()
     }
 }

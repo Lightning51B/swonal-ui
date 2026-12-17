@@ -3,6 +3,8 @@ package com.swonal.kiosk.db
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.*
@@ -27,7 +29,21 @@ class ProgramImportTest {
             }
             assertTrue(db.listExercises().isEmpty())
             assertTrue(db.programLibrary.list().isEmpty())
-            assertEquals(CatalogResult(1, 1, 1), install())
+            suspend fun zipInstall(vararg names: String): CatalogResult {
+                val archive = File(root, "package.zip")
+                ZipOutputStream(archive.outputStream()).use { zip ->
+                    for (name in names) {
+                        zip.putNextEntry(ZipEntry(name))
+                        file.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                }
+                return archive.inputStream().use { db.importPrograms(it, archive.length()) { true } }
+            }
+            assertTrue(runCatching { zipInstall("../unsafe.db") }.isFailure)
+            assertTrue(runCatching { zipInstall("one.db", "two.db") }.isFailure)
+            assertTrue(db.listExercises().isEmpty())
+            assertEquals(CatalogResult(1, 1, 1), zipInstall("program-library.db"))
             assertEquals("bench-press", db.listExercises().single().catalogKey)
             val user = db.createUser("Test")
             val template = db.standaloneWorkout(user.id, "w")
