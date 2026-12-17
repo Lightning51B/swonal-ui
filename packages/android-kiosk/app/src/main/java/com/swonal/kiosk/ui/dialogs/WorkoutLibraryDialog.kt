@@ -18,6 +18,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.swonal.kiosk.R
 import com.swonal.kiosk.ui.ProgramWeekView
 import com.swonal.kiosk.db.ProgramRun
 import com.swonal.kiosk.db.DAY_MS
@@ -158,11 +159,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
         root.addView(wrapScrollable(contentContainer, 720))
 
-        renderContent()
+        renderContent(browse = arguments?.getBoolean("browsePrograms") == true)
         return root
     }
 
-    private fun renderContent() {
+    private fun renderContent(browse: Boolean = false) {
         val p = palette
         val d = resources.displayMetrics.density
         tabRoutines.text = routinesTabLabel()
@@ -177,7 +178,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         when (selectedTab) {
             0 -> renderRoutinesTab()
             1 -> renderExercisesTab()
-            else -> renderPrograms()
+            else -> renderPrograms(browse)
         }
     }
 
@@ -391,7 +392,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         draw()
     }
 
-    private fun renderPrograms() {
+    private fun renderPrograms(browse: Boolean) {
         val r = repo
         val user = r.uiStateFlow.value.activeUser ?: return
         val host = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
@@ -468,10 +469,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 }
                 return@launch
             }
-            if (plans.isNotEmpty()) host.addView(makeSectionLabel("${user.name} · Training calendar"))
-            host.programRow(makeAccentButton("+ New program") {
-                if (!r.uiStateFlow.value.authRequired) buildProgram(user.id, templates)
-            })
             val library = try {
                 r.localEngine.db.programLibrary.list()
             } catch (e: CancellationException) {
@@ -479,11 +476,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             } catch (_: Exception) {
                 emptyList()
             }
-            if (!isAdded || host.parent == null) return@launch
-            if (library.isNotEmpty()) host.programRow(makePillButton("Browse library (${library.size})") {
+            if (!isAdded || host.parent == null || r.uiStateFlow.value.activeUser?.id != user.id) return@launch
+            if (browse) return@launch showLibrary(host, library)
+            if (plans.isNotEmpty()) host.addView(makeSectionLabel("${user.name} · Training calendar"))
+            programChoices(host, makeAccentButton(getString(R.string.choose_program)) {
                 showLibrary(host, library)
             })
-            if (plans.isEmpty()) host.addView(makeCardHeading("Build your first week", "Choose saved routines in training order. Repeat a week or change the workouts as you go."))
+            if (plans.isEmpty()) host.addView(makeCardHeading("Build your first week",
+                "Choose saved routines in training order. Repeat a week or change the workouts as you go."))
             val cards = mutableListOf<Pair<TrainingProgram, LinearLayout>>()
             if (plans.isNotEmpty()) {
                 host.programRow(makeInput("Search name, level or length (e.g. 4 wk)").apply {
@@ -588,10 +588,29 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
+    private fun programChoices(host: LinearLayout, primary: View) {
+        val row = LinearLayout(requireContext())
+        row.addView(primary, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(8) })
+        row.addView(makePillButton(getString(R.string.create_program)) {
+            val ui = repo.uiStateFlow.value
+            if (!ui.authRequired && ui.activeUser?.id == shelfUser && !repo.isWeightCurrentlyEngaged()) {
+                val routines = ui.templates.filter { it.userId == shelfUser }.associateBy { it.id }
+                buildProgram(shelfUser, routines)
+            }
+        }, LinearLayout.LayoutParams(0, dp(52), 1f))
+        host.programRow(row)
+    }
+
     private fun showLibrary(host: LinearLayout, plans: List<LibraryProgram>) {
         (contentContainer.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
         host.removeAllViews()
-        host.programRow(makePillButton("Back to my programs") { renderContent() })
+        host.addView(makeCardHeading(getString(R.string.choose_program), null))
+        programChoices(host, makePillButton("My Programs") { renderContent() })
+        if (plans.isEmpty()) {
+            host.addView(makeCardHeading("Program catalog unavailable",
+                "This trainer needs a separately installed catalog. Choose Create Your Own to build a program from saved routines."))
+            return
+        }
         val search = makeInput("Search programs", programQuery)
         host.programRow(search)
         val controls = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
@@ -645,7 +664,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             }
             var shown = 0
             results.removeAllViews()
-            results.addView(makeSectionLabel("${matches.size} library programs"))
+            results.addView(makeSectionLabel(when (matches.size) {
+                0 -> "No matching programs"
+                1 -> "1 program"
+                else -> "${matches.size} programs"
+            }))
             fun more() {
                 for (plan in matches.drop(shown).take(20)) {
                     results.programRow(libraryRow(plan) {

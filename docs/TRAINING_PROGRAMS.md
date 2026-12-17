@@ -4,9 +4,13 @@ A program belongs to one lifter. Each training day points to a saved routine, in
 
 ## Start from the library
 
-Open **Calendar → Browse library** on the trainer or use the calendar button next to your profile in the companion. Find a program and select **Start program** or **Start or resume program**. This enrolls the active lifter and starts the next workout through the normal workout flow. In Settings the action queues it for the trainer. **Use my saved routines** remains available for a custom version.
+On the trainer, tap **Choose a Program** below the profile bar. If a program is already active, tap **Change Program** beside its name. Browsing keeps your current program active. Starting another program pauses the previous one. Use **My Programs** to review or resume saved programs.
 
-The trainer shows the active unfinished program under the active profile. Select a week, swipe, or use the arrows. Day 1 starts on the enrollment date. Later weeks can appear if workouts move past the original schedule. Tap the week counter to return to today. Select a day and choose **View workout** to see logged exercises or preview a routine. Tap the program title to open the full calendar. **Start workout** launches the next unfinished workout. The card collapses during a session and disappears when there are no unfinished programs.
+The catalog is installed separately. Without it, use **Create Your Own** to build a program from saved routines.
+
+On the companion, use the calendar button next to your profile. Find a program and select **Start program** or **Start or resume program**. This enrolls the active lifter and starts the next workout through the normal workout flow. In Settings the action queues it for the trainer. **Use my saved routines** remains available for a custom version.
+
+The trainer shows the active unfinished program under the active profile. Select a week, swipe, or use the arrows. Day 1 starts on the enrollment date. Later weeks can appear if workouts move past the original schedule. Tap the week counter to return to today. Select a day and choose **View workout** to see logged exercises or preview a routine. Tap the program title to open the full calendar. **Start workout** launches the next unfinished workout. The calendar collapses during a session. When there is no active unfinished program, **Choose a Program** appears between workouts.
 
 Library rows show the schedule and total workouts alongside the longest workout duration and difficulty. Open a row for the full program.
 
@@ -19,7 +23,7 @@ Search by name and combine level, length, days per week, goal, training type, ma
 ## Build a program
 
 1. Select the lifter. Save their routines first.
-2. On the trainer, open **Routines & Exercises → Programs → New program**. On a phone, open **Builder** (or **Workouts** on a sync server) and choose **New program**. The web settings page also has a program builder.
+2. On the trainer, open **Calendar → Create Your Own**. On a phone, open **Builder** (or **Workouts** on a sync server) and choose **New program**. The web settings page also has a program builder.
 3. Enter a name, optionally add a description and level, then choose routines in training order. On the trainer, the preview updates as you add routines or choose preferred training days. Select a day and tap **View workout** to check its exercises. Add a new week or repeat the last week. Each week can have 1–7 training days. A program can span 1–52 weeks.
 4. Save and expand the program to review the weeks. **Start next** uses the normal workout flow. In Settings, **Queue next** sends the routine to the trainer. Saving alone never starts a workout.
 
@@ -84,7 +88,7 @@ The offline SQLite library works without a server. Sync and restore carry an opt
 
 ## Optional Tonal library
 
-The trainer and server read a separate, private SQLite catalog offline. Open **Programs → Browse library** to search by name, view the schedule and inspect a day's sets. The workout engine preserves exercise order, warm-ups, rep targets, duration targets and explicit rest breaks. Round and repetition labels come from the source set. Each row executes once in source order. Imported cable steps use the active lifter’s saved weight for that exercise and rep target, then Free Lift memory, then a starting estimate from personal records. Without history they start at 5 lb. The standalone web server uses personal records because saved exercise preferences live on the trainer. Check the displayed load before lifting.
+The trainer and server read a separate, private SQLite catalog offline. On the trainer, open **Calendar → Choose a Program** to search by name, view the schedule and inspect a day's sets. The workout engine preserves exercise order, warm-ups, rep targets, duration targets and explicit rest breaks. Round and repetition labels come from the source set. Each row executes once in source order. Imported cable steps use the active lifter’s saved weight for that exercise and rep target, then Free Lift memory, then a starting estimate from personal records. Without history they start at 5 lb. The standalone web server uses personal records because saved exercise preferences live on the trainer. Check the displayed load before lifting.
 
 **Auto-Adjust Weights** in the trainer’s profile settings controls progression. When enabled, full-weight rep sets can update the saved weight under Swonal’s existing rules, including **First Set Only**. Warm-ups, discounted and timed intervals do not adjust the working weight. With progression off, the trainer still recalls personal weights. The imported percentage scales the working weight once. V1 limits apply to the total including dynamic resistance.
 

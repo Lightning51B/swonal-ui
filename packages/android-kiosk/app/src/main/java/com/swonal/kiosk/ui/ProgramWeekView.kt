@@ -33,6 +33,7 @@ internal class ProgramWeekView(
     initialDay: Long? = null,
     private val minutes: Int? = null,
     private val openProgram: (() -> Unit)? = null,
+    private val changeProgram: (() -> Unit)? = null,
     private val startWorkout: (() -> Unit)? = null,
     private val onSelection: (Long) -> Unit = {},
     private val viewWorkout: (Long) -> Unit
@@ -76,6 +77,15 @@ internal class ProgramWeekView(
         orientation = VERTICAL
         val header = row(48)
         header.addView(title, LayoutParams(0, -1, 1f).apply { marginEnd = dp(8) })
+        changeProgram?.let { change ->
+            header.addView(label(context.getString(R.string.change_program), 15, p.accentInk).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(16), 0, dp(16), 0)
+                background = p.elevatedPillDrawable(scale)
+                isFocusable = true
+                setOnClickListener { change() }
+            }, LayoutParams(-2, -1).apply { marginEnd = dp(16) })
+        }
         header.addView(counter, LayoutParams(-2, -1))
         openProgram?.let { open ->
             title.contentDescription = "${plan.name}, View program"
