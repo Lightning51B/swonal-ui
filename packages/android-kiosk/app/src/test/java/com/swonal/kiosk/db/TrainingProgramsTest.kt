@@ -40,6 +40,47 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun onlyTheNextRoutineCountsEvenWhenCompletedEarly() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val exercise = db.createExercise("Press", "Chest")
+            suspend fun routine(name: String) = db.createTemplate(user.id, name, null, emptyList()).id
+            val next = routine("Upper")
+            val second = routine("Lower")
+            val later = routine("Core")
+            val unrelated = routine("Upper")
+            val plan = db.createProgram(TrainingProgram(user.id, "Build", listOf(listOf(next, second, later))))
+            val today = localDay(System.currentTimeMillis())
+            db.changeProgram(ProgramChange(user.id, plan.id, "move", index = 0, day = today + 7))
+            val scheduled = db.changeProgram(ProgramChange(user.id, plan.id, "extra", day = today, templateId = next))
+            assertEquals(today + 7, scheduled.calendarDays(today).first())
+
+            suspend fun finish(templateId: String?): TrainingProgram {
+                val session = db.createSession(user.id, templateId)
+                checkNotNull(db.insertSetAndEvaluatePr(
+                    session.id, user.id, exercise.id, setNumber = 1, mode = "STANDARD", modifierPct = 0,
+                    weightLb = 20.0, repsCompleted = 10, volumeLb = 200.0, rpe = null, oneRepMaxEst = 26.0
+                ))
+                db.markSessionCompleted(session.id)
+                return db.listPrograms(user.id).single()
+            }
+            for (id in listOf(null, unrelated, later, scheduled.state.extraTemplates.getValue(0))) {
+                val unchanged = finish(id)
+                assertEquals("active", unchanged.state.status)
+                assertEquals(0, unchanged.completed)
+            }
+            val early = finish(next)
+            assertEquals(1, early.completed)
+            assertEquals(second, early.nextActiveTemplateId())
+            assertEquals(200.0, early.history.single().volumeLb)
+            assertEquals(5, db.listSessions(user.id).size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun selectedDaysAndOneOffMove() {
         val plan=TrainingProgram("u","Plan", listOf(listOf("a","b","c")),createdAtMs=4*DAY_MS,
             run=ProgramRun("p",4*DAY_MS,weekdays=listOf(1,3,5),moves=mapOf(1 to 9L)))

@@ -6,7 +6,7 @@ A program belongs to one lifter. Each training day points to a saved routine, in
 
 Open **Calendar → Browse library** on the trainer or use the calendar button next to your profile in the companion. Find a program and select **Start program** or **Start or resume program**. This enrolls the active lifter and starts the next workout through the normal workout flow. In Settings the action queues it for the trainer. **Use my saved routines** remains available for a custom version.
 
-The trainer shows the active unfinished program under the active profile. Swipe the week or use the arrows. Tap a completed day to see logged exercises or a scheduled day to preview the routine. **Start workout** launches the next unfinished workout. The card collapses during a session and disappears when there are no unfinished programs.
+The trainer shows the active unfinished program under the active profile. Select a week, swipe, or use the arrows. Day 1 starts on the enrollment date. Later weeks can appear if workouts move past the original schedule. Tap the week counter to return to today. Select a day and choose **View workout** to see logged exercises or preview a routine. Tap the program title to open the full calendar. **Start workout** launches the next unfinished workout. The card collapses during a session and disappears when there are no unfinished programs.
 
 Library rows show the schedule and total workouts alongside the longest workout duration and difficulty. Open a row for the full program.
 
@@ -20,7 +20,7 @@ Search by name and combine level, length, days per week, goal, training type, ma
 
 1. Select the lifter. Save their routines first.
 2. On the trainer, open **Routines & Exercises → Programs → New program**. On a phone, open **Builder** (or **Workouts** on a sync server) and choose **New program**. The web settings page also has a program builder.
-3. Enter a name, optionally add a description and level, then choose routines in training order. Add a new week or repeat the last week. Each week can have 1–7 training days. A program can span 1–52 weeks.
+3. Enter a name, optionally add a description and level, then choose routines in training order. On the trainer, the preview updates as you add routines or choose preferred training days. Select a day and tap **View workout** to check its exercises. Add a new week or repeat the last week. Each week can have 1–7 training days. A program can span 1–52 weeks.
 4. Save and expand the program to review the weeks. **Start next** uses the normal workout flow. In Settings, **Queue next** sends the routine to the trainer. Saving alone never starts a workout.
 
 ## Manage a run
@@ -39,7 +39,7 @@ Tap the time target on the trainer to start, pause or resume an interval. Cable 
 
 To resume an interrupted session on the trainer, open the active run with no other session running and choose **Resume interrupted workout**. The unfinished workout must have a matching sequence of logged steps and a fresh weight-off reading. Partner sessions are excluded from interrupted-session recovery. For Work In, both lifters should first enroll in the same imported program and reach the same unmodified day. Each lifter gets credit for their own logged sets in the owner's completed session.
 
-Progress uses completed, undeleted sessions that started in the run's active windows and contain at least one live set for this lifter. Workouts count in sequence. Deleting history can reduce progress. The run report shows total loaded volume, training time, the percentage of processed slots trained, first and best loads, run bests and the previous completed run's volume. The trainer also uses local PR events and Strength Score history when available. Completing every day earns the all-workouts badge. Skips never earn credit toward the badge.
+Progress uses completed, undeleted sessions that started in the run's active windows and contain at least one live set for this lifter. Workouts count in sequence. You can finish the next workout before its scheduled date, either from the program or by starting the same routine from Saved Routines. Swonal matches the routine ID, so a different routine with the same name does not count. Free Lift, standalone calendar extras and later workouts done out of order stay in your workout history without advancing the program. Deleting history can reduce progress. The run report shows total loaded volume, training time, the percentage of processed slots trained, first and best loads, run bests and the previous completed run's volume. The trainer also uses local PR events and Strength Score history when available. Completing every day earns the all-workouts badge. Skips never earn credit toward the badge.
 
 ## Create through MCP
 

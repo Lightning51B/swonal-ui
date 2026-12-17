@@ -18,6 +18,8 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.swonal.kiosk.ui.ProgramWeekView
+import com.swonal.kiosk.db.ProgramRun
 import com.swonal.kiosk.db.DAY_MS
 import com.swonal.kiosk.db.calendarDays
 import com.swonal.kiosk.db.localDay
@@ -195,53 +197,39 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         addView(child, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
 
-    private fun programCalendar(plan: TrainingProgram, templates: Map<String, WorkoutTemplate>): LinearLayout {
+    private fun programCalendar(
+        plan: TrainingProgram,
+        templates: Map<String, WorkoutTemplate>,
+        initialDay: Long? = null,
+        bindPicker: (ProgramWeekView) -> Unit = {}
+    ): LinearLayout {
         val panel = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val preview = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         val today = localDay(System.currentTimeMillis())
-        val start = localDay(plan.createdAtMs)
         val dates = plan.calendarDays(today)
-        val days = plan.weeks.flatten()
-        val names = repo.uiStateFlow.value.exercises.associate { it.id to it.name }
-        val format = java.text.SimpleDateFormat("EEE, MMM d", java.util.Locale.getDefault()).apply {
-            timeZone = java.util.TimeZone.getTimeZone("UTC")
-        }
-        fun label(day: Long) = format.format(java.util.Date(day * DAY_MS))
-        val end = (maxOf(dates.maxOrNull() ?: start,plan.state.extras.values.maxOrNull() ?: start) - start).coerceAtLeast(0) / 7
-        val current = ((today - start) / 7).coerceIn(0L, end)
-        var week = current
-        fun render() {
-            panel.removeAllViews()
-            val first = start + week * 7
-            panel.addView(makeSectionLabel("Week of ${label(first)} · Started ${label(start)}"))
-            val nav = LinearLayout(requireContext())
-            nav.addView(makePillButton("‹ Previous") { week--; render() }.apply { isEnabled = week > 0 },
-                LinearLayout.LayoutParams(0, dp(48), 1f))
-            nav.addView(makePillButton("Today") { week = current; render() }, LinearLayout.LayoutParams(0, dp(48), 1f))
-            nav.addView(makePillButton("Next ›") { week++; render() }.apply { isEnabled = week < end },
-                LinearLayout.LayoutParams(0, dp(48), 1f))
-            panel.programRow(nav)
-            for (date in first..first + 6) {
-                val slots = dates.indices.filter { dates[it] == date }
-                val title = if (date == today) "Today · ${label(date)}" else label(date)
-                val extra=plan.state.extras.filterValues { it==date }
-                for ((key,_) in extra) panel.addView(makeCardHeading("$title · Extra",templates[plan.state.extraTemplates[key]]?.name))
-                if (slots.isEmpty() && extra.isEmpty()) {
-                    panel.addView(makeSectionLabel("$title · Rest"))
-                    continue
+        val ids = plan.weeks.flatten()
+        val exercises = repo.uiStateFlow.value.exercises.associateBy { it.id }
+        val picker = ProgramWeekView(requireContext(), palette, plan, dates, today, templates,
+            exercises.mapValues { it.value.muscleGroup }, initialDay,
+            onSelection = { preview.removeAllViews() }
+        ) { day ->
+            if (preview.childCount > 0) {
+                preview.removeAllViews()
+            } else {
+                fun show(id: String?, history: List<String>?) {
+                    val tpl = templates[id]
+                    val steps = history ?: tpl?.blocks.orEmpty().flatMap { it.items }.map {
+                        exercises[it.exerciseId]?.name ?: "Unavailable"
+                    }.distinct()
+                    preview.addView(makeCardHeading(tpl?.name ?: "Unavailable", steps.joinToString(" · ")))
                 }
-                for (i in slots) {
-                    val done = plan.history.getOrNull(i)
-                    val tpl = templates[days[i]]
-                    val exercises = done?.exercises ?: tpl?.blocks.orEmpty()
-                        .flatMap { it.items }.map { names[it.exerciseId] ?: "Unavailable" }.distinct()
-                    val status = if (done?.skipped==true) "Skipped" else if (done != null) "✓ Done" else if (i == plan.completed) "Up next" else "Planned"
-                    panel.addView(makeCardHeading("$title · $status", listOfNotNull(
-                        tpl?.name ?: "Unavailable", exercises.joinToString(" · ").takeIf { it.isNotBlank() }
-                    ).joinToString("\n")))
-                }
+                for ((key, date) in plan.state.extras) if (date == day) show(plan.state.extraTemplates[key], null)
+                for (i in dates.indices) if (dates[i] == day) show(ids[i], plan.history.getOrNull(i)?.exercises)
             }
         }
-        render()
+        bindPicker(picker)
+        panel.addView(picker)
+        panel.addView(preview)
         return panel
     }
 
@@ -254,7 +242,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
-    private fun LinearLayout.weekdays(selected: MutableSet<Int>) {
+    private fun LinearLayout.weekdays(selected: MutableSet<Int>, changed: () -> Unit = {}) {
         val row = LinearLayout(requireContext())
         fun draw() {
             row.removeAllViews()
@@ -262,6 +250,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 row.addView(makePillButton(name,i in selected) {
                     if (!selected.add(i)) selected.remove(i)
                     draw()
+                    changed()
                 },LinearLayout.LayoutParams(0,dp(52),1f))
             }
         }
@@ -523,6 +512,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 if (plan == (focus ?: plans.firstOrNull { it.state.status=="active" && it.completed < it.weeks.sumOf { w -> w.size } } ?: plans.first())) {
                     details.visibility = View.VISIBLE
                 }
+                details.programRow(programCalendar(plan, templates))
                 details.runControls(plan,plans,templates)
                 val next = templates[days.getOrNull(plan.completed)]
                 if (next != null && plan.state.status=="active") {
@@ -541,7 +531,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         dismiss()
                     })
                 } else details.addView(makeSectionLabel(if (plan.completed == days.size) "Program complete" else plan.state.status))
-                details.addView(programCalendar(plan, templates))
                 if (plan.description.isNotEmpty()) details.addView(makeCardHeading("About", plan.description))
                 var day = 0
                 plan.weeks.forEachIndexed { i, week ->
@@ -920,8 +909,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
         val name = makeInput("Program name", source?.name.orEmpty())
         val description = makeInput("About this program (optional)", source?.description.orEmpty())
-        host.programRow(name)
-        host.programRow(description)
         val levels = listOf("All levels", "Beginner", "Intermediate", "Advanced")
         var level = levels.indexOf(source?.level).coerceAtLeast(0)
         val difficulty = makePillButton(levels[level]) {}
@@ -929,44 +916,55 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             level = (level + 1) % levels.size
             difficulty.text = levels[level]
         }
-        host.programRow(difficulty)
-        val preferred=mutableSetOf<Int>()
-        host.weekdays(preferred)
+        val preferred = mutableSetOf<Int>()
         val weeks = initialWeeks.map { it.toMutableList() }.toMutableList()
         val schedule = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val controls = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         val save = makeAccentButton("Save program") {}
-        host.programRow(save)
-        host.addView(schedule)
+        val fields = LinearLayout(requireContext())
+        fields.addView(name, LinearLayout.LayoutParams(0, dp(52), 1f))
+        fields.addView(difficulty, LinearLayout.LayoutParams(dp(156), dp(52)).apply { marginStart = dp(8) })
+        host.programRow(fields)
+        host.programRow(schedule)
+        lateinit var picker: ProgramWeekView
+        fun programTitle() = name.text.toString().trim().ifBlank { "New program" }
         fun renderSchedule() {
+            val now = System.currentTimeMillis()
+            val plan = TrainingProgram(userId, programTitle(), weeks, createdAtMs = now,
+                run = ProgramRun("preview", now, weekdays = preferred.sorted()))
+            val dates = plan.calendarDays(localDay(now))
+            val day = if (weeks.last().isEmpty()) localDay(now) + weeks.lastIndex * 7 else dates.last()
             schedule.removeAllViews()
-            weeks.forEachIndexed { i, week ->
-                schedule.addView(makeCardHeading("Week ${i + 1}", week.mapIndexed { j, id ->
-                    "D${j + 1}   ${routines[id]?.name}"
-                }.joinToString("\n")))
-            }
-            if (weeks.last().isNotEmpty()) {
-                if (weeks.size < 52) {
-                    schedule.programRow(makePillButton("+ Add week") { weeks.add(mutableListOf()); renderSchedule() })
-                    schedule.programRow(makePillButton("Repeat last week") { weeks.add(weeks.last().toMutableList()); renderSchedule() })
-                }
+            schedule.addView(programCalendar(plan, routines, day) { picker = it })
+            controls.removeAllViews()
+            val buttons = mutableListOf<Pair<String, () -> Unit>>()
+            if (weeks.last().isNotEmpty() && weeks.size < 52) {
+                buttons.add("+ Add week" to { weeks.add(mutableListOf()); renderSchedule() })
+                buttons.add("Repeat last week" to { weeks.add(weeks.last().toMutableList()); renderSchedule() })
             }
             if (weeks.size > 1 || weeks.last().isNotEmpty()) {
-                schedule.programRow(makePillButton("Undo last day or empty week") {
+                buttons.add((if (weeks.last().isEmpty()) "Undo week" else "Undo last workout") to {
                     if (weeks.last().isEmpty()) weeks.removeAt(weeks.lastIndex)
                     else weeks.last().removeAt(weeks.last().lastIndex)
                     renderSchedule()
                 })
             }
+            controls.actions(*buttons.toTypedArray())
             if (weeks.last().size < 7) {
-                schedule.addView(makeSectionLabel("Week ${weeks.size} · Choose day ${weeks.last().size + 1}"))
+                controls.addView(makeSectionLabel("Week ${weeks.size} · Choose workout ${weeks.last().size + 1}"))
                 for (tpl in routines.values) {
-                    schedule.programRow(makePillButton("+ ${tpl.name}" + if (tpl.archivedAt != null) " (archived)" else "") {
+                    controls.programRow(makePillButton("+ ${tpl.name}" + if (tpl.archivedAt != null) " (archived)" else "") {
                         weeks.last().add(tpl.id)
                         renderSchedule()
                     })
                 }
             }
         }
+        name.doAfterTextChanged { picker.rename(programTitle()) }
+        host.weekdays(preferred) { renderSchedule() }
+        host.programRow(description)
+        host.programRow(save)
+        host.addView(controls)
         renderSchedule()
         save.setOnClickListener {
             if (r.uiStateFlow.value.authRequired || r.uiStateFlow.value.activeUser?.id != userId || r.isWeightCurrentlyEngaged()) return@setOnClickListener
