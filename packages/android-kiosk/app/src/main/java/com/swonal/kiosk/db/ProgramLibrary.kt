@@ -34,6 +34,8 @@ class ProgramLibrary(internal val file: File?) {
     internal val importing = Mutex()
     internal var definitions: List<CatalogExercise> = emptyList()
 
+    internal suspend fun programIds() = read("SELECT id FROM programs ORDER BY id COLLATE BINARY", null) { it.getText(0) }
+
     suspend fun workouts() = read(ProgramImport.rules.workouts, null) { s ->
         LibraryWorkout(s.getText(0), s.getText(1), if (s.isNull(2)) null else s.getInt(2),
             if (s.isNull(3)) null else s.getText(3), if (s.isNull(4)) null else s.getText(4), s.getText(5))

@@ -337,6 +337,7 @@ data class SyncPushResponse(
 
 @Serializable
 data class SyncPullResponse(
+    val programCatalogSha256: String? = null,
     val syncProtocolVersion: Int? = null,
     val serverTimeMs: Long = 0L,
     val users: List<StoredUserSyncRecord> = emptyList(),

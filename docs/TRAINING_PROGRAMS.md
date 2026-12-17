@@ -91,3 +91,9 @@ SELECT matchMethod, count(*) AS entries, count(DISTINCT catalogKey) AS exercises
 FROM set_details
 GROUP BY matchMethod;
 ```
+
+## Catalog sync
+
+When server sync is enabled and both peers support catalog transfers, install a catalog once on either side. The trainer compares the server’s SHA-256 of the sorted program IDs with its own after a successful pull. Matching libraries need no additional requests. If the checksums differ, the trainer requests the list of IDs and exchanges temporary ZIPs containing only the missing programs and their dependencies.
+
+Each side verifies the archive checksum before importing. Existing IDs keep their local versions, including any edits. This is an additive sync. It does not propagate removals or replace an existing program with a different version under the same ID. Transfer files are discarded after use. The trainer checks again after reconnecting or on the next sync if a transfer failed. Older peers still sync workout records independently.
