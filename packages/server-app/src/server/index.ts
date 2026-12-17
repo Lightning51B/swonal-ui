@@ -28,7 +28,7 @@ import { ZodError } from 'zod';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { prisma } from './db';
-import { reconcileExerciseCatalog } from './services/exerciseCatalog';
+import { initializeCatalog } from './services/programImport';
 import { runStartupSchemaUpgrades } from './services/schemaUpgrade';
 import { LiveHeartRateStore } from './services/heartRate';
 import { createSwonalMcpServer, clearPendingQueuedWorkout, getPendingQueuedWorkout } from './mcp/mcpServer';
@@ -125,7 +125,7 @@ export async function createSwonalServer(
   // Bring built-in exercises up to date with packages/catalog on every start (idempotent).
   // A failure is logged, not fatal: the server still runs on the exercises it already has.
   try {
-    await reconcileExerciseCatalog(prisma);
+    await initializeCatalog();
   } catch (err) {
     console.error('[catalog] exercise catalog reconcile failed:', err);
   }
