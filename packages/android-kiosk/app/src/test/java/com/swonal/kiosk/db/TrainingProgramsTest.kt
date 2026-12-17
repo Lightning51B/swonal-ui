@@ -200,6 +200,10 @@ class TrainingProgramsTest {
             val pull = SyncPullResponse(users = bundle.users, templates = bundle.templates, programs = bundle.programs)
             repeat(2) { replica.applyPulledSync(pull) }
             assertEquals(listOf(plan), replica.listPrograms(user.id))
+            // A restored plan is clean but still belongs in the first push to a new server.
+            assertTrue(replica.collectSyncPushRequest().programs.isEmpty())
+            replica.markAllLocalDataDirtyForInitialPush()
+            assertEquals(listOf(plan), replica.collectSyncPushRequest().programs)
             val remote = SyncPullResponse(users = bundle.users.filter { it.id == other.id })
             db.applyPulledSync(remote, preferRemoteOnInitialImport = true)
             assertEquals(listOf(routine.id), db.collectSyncPushRequest().templates.map { it.id })
