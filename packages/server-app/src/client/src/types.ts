@@ -87,6 +87,9 @@ export interface Exercise {
 }
 
 export interface WorkoutBlockItem {
+  targetSeconds?: number | null;
+  sourceSet?: string | null;
+  programLoadPct?: number | null;
   exerciseId: string;
   sets: number;
   targetReps: number;
@@ -335,6 +338,9 @@ export interface MusicDevice {
 }
 
 export interface RoutineStep {
+  targetSeconds?: number | null;
+  sourceSet?: string | null;
+  programLoadPct?: number | null;
   stepIndex: number;
   blockIndex: number;
   blockType: BlockType;
