@@ -22,6 +22,8 @@ import com.swonal.kiosk.model.PersonalRecord
 import com.swonal.kiosk.model.QueuedWorkoutPayload
 import com.swonal.kiosk.model.SetLogResponse
 import com.swonal.kiosk.model.SetPlan
+import com.swonal.kiosk.model.SetRepsPolicy
+import com.swonal.kiosk.model.SetVolume
 import com.swonal.kiosk.model.SharedSessionState
 import com.swonal.kiosk.model.SwonalJson
 import com.swonal.kiosk.model.UnknownExerciseException
@@ -109,6 +111,9 @@ class LocalWorkoutEngine(
     private var sessionState = SharedSessionState()
     // Stopping and re-enabling even the same roster revokes the old pair's pending loads.
     private var pairRevision = 0L
+    // Bumped by every change of the active lifter (under stateLock): a state seen before tells a lifter it had then from
+    // one it came back to since.
+    private var lifterRevision = 0L
     internal fun workInRevision(): Long? = synchronized(stateLock) {
         pairRevision.takeIf { sessionState.partnerModeEnabled }
     }
@@ -151,6 +156,10 @@ class LocalWorkoutEngine(
 
     fun getSessionState(): SharedSessionState = synchronized(stateLock) { sessionState }
 
+    /** The session state and its [lifterRevision], read together. */
+    internal fun sessionStateWithLifterRevision(): Pair<SharedSessionState, Long> =
+        synchronized(stateLock) { sessionState to lifterRevision }
+
     /** Tests only: runs after [createSession] inserts its workout, before it activates it. */
     @Volatile
     internal var afterSessionCreatedForTest: (suspend (sessionId: String) -> Unit)? = null
@@ -176,6 +185,10 @@ class LocalWorkoutEngine(
     @Volatile
     internal var beforeWorkInPartnerWeightForTest: (suspend () -> Unit)? = null
 
+    /** Tests only: runs in a local Work-In log as the partner's weight for the routine's next step is worked out. */
+    @Volatile
+    internal var partnerNextStepWeightForTest: (suspend () -> Unit)? = null
+
     /** Tests only: runs in [prepareSession] before the session is saved (e.g. to make it fail). */
     @Volatile
     internal var beforePrepareSessionForTest: (suspend () -> Unit)? = null
@@ -193,6 +206,7 @@ class LocalWorkoutEngine(
             if (next.partnerModeEnabled != sessionState.partnerModeEnabled || next.partnerUserIds != sessionState.partnerUserIds) {
                 pairRevision++
             }
+            if (next.activeUserId != sessionState.activeUserId) lifterRevision++
             sessionState = next
             beforeSessionStatePublishForTest?.invoke()
             _sessionStateFlow.value = sessionState
@@ -806,6 +820,13 @@ class LocalWorkoutEngine(
      *   partner's remembered Free Lift weight on [exerciseId] (null: none), used for their weight
      *   before the PR-based target ([partnerTargetLb]). Null (the default) keeps the PR-based target,
      *   so Free Lift memory never reaches a routine step's partner.
+     * @param partnerNextStep the routine step the Work-In partner lifts next, set by the kiosk's own
+     *   routine log, or by a Companion's that names it, when there is one (never with
+     *   [rememberedPartnerWeightLb]). If it differs from this set ([PartnerNextStep.differsFrom]), the
+     *   partner's weight for it (85% of their PR on its exercise, else its prescribed weight, capped
+     *   for its mode and %) is returned as [PartnerRotation.nextStepTargetLb]; nothing is sent for it
+     *   here. The weight sent (none for a [remote] log) is this set's either way. Null (the default:
+     *   Free Lift, a routine's last step): none.
      */
     suspend fun logSet(
         sessionId: String,
@@ -827,12 +848,22 @@ class LocalWorkoutEngine(
         resetReps: () -> Unit = daemonResetReps,
         partnerWeightStillValid: () -> Boolean = { true },
         rememberedPartnerWeightLb: (suspend (userId: String, exerciseId: String) -> Double?)? = null,
+        partnerNextStep: PartnerNextStep? = null,
         /** The routine's plan for this set; [SetPlan.NONE] for a free lift. Bad values are stored as null. */
-        plan: SetPlan = SetPlan.NONE
+        plan: SetPlan = SetPlan.NONE,
+        /**
+         * Lighter reps an assist gave the set, apart from [repsCompleted] (full-weight reps only), and
+         * their volume; null = not measured. Clamped as [SetVolume] says; records still use
+         * [repsCompleted] alone, the volume counts both.
+         */
+        assistedReps: Int? = null,
+        assistedVolumeLb: Double? = null
     ): SetLogResponse {
         val safeWeight = Units.clampWeightForDynamicMode(weightLb, mode, modifierPct)
-        val safeReps = repsCompleted.coerceIn(0, 500)
-        val volumeLb = round(safeWeight * safeReps * 10.0) / 10.0
+        val safeReps = repsCompleted.coerceIn(0, SetRepsPolicy.MAX_REPS)
+        val safeAssistedReps = SetVolume.assistedReps(assistedReps, safeReps)
+        val safeAssistedVolumeLb = SetVolume.assistedVolumeLb(safeWeight, safeAssistedReps, assistedVolumeLb)
+        val volumeLb = SetVolume.volumeLb(safeWeight, safeReps, safeAssistedReps, safeAssistedVolumeLb)
         val oneRepMaxEst = Units.estimateEpley1Rm(safeWeight, safeReps)
         val (state, revision) = withSessionStateLocked { it to workInRevision() }
         // An explicit lifter must be a live profile (the session owner included), as on the server.
@@ -869,7 +900,9 @@ class LocalWorkoutEngine(
             volumeLb = volumeLb,
             rpe = rpe?.coerceIn(1.0, 10.0),
             oneRepMaxEst = oneRepMaxEst,
-            plan = plan.sanitized()
+            plan = plan.sanitized(),
+            assistedReps = safeAssistedReps,
+            assistedVolumeLb = safeAssistedVolumeLb
         ) ?: throw IllegalArgumentException("Workout session not found: $sessionId")
         val effectiveUserId = outcome.setLog.userId
 
@@ -880,14 +913,25 @@ class LocalWorkoutEngine(
             startRestTimerSeconds(rest)
         }
 
-        // Partner "Work In" rotation matching server-app/apiRoutes.ts:514-553
+        // Partner "Work In" rotation, as server-app's set log makes it. The kiosk's own log sends the partner's
+        // weight for this set's exercise, mode and %, so a step held after the log keeps a load that matches
+        // the step shown. When the kiosk's own routine log is followed by a step unlike this
+        // set, the partner's weight for that step is worked out too and returned with the rotation
+        // ([PartnerRotation.nextStepTargetLb]), for the repository to send with the advance to it. A
+        // remote log names its next step when the Companion runs the routine (its body's `nextStep`): the
+        // repository decides whether that load applies ([com.swonal.kiosk.net.SwonalRepository.logRemoteSet]).
+        val partnerStep = partnerNextStep?.takeIf { it.differsFrom(exerciseId, mode, modifierPct) }
         var rotation: PartnerRotation? = null
         val curState = getSessionState()
         if (remote) {
             // Due only after the active lifter's own set; another lifter's set rotates no one.
             if (curState.partnerModeEnabled && curState.partnerUserIds.size >= 2 && effectiveUserId == curState.activeUserId) {
                 val nextUserId = curState.partnerUserIds[(curState.activePartnerIndex + 1) % curState.partnerUserIds.size]
-                rotation = PartnerRotation(nextUserId, partnerTargetLb(nextUserId, exerciseId, safeWeight, mode, modifierPct, rememberedPartnerWeightLb))
+                rotation = PartnerRotation(
+                    nextUserId,
+                    partnerTargetLb(nextUserId, exerciseId, safeWeight, mode, modifierPct, rememberedPartnerWeightLb),
+                    partnerStep?.let { nextStepPartnerTargetLb(nextUserId, it, safeWeight) }
+                )
             }
         } else {
             beforeWorkInRotationForTest?.invoke()
@@ -923,7 +967,14 @@ class LocalWorkoutEngine(
                 val stillValid = { workInRevision() == revision && partnerWeightStillValid() }
                 if (setLifterWeight != null) setLifterWeight(nextUserId, partnerTargetLb, mode, modifierPct, stillValid)
                 else if (stillValid()) daemonSetWeight(partnerTargetLb, mode, modifierPct)
-                rotation = PartnerRotation(nextUserId, partnerTargetLb)
+                // Worked out after the send, which it doesn't hold up. Never Free Lift memory: a routine step's.
+                // The set is saved and the partner rotated by now: a failed lookup only leaves the partner
+                // with the weight just sent (null), flagged so the kiosk holds the logged step.
+                val nextStepTargetLb = partnerStep?.let {
+                    nextStepPartnerTargetLb(nextUserId, it, safeWeight, beforeLookup = partnerNextStepWeightForTest)
+                }
+                // Null only after a failed lookup when there is such a step (partnerTargetLb itself never is).
+                rotation = PartnerRotation(nextUserId, partnerTargetLb, nextStepTargetLb, nextStepLookupFailed = partnerStep != null && nextStepTargetLb == null)
             }
         }
 
@@ -989,9 +1040,33 @@ class LocalWorkoutEngine(
     }
 
     /**
-     * A Work-In partner's weight: their remembered Free Lift weight on [exerciseId] when [remembered] is given
-     * and has one (a Free Lift set; weight only, the set's mode and modifier stay), else 85% of their PR on it
-     * (to 5 lb), else the set's own [setWeightLb].
+     * A Work-In partner's weight for the routine step [next] they lift next ([partnerTargetLb] for its exercise,
+     * mode and %, its prescribed weight for them as the fallback; never Free Lift memory). The set is saved and
+     * the rotation made by then, so a failed lookup only leaves the partner with the logged set's weight (null),
+     * as when the next step is like the set; the kiosk's own log flags it ([PartnerRotation.nextStepLookupFailed])
+     * and holds the logged step. [beforeLookup]: tests only, run inside the lookup (a throw is a failed lookup).
+     */
+    private suspend fun nextStepPartnerTargetLb(
+        userId: String,
+        next: PartnerNextStep,
+        setWeightLb: Double,
+        beforeLookup: (suspend () -> Unit)? = null
+    ): Double? =
+        try {
+            beforeLookup?.invoke()
+            partnerTargetLb(userId, next.exerciseId, setWeightLb, next.mode, next.modifierPct, prescribedWeightLb = next.prescribedWeightLb)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            runCatching { android.util.Log.w("LocalWorkoutEngine", "Work-In partner's next-step weight not worked out: ${t.message}", t) }
+            null
+        }
+
+    /**
+     * A Work-In partner's weight on [exerciseId], capped for [mode] and [modifierPct]: their remembered Free
+     * Lift weight on it when [remembered] is given and has one (a Free Lift set; weight only, the set's mode
+     * and modifier stay), else 85% of their PR on it (to 5 lb), else [prescribedWeightLb] for them when given
+     * (the routine step they lift next), else the set's own [setWeightLb].
      */
     private suspend fun partnerTargetLb(
         userId: String,
@@ -999,7 +1074,8 @@ class LocalWorkoutEngine(
         setWeightLb: Double,
         mode: String,
         modifierPct: Int,
-        remembered: (suspend (userId: String, exerciseId: String) -> Double?)? = null
+        remembered: (suspend (userId: String, exerciseId: String) -> Double?)? = null,
+        prescribedWeightLb: (suspend (userId: String) -> Double)? = null
     ): Double {
         val rememberedLb = remembered?.invoke(userId, exerciseId)
         val partnerPr = if (rememberedLb == null) db.getPrForExercise(userId, exerciseId) else null
@@ -1008,7 +1084,7 @@ class LocalWorkoutEngine(
         } else if (partnerPr != null && partnerPr.maxWeightLb > 0.0) {
             round((partnerPr.maxWeightLb * 0.85) / 5.0) * 5.0
         } else {
-            setWeightLb
+            prescribedWeightLb?.invoke(userId) ?: setWeightLb
         }
         return Units.clampWeightForDynamicMode(rawTarget, mode, modifierPct)
     }
@@ -1215,7 +1291,7 @@ class LocalWorkoutEngine(
         }
 
         val sb = StringBuilder()
-        sb.append("SessionId,Routine,StartedAt,Exercise,MuscleGroup,Set,Mode,Weight($unit),Reps,Volume($unit),Timestamp\n")
+        sb.append("SessionId,Routine,StartedAt,Exercise,MuscleGroup,Set,Mode,Weight($unit),Reps,Volume($unit),Timestamp,AssistedReps,AssistedVolume($unit)\n")
         for (s in sessions) {
             val routine = s.template?.name ?: "Free Lift"
             for (log in s.setLogs) {
@@ -1231,7 +1307,10 @@ class LocalWorkoutEngine(
                         Units.formatCompactWeight(log.weightLb, unit),
                         log.repsCompleted.toString(),
                         Units.formatCompactWeight(log.volumeLb ?: (log.weightLb * log.repsCompleted), unit, exact = true),
-                        escapeCsv(log.timestamp)
+                        escapeCsv(log.timestamp),
+                        SetVolume.assistedReps(log.assistedReps, log.repsCompleted)?.toString().orEmpty(),
+                        SetVolume.countedAssistedVolumeLb(log.weightLb, log.repsCompleted, log.assistedReps, log.assistedVolumeLb)
+                            ?.let { Units.formatCompactWeight(it, unit, exact = true) }.orEmpty()
                     ).joinToString(",")
                 ).append('\n')
             }
@@ -1272,6 +1351,12 @@ class LocalWorkoutEngine(
                                     put("reps", l.repsCompleted)
                                     put("volume", Units.formatDisplayWeight(l.volumeLb ?: (l.weightLb * l.repsCompleted), unit, exact = true))
                                     put("timestamp", l.timestamp)
+                                    put("assistedReps", SetVolume.assistedReps(l.assistedReps, l.repsCompleted))
+                                    put(
+                                        "assistedVolume",
+                                        SetVolume.countedAssistedVolumeLb(l.weightLb, l.repsCompleted, l.assistedReps, l.assistedVolumeLb)
+                                            ?.let { Units.formatDisplayWeight(it, unit, exact = true) }
+                                    )
                                 })
                             }
                         })

@@ -90,10 +90,10 @@ import { RepCountDialog } from './RepCountDialog';
 import { MusicPickerDialog } from './MusicPickerDialog';
 import { RoutineListControls, useRoutineSort } from './RoutineListControls';
 import { archiveRoutine, isArchived, visibleRoutines } from '../utils/routineList';
+import { nextKeypadDraft } from '../utils/keypadDraft';
 import {
   AiCoachPublicConfig,
   CoachSuggestedAction,
-  DynamicMode,
   Exercise,
   EXPERIMENTAL_DYNAMIC_MODES,
   HomeAssistantBusStatus,
@@ -103,6 +103,8 @@ import { sidesOf, sidesRepsSuffix, sidesTag, upNextLabel } from '../utils/sidesL
 import { armsMatchExercise, formatArmTarget } from '../utils/armPositions';
 import { resolveAccessory } from '../utils/accessories';
 import { ATTACHMENT_BUTTONS, accessoryLabel } from '../utils/accessoryLabels';
+import { label as modeLabel } from '../utils/modeCombos';
+import { isAssistMode, isPillLit, liveModeLabel, MODE_PILLS } from '../utils/modePicks';
 import {
   formatDisplayWeight,
   getContrastTextColor,
@@ -113,6 +115,7 @@ import {
   executeCoachSuggestedAction,
   matchClientVoiceCommand,
   speakCoachAudio,
+  voiceReplySentNothing,
 } from '../utils/voiceCommands';
 
 const ACCENT_SWATCHES = [
@@ -124,15 +127,6 @@ const ACCENT_SWATCHES = [
   { name: 'Emerald Green', hex: '#10B981' },
   { name: 'Crimson Red', hex: '#EF4444' },
   { name: 'Dark Blue', hex: '#1D4ED8' },
-];
-
-const DYNAMIC_MODES: Array<{ id: DynamicMode; label: string; defaultPct: number }> = [
-  { id: 'standard', label: 'Standard', defaultPct: 0 },
-  { id: 'spotter', label: 'Spotter', defaultPct: 0 },
-  { id: 'burnout', label: 'Burnout', defaultPct: 0 },
-  { id: 'eccentric', label: 'Eccentric', defaultPct: 25 },
-  { id: 'chains', label: 'Chains', defaultPct: 25 },
-  { id: 'smart_flex', label: 'Smart Flex', defaultPct: 25 },
 ];
 
 type SwonalHookReturn = ReturnType<typeof useSwonalState>;
@@ -189,6 +183,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     toggleWeight,
     setWeightEnabled,
     setWeightMode,
+    tapModePill,
+    setDaemonCompositeModes,
     setAccessory,
     alignMockArmsToExercise,
     switchUser,
@@ -234,6 +230,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const diagnosticsDialogRef = useRef<HTMLDialogElement>(null);
   const weightDialogRef = useRef<HTMLDialogElement>(null);
   const [weightInputDraft, setWeightInputDraft] = useState<string>('');
+  const [weightReplaceNext, setWeightReplaceNext] = useState(true);
 
   // Friends & Nostr P2P Modal State
   const [friendsKioskTab, setFriendsKioskTab] = useState<'mycode' | 'feed' | 'add'>('mycode');
@@ -369,17 +366,18 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     const checkHealth = () => {
       void fetch('/api/daemon/health')
         .then((r) => (r.ok ? r.json() : null))
-        .then((h: { mock?: boolean; mock_mode?: boolean } | null) => {
+        .then((h: { mock?: boolean; mock_mode?: boolean; composite_modes?: unknown } | null) => {
           if (h && (h.mock_mode !== undefined || h.mock !== undefined)) {
             setIsMockMode(Boolean(h.mock_mode ?? h.mock));
           }
+          setDaemonCompositeModes(h?.composite_modes === true);
         })
         .catch(() => {});
     };
     checkHealth();
     const interval = setInterval(checkHealth, 5000);
     return () => clearInterval(interval);
-  }, []);
+  }, [setDaemonCompositeModes]);
 
   useEffect(() => {
     void fetch('/api/network-info')
@@ -420,8 +418,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
   const executeVoiceAction = useCallback(
     (action: CoachSuggestedAction): string | Promise<string> => {
-      soundEngine.playVoiceCommandExecuted();
-      return executeCoachSuggestedAction(action, {
+      const reply = executeCoachSuggestedAction(action, {
         currentWeightLb: telemetry.target_weight_lb,
         activeUnit,
         exercises,
@@ -434,6 +431,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         skipRest,
         completeSet,
       });
+      // No "done" chime for a command that sent nothing.
+      if (typeof reply !== 'string' || !voiceReplySentNothing(reply)) soundEngine.playVoiceCommandExecuted();
+      return reply;
     },
     [
       telemetry.target_weight_lb,
@@ -1864,6 +1864,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                         ? displayWeight.toFixed(1).replace(/\.0$/, '')
                         : String(Math.round(displayWeight));
                     setWeightInputDraft(currentShown);
+                    setWeightReplaceNext(true);
                     weightDialogRef.current?.showModal();
                   }}
                   onKeyDown={(e) => {
@@ -1875,6 +1876,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                           ? displayWeight.toFixed(1).replace(/\.0$/, '')
                           : String(Math.round(displayWeight));
                       setWeightInputDraft(currentShown);
+                      setWeightReplaceNext(true);
                       weightDialogRef.current?.showModal();
                     }
                   }}
@@ -1988,7 +1990,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               {activeExercisePr?.oneRepMaxEst
                 ? `${Math.round((telemetry.target_weight_lb / activeExercisePr.oneRepMaxEst) * 100)}% 1RM`
                 : telemetry.modifier_pct > 0
-                  ? `+${telemetry.modifier_pct}% ${telemetry.profile_mode}`
+                  ? `+${telemetry.modifier_pct}% ${liveModeLabel(telemetry.profile_mode)}`
                   : activeUnit === 'KG'
                     ? '2.5–90 KG'
                     : '5–200 LB'}
@@ -2038,22 +2040,36 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               </span>
             )}
             {/* A motor change owed or refused, or a start or finish that failed. Kept mounted (empty and visually
-                hidden with no notice), so the first notice is announced too. */}
-            <span
-              role="status"
-              aria-live="polite"
-              className={
-                swonal.motorNotice
-                  ? 'inline-flex items-center gap-2 px-4 py-2 rounded-xl font-black text-sm border'
-                  : 'sr-only'
-              }
-              style={swonal.motorNotice ? { borderColor: 'var(--accent-primary)' } : undefined}
-            >
-              {swonal.motorNotice && (
-                <>
-                  <AlertTriangle size={15} />
-                  <span>{swonal.motorNotice}</span>
-                </>
+                hidden with no notice), so the first notice is announced too. Its dismissal (a load that couldn't be
+                confirmed) stays beside it, outside the live region. */}
+            {/* With no notice the wrapper takes no room in the row (the live region is visually hidden). */}
+            <span className={swonal.motorNotice ? 'inline-flex items-center gap-2' : 'contents'}>
+              <span
+                role="status"
+                aria-live="polite"
+                className={
+                  swonal.motorNotice
+                    ? 'inline-flex items-center gap-2 px-4 py-2 rounded-xl font-black text-sm border'
+                    : 'sr-only'
+                }
+                style={swonal.motorNotice ? { borderColor: 'var(--accent-primary)' } : undefined}
+              >
+                {swonal.motorNotice && (
+                  <>
+                    <AlertTriangle size={15} />
+                    <span>{swonal.motorNotice}</span>
+                  </>
+                )}
+              </span>
+              {swonal.motorNoticeDismissable && (
+                <button
+                  type="button"
+                  onClick={swonal.dismissUnconfirmedLoad}
+                  className="elevated-pill min-w-[48px] min-h-[48px] inline-flex items-center justify-center rounded-xl hover:opacity-80"
+                  aria-label="Dismiss load notice"
+                >
+                  <X size={15} />
+                </button>
               )}
             </span>
             {overloadSuggestion?.ready && (
@@ -2169,7 +2185,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 {vbtMetrics.fatigueAlert ? (
                   <button
                     type="button"
-                    onClick={() => setWeight(telemetry.target_weight_lb, 'spotter', 0)}
+                    onClick={() => setWeightMode('spotter')}
                     className={`px-3 py-1 rounded-xl border text-xs font-black flex items-center gap-1 ${
                       isLightTheme
                         ? 'bg-amber-500/20 border-amber-600/50 text-amber-900'
@@ -2300,21 +2316,23 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             </div>
           </div>
 
-          {/* Dynamic Mode Selector Pills (Unified inside Set Control Deck) */}
+          {/* Dynamic Mode Selector Pills (Unified inside Set Control Deck): a weight mode, then Spotter or Burnout
+              beside it where combining is available (utils/modePicks). */}
           <div
             className="border-t pt-4 flex items-center justify-between gap-3"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
-            {DYNAMIC_MODES.map((m) => {
-              const active = telemetry.profile_mode === m.id;
+            {MODE_PILLS.map((id) => {
+              const active = isPillLit(telemetry.profile_mode, id);
               return (
                 <button
-                  key={m.id}
+                  key={id}
                   type="button"
-                  onClick={() => setWeight(telemetry.target_weight_lb, m.id, m.defaultPct)}
+                  aria-pressed={active}
+                  onClick={() => tapModePill(id)}
                   className={`flex-1 py-4 px-4 rounded-2xl font-extrabold text-base transition ${
                     active ? '' : 'elevated-pill opacity-85 hover:opacity-100'
-                  }`}
+                  }${id === 'spotter' ? ' ml-3' : ''}`}
                   style={
                     active
                       ? {
@@ -2325,8 +2343,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                       : undefined
                   }
                 >
-                  {m.label}
-                  {active && telemetry.modifier_pct > 0 ? ` (+${telemetry.modifier_pct}%)` : ''}
+                  {modeLabel(id)}
+                  {active && !isAssistMode(id) && telemetry.modifier_pct > 0 ? ` (+${telemetry.modifier_pct}%)` : ''}
                 </button>
               );
             })}
@@ -3270,15 +3288,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               key={key}
               type="button"
               onClick={() => {
-                if (key === 'Clear') {
-                  setWeightInputDraft('');
-                } else if (key === '⌫') {
-                  setWeightInputDraft((prev) => prev.slice(0, -1));
-                } else {
-                  setWeightInputDraft((prev) =>
-                    prev === '0' ? key : prev.length < 4 ? `${prev}${key}` : prev
-                  );
-                }
+                // The first key after opening replaces the shown weight (see nextKeypadDraft).
+                setWeightInputDraft((prev) => nextKeypadDraft(prev, key, weightReplaceNext, 4));
+                setWeightReplaceNext(false);
               }}
               className="elevated-pill py-3.5 rounded-2xl font-mono font-black text-xl hover:opacity-85"
             >

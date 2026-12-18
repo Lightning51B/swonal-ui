@@ -3,10 +3,14 @@ package com.swonal.kiosk.net
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.sqlite.execSQL
+import com.swonal.kiosk.achievements.AwardCatalog
+import com.swonal.kiosk.achievements.AwardIcons
 import com.swonal.kiosk.achievements.AwardId
 import com.swonal.kiosk.achievements.AwardText
 import com.swonal.kiosk.achievements.EarnedAward
+import com.swonal.kiosk.audio.SwonalSoundEngine
 import com.swonal.kiosk.db.achievements.SetAwards
+import com.swonal.kiosk.model.RepCuePolicy
 import com.swonal.kiosk.model.SetLogResponse
 import com.swonal.kiosk.ui.history.PrCelebration
 import com.swonal.kiosk.util.IsoTime
@@ -23,6 +27,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -32,8 +37,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.File
 import java.nio.file.Files
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -140,11 +148,33 @@ class AwardCelebrationTest {
             listOf<PrCelebration.Event>(
                 PrCelebration.Award(
                     title = "10 workouts done", points = 25, moreCount = 1, scoreFrom = 10, scoreTo = 45,
-                    big = true, lifterName = null, accentHex = ACCENT, key = "set-1"
+                    big = true, lifterName = null, accentHex = ACCENT, key = "set-1", icon = WORKOUTS_ICON,
+                    tier = 2, tierCount = WORKOUTS_TIERS, moreIcon = AwardIcons.of(AwardId.STRONG_WEEK)
                 )
             ),
             checks.emitted
         )
+    }
+
+    @Test
+    fun `a ladder's tier and tier count reach the card, a badge's are zero`() {
+        // The badge on top: no tier, so no pips and a gold medal; the ladder's icon is the "+1 more" one.
+        val badgeFirst = Checks { earned(strongWeek(), workouts10().copy(points = 5)) }
+        badgeFirst.log("set-1")
+        assertEquals(AwardCelebrations.Outcome.SHOWN, badgeFirst.nextOutcome())
+        val badge = badgeFirst.emitted.single() as PrCelebration.Award
+        assertEquals(0, badge.tier)
+        assertEquals(0, badge.tierCount)
+        assertEquals(AwardIcons.of(AwardId.WORKOUTS), badge.moreIcon)
+        // A ladder past its listed tiers keeps its real tier: the medal is gold, "Top tier".
+        val repeat = Checks { earned(workouts10().copy(tier = WORKOUTS_TIERS + 2)) }
+        repeat.log("set-1", pr)
+        assertEquals(AwardCelebrations.Outcome.SHOWN, repeat.nextOutcome())
+        val award = (repeat.emitted.last() as PrCelebration.Celebrate).award!!
+        assertEquals(WORKOUTS_TIERS + 2, award.tier)
+        assertEquals(WORKOUTS_TIERS, award.tierCount)
+        assertEquals("", award.moreIcon)
+        assertEquals("Top tier · Gold", award.tierText)
     }
 
     @Test
@@ -155,7 +185,7 @@ class AwardCelebrationTest {
         assertEquals(
             listOf<PrCelebration.Event>(
                 pr.copy(key = "set-1"),
-                pr.copy(award = PrCelebration.AwardSummary("10 workouts done", 25, 0), key = "set-1")
+                pr.copy(award = PrCelebration.AwardSummary("10 workouts done", 25, 0, WORKOUTS_ICON, 2, WORKOUTS_TIERS), key = "set-1")
             ),
             checks.emitted
         )
@@ -471,13 +501,16 @@ class AwardCelebrationTest {
         fun exec(sql: String) = runBlocking { repo.localDb.withDb { it.execSQL(sql) } }
 
         /**
-         * Nine earlier workouts of Alex (bench, [weightLb] × 5), all on Tuesday 4 March 2025 at explicit
-         * times (some stored with an offset), then a new empty workout, active now. Its first set makes
-         * it Alex's 10th workout (Workouts: 10, 25 points), after more than four empty weeks (Comeback,
-         * 25 points). The score before that set is 10 (Workouts: 1).
+         * Nine earlier workouts of Alex (bench, [weightLb] × 5), all on the day [EARLIER_DAYS_AGO] days ago
+         * (UTC) at explicit times (some stored with an offset), then a new empty workout, active now. Its
+         * first set makes it Alex's 10th workout (Workouts: 10, 25 points), after more than four empty
+         * weeks (Comeback, 25 points). The score before that set is 10 (Workouts: 1). Within a year of now,
+         * so the set never also earns Anniversary.
          */
         fun nineEarlierWorkouts(weightLb: Double): String = runBlocking {
             val engine = repo.localEngine
+            val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+                .format(Date(System.currentTimeMillis() - EARLIER_DAYS_AGO * DAY_MS))
             for (i in 1..9) {
                 val session = engine.createSession(ALEX, null)
                 val set = engine.logSet(
@@ -485,11 +518,11 @@ class AwardCelebrationTest {
                     mode = "standard", weightLb = weightLb, repsCompleted = 5, restSeconds = 0
                 )
                 val started = if (i % 2 == 0) {
-                    String.format(Locale.US, "2025-03-04T10:%02d:00.000-05:00", i)
+                    String.format(Locale.US, "%sT10:%02d:00.000-05:00", day, i)
                 } else {
-                    String.format(Locale.US, "2025-03-04T15:%02d:00.000Z", i)
+                    String.format(Locale.US, "%sT15:%02d:00.000Z", day, i)
                 }
-                val logged = String.format(Locale.US, "2025-03-04T15:%02d:30.000Z", i)
+                val logged = String.format(Locale.US, "%sT15:%02d:30.000Z", day, i)
                 exec("UPDATE workout_sessions SET started_at = '$started' WHERE id = '${session.id}'")
                 exec("UPDATE set_logs SET timestamp = '$logged' WHERE id = '${set.setLog.id}'")
                 exec(
@@ -547,8 +580,13 @@ class AwardCelebrationTest {
 
     private fun awardCard(setId: String, accent: String, lifterName: String? = null) = PrCelebration.Award(
         title = "10 workouts done", points = 25, moreCount = 1, scoreFrom = 10, scoreTo = 60,
-        big = true, lifterName = lifterName, accentHex = accent, key = setId
+        big = true, lifterName = lifterName, accentHex = accent, key = setId, icon = WORKOUTS_ICON,
+        tier = 2, tierCount = WORKOUTS_TIERS, moreIcon = AwardIcons.of(AwardId.COMEBACK)
     )
+
+    /** The kiosk's award line on a PR card: 10 workouts (tier 2), with Comeback and New high as "+2 more". */
+    private fun kioskAward() =
+        PrCelebration.AwardSummary("10 workouts done", 25, 2, WORKOUTS_ICON, 2, WORKOUTS_TIERS, AwardIcons.of(AwardId.COMEBACK))
 
     @Test
     fun `a kiosk set that makes the 10th workout celebrates the award`() {
@@ -573,7 +611,8 @@ class AwardCelebrationTest {
         assertEquals("New PR!", prCard.headline)
         assertEquals(setId, prCard.key)
         assertNull(prCard.award)
-        assertEquals(prCard.copy(award = PrCelebration.AwardSummary("10 workouts done", 25, 1)), shown[1])
+        // More: Comeback, and New high (125 lb beats each earlier workout's 100 lb).
+        assertEquals(prCard.copy(award = kioskAward()), shown[1])
     }
 
     @Test
@@ -625,7 +664,8 @@ class AwardCelebrationTest {
         val prCard = shown[0] as PrCelebration.Celebrate
         assertEquals(res.setLog.id, prCard.key)
         assertNull(prCard.award)
-        assertEquals(prCard.copy(award = PrCelebration.AwardSummary("10 workouts done", 25, 1)), shown[1])
+        // More: Comeback, and New high (125 lb beats each earlier workout's 100 lb).
+        assertEquals(prCard.copy(award = kioskAward()), shown[1])
     }
 
     @Test
@@ -734,6 +774,14 @@ class AwardCelebrationTest {
         const val BENCH = "ex-bench"
         const val WORKOUT = "w-today"
         const val ACCENT = "#FF007A"
+
+        /** How long before now [Kiosk.nineEarlierWorkouts] dates its workouts: over four empty weeks, under a year. */
+        const val EARLIER_DAYS_AGO = 60L
+        const val DAY_MS = 24L * 60 * 60 * 1000
+        /** The top award's icon in these celebrations (10 workouts), which the overlay draws. */
+        val WORKOUTS_ICON = AwardIcons.of(AwardId.WORKOUTS)
+        /** The 10-workout award's ladder: its tier 2 of these listed tiers (a bronze medal). */
+        val WORKOUTS_TIERS = AwardCatalog.WORKOUTS.tierCount
         /** As `PrCelebrationOverlay`'s: how many replaced keys it remembers. */
         const val OVERLAY_EARLIER_KEYS = 8
 
@@ -748,5 +796,76 @@ class AwardCelebrationTest {
               ]
             }
         """.trimIndent()
+    }
+
+    // --- The award's sound, after the set's own cue (design T5) -------------------------------------
+
+    /** Every cue [kiosk] plays from now on, with when (ms, nanoTime), until [until] has played. */
+    private fun cuesUntil(kiosk: Kiosk, until: SwonalSoundEngine.Cue, act: () -> Unit): List<Pair<SwonalSoundEngine.Cue, Long>> {
+        val played = CopyOnWriteArrayList<Pair<SwonalSoundEngine.Cue, Long>>()
+        val done = CompletableDeferred<Unit>()
+        val collector = scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            kiosk.repo.effectsFlow.collect {
+                if (it is KioskEffect.PlayCue) {
+                    played += it.cue to System.nanoTime() / 1_000_000L
+                    if (it.cue == until) done.complete(Unit)
+                }
+            }
+        }
+        try {
+            act()
+            runBlocking { withTimeout(10_000L) { done.await() } }
+        } finally {
+            collector.cancel()
+        }
+        return played.toList()
+    }
+
+    @Test
+    fun `an award set plays the twinkle once the set chime is over`() {
+        val kiosk = Kiosk()
+        kiosk.nineEarlierWorkouts(weightLb = 50.0)
+        val played = cuesUntil(kiosk, SwonalSoundEngine.Cue.AWARD_BIG) { kiosk.repo.logCompletedSet(5) }
+        assertEquals(listOf(SwonalSoundEngine.Cue.SET_COMPLETE, SwonalSoundEngine.Cue.AWARD_BIG), played.map { it.first })
+        // Not before the chime's 0.5 s (less clock rounding and a pause between its timing and its emit).
+        assertTrue(played[1].second - played[0].second >= RepCuePolicy.AWARD_AFTER_SET_COMPLETE_MS - 20, "played: $played")
+    }
+
+    @Test
+    fun `a PR set's award line plays the ding once the fanfare's chord settles`() {
+        val kiosk = Kiosk()
+        kiosk.nineEarlierWorkouts(weightLb = 20.0)
+        val played = cuesUntil(kiosk, SwonalSoundEngine.Cue.AWARD_SMALL) { kiosk.repo.logCompletedSet(5) }
+        assertEquals(listOf(SwonalSoundEngine.Cue.PERSONAL_RECORD, SwonalSoundEngine.Cue.AWARD_SMALL), played.map { it.first })
+        assertTrue(played[1].second - played[0].second >= RepCuePolicy.AWARD_AFTER_PR_MS - 20, "played: $played")
+    }
+
+    @Test
+    fun `a newer card's cancel and an award sound's emit take one lock, so a cancelled sound never follows it`() {
+        // A race can't be timed in a unit test, so this pins the wiring: the cancel and the newer card's
+        // emit, and the award sound's own emit (checking it wasn't cancelled), all under awardCueLock.
+        val repo = File("src/main/java/com/swonal/kiosk/net/SwonalRepository.kt").readText().replace("\r\n", "\n")
+        assertTrue(
+            repo.contains(
+                "        synchronized(awardCueLock) {\n" +
+                    "            awardCueJob?.cancel()\n" +
+                    "            _effectsFlow.tryEmit(KioskEffect.CelebratePr(it))\n" +
+                    "        }\n" +
+                    "        scheduleAwardCue(it)"
+            ),
+            "emit lambda"
+        )
+        val schedule = repo.substringAfter("private fun scheduleAwardCue(event: PrCelebration.Event) {").substringBefore("\n    }\n")
+        assertTrue(
+            schedule.contains(
+                "            delay(wait)\n" +
+                    "            // A newer card's cancel may land after the delay: checked under the lock it takes.\n" +
+                    "            synchronized(awardCueLock) {\n" +
+                    "                if (isActive) _effectsFlow.tryEmit(KioskEffect.PlayCue(cue))\n" +
+                    "            }"
+            ),
+            schedule
+        )
+        assertEquals(1, Regex("KioskEffect\\.CelebratePr\\(").findAll(repo).count(), "one CelebratePr emit")
     }
 }

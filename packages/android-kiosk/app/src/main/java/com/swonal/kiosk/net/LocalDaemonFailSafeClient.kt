@@ -31,6 +31,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -41,6 +44,9 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** A local telemetry [frame] paired with its socket receipt time on [System.nanoTime]. */
+internal data class LocalTelemetryFrame(val frame: TelemetryFrame, val receivedNanoTime: Long)
 
 /** The daemon's `/ws` command that holds Smart Handle / Bar button engages ([LocalDaemonFailSafeClient.setButtonEngageHold]). */
 private const val HOLD_BUTTON_ENGAGE = "hold_button_engage"
@@ -79,6 +85,13 @@ class LocalDaemonFailSafeClient(
         .callTimeout(25, TimeUnit.SECONDS)
         .build()
 
+    // Motor fault recovery / Custom-mode bring-up may reopen serial, send disengage, wait for
+    // the board's off-confirmation settle window, and run bring-up checks before replying.
+    private val recoveryHttpClient = emergencyHttpClient.newBuilder()
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .build()
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val _connected = MutableStateFlow(false)
@@ -99,6 +112,9 @@ class LocalDaemonFailSafeClient(
     private val _localTelemetry = MutableSharedFlow<TelemetryFrame>(extraBufferCapacity = 32)
     val localTelemetry: SharedFlow<TelemetryFrame> = _localTelemetry.asSharedFlow()
 
+    private val _localTelemetryFrames = MutableSharedFlow<LocalTelemetryFrame>(extraBufferCapacity = 32)
+    internal val localTelemetryFrames: SharedFlow<LocalTelemetryFrame> = _localTelemetryFrames.asSharedFlow()
+
     private val _localSafety = MutableSharedFlow<SafetyEvent>(extraBufferCapacity = 8)
     val localSafety: SharedFlow<SafetyEvent> = _localSafety.asSharedFlow()
 
@@ -115,8 +131,9 @@ class LocalDaemonFailSafeClient(
     private val socketLock = Any()
     @Volatile
     private var lastFrameAtMs: Long = 0L
+    /** When the last telemetry frame arrived, as [System.nanoTime], or Long.MIN_VALUE for none yet. */
     @Volatile
-    private var lastTelemetryMonotonicMs: Long = Long.MIN_VALUE
+    private var lastTelemetryNanoTime: Long = Long.MIN_VALUE
 
     /** Unit tests only: runs on the reader thread with each frame, after it is published and before it is stamped. */
     @Volatile
@@ -128,10 +145,17 @@ class LocalDaemonFailSafeClient(
      * a newer one) already visible.
      */
     fun isLastTelemetryFresh(windowMs: Long): Boolean {
-        val last = lastTelemetryMonotonicMs
+        val last = lastTelemetryNanoTime
         if (last == Long.MIN_VALUE) return false
-        return (monotonicMs() - last) in 0L..windowMs
+        return (System.nanoTime() - last) / 1_000_000L in 0L..windowMs
     }
+
+    /**
+     * When the last telemetry frame arrived, as [System.nanoTime] (so a caller can put it on its own
+     * monotonic clock), or null if none has yet. Stamped after the frame is published, as for
+     * [isLastTelemetryFresh]. Kept across reconnects: pair it with [hasReconciledCurrentConnection].
+     */
+    fun lastTelemetryReceivedNanoTime(): Long? = lastTelemetryNanoTime.takeIf { it != Long.MIN_VALUE }
 
     private fun monotonicMs(): Long = System.nanoTime() / 1_000_000L
 
@@ -392,14 +416,18 @@ class LocalDaemonFailSafeClient(
             lastFrameAtMs = System.currentTimeMillis()
             when (val msg = WsMessageParser.parse(text)) {
                 is WsInboundMessage.Telemetry -> {
-                    // The frame first, then its stamp: a fresh stamp must never vouch for the frame
-                    // before it (isLastTelemetryFresh).
+                    // The receipt time is taken first, so a pause before the stamp is written can't date
+                    // this frame after a request made meanwhile; the frame is published before its stamp
+                    // becomes visible, so a fresh stamp never vouches for the frame before it
+                    // (isLastTelemetryFresh, lastTelemetryReceivedNanoTime).
+                    val receivedAt = System.nanoTime()
                     _lastLocalTelemetry.value = msg.frame
                     betweenTelemetryWritesForTest?.invoke(msg.frame)
-                    lastTelemetryMonotonicMs = monotonicMs()
+                    lastTelemetryNanoTime = receivedAt
                     noteAccessory(ws, msg.frame)
                     noteFrameForAck(ws, msg.frame)
                     frameCounter.record(msg.frame.weightEnabled)
+                    _localTelemetryFrames.tryEmit(LocalTelemetryFrame(msg.frame, receivedAt))
                     _localTelemetry.tryEmit(msg.frame)
                     sendHoldOnce(ws)
                 }
@@ -666,16 +694,26 @@ class LocalDaemonFailSafeClient(
         }.getOrNull()
     }
 
-    suspend fun switchToStockModeDirect(): Boolean = withContext(Dispatchers.IO) {
-        val url = "${safeLoopbackBaseUrl()}/api/mode/stock"
-        runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .post("{}".toRequestBody(jsonMediaType))
-                .build()
-            stockHandoffHttpClient.newCall(req).execute().use { it.isSuccessful }
-        }.getOrDefault(false)
-    }
+    /**
+     * Asks the daemon to hand the motor to stock Tonal, after marking motor ownership uncertain for
+     * the rest of this boot ([com.swonal.kiosk.util.StockTonalControl.trackOwnershipChange]).
+     */
+    suspend fun switchToStockModeDirect(): Boolean =
+        com.swonal.kiosk.util.StockTonalControl.trackOwnershipChange {
+            withContext(Dispatchers.IO) {
+                try {
+                    val req = Request.Builder()
+                        .url("${safeLoopbackBaseUrl()}/api/mode/stock")
+                        .post("{}".toRequestBody(jsonMediaType))
+                        .build()
+                    stockHandoffHttpClient.newCall(req).execute().use { it.isSuccessful }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
 
     suspend fun switchToCustomModeDirect(): Boolean = withContext(Dispatchers.IO) {
         val url = "${safeLoopbackBaseUrl()}/api/mode/custom"
@@ -684,8 +722,43 @@ class LocalDaemonFailSafeClient(
                 .url(url)
                 .post("{}".toRequestBody(jsonMediaType))
                 .build()
-            emergencyHttpClient.newCall(req).execute().use { it.isSuccessful }
+            recoveryHttpClient.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
+    }
+
+    /**
+     * Requests safe recovery from a motor FAULT state via `/api/motor/clear-fault` (falling back
+     * to `/api/mode/custom` on older daemons that predate the endpoint). The daemon disengages
+     * and requires fresh board telemetry confirming resistance is off before clearing FAULT.
+     */
+    suspend fun clearMotorFaultDirect(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val base = safeLoopbackBaseUrl()
+        val clearResult = runCatching {
+            val req = Request.Builder()
+                .url("$base/api/motor/clear-fault")
+                .post("{}".toRequestBody(jsonMediaType))
+                .build()
+            recoveryHttpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                Triple(resp.code, resp.isSuccessful, body)
+            }
+        }
+        val (code, ok, body) = clearResult.getOrElse { err ->
+            return@withContext false to (err.message ?: "Local daemon unreachable")
+        }
+        if (ok) return@withContext true to "Motor fault cleared"
+        if (code == 404) {
+            val fallbackOk = switchToCustomModeDirect()
+            return@withContext if (fallbackOk) {
+                true to "Motor re-initialized via Custom mode"
+            } else {
+                false to "Motor recovery failed — check Diagnostics"
+            }
+        }
+        val detail = runCatching {
+            SwonalJson.parseToJsonElement(body).jsonObject["detail"]?.jsonPrimitive?.contentOrNull
+        }.getOrNull()
+        false to (detail?.takeIf { it.isNotBlank() } ?: "Motor recovery refused (HTTP $code)")
     }
 
     suspend fun getCalibrationDirect(): CalibrationStatus? = withContext(Dispatchers.IO) {

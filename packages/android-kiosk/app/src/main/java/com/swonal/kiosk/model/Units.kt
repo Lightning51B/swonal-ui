@@ -1,5 +1,7 @@
 package com.swonal.kiosk.model
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
@@ -20,10 +22,13 @@ object Units {
     /** The lowest modifier % [clampModifierPctForMode] sets for a mode with a modifier. */
     const val MIN_MODIFIER_PCT = 5
 
-    /** The highest modifier % the motor command applies for eccentric, smart_flex and the experimental modes. */
+    /**
+     * The highest modifier % the motor command applies for eccentric and smart_flex (alone or with an assist)
+     * and the experimental modes.
+     */
     const val MAX_MODIFIER_PCT = 60
 
-    /** The highest modifier % the motor command applies for chains. */
+    /** The highest modifier % the motor command applies for chains (alone or with an assist). */
     const val MAX_CHAINS_MODIFIER_PCT = 100
 
     fun isKg(unit: String): Boolean = unit.equals("KG", ignoreCase = true)
@@ -107,26 +112,31 @@ object Units {
         "eccentric_reduction"
     )
 
-    /** The six standard modes (Tonal's own), in the order the routine builder cycles them. */
+    /** The six standard modes (Tonal's own). */
     val BASE_DYNAMIC_MODES: List<String> = listOf("standard", "chains", "eccentric", "spotter", "burnout", "smart_flex")
 
     /**
-     * Every mode a routine step saved here may hold: [BASE_DYNAMIC_MODES] and [EXPERIMENTAL_DYNAMIC_MODES].
-     * /api/state sends it as `routineModes`; the Companion's routine builder offers an experimental mode
-     * only if it is listed. A step in an experimental mode still loads only while experimental modes are
-     * turned on.
+     * Every mode a routine step saved here may hold: [BASE_DYNAMIC_MODES], [EXPERIMENTAL_DYNAMIC_MODES] and
+     * the combined modes ([ModeCombos.COMPOSITE_MODES]). /api/state sends it as `routineModes`; the
+     * Companion's routine builder offers an experimental mode only if it is listed. A step in an
+     * experimental mode still loads only while experimental modes are turned on.
      */
-    val ROUTINE_MODES: List<String> = BASE_DYNAMIC_MODES + EXPERIMENTAL_DYNAMIC_MODES
+    val ROUTINE_MODES: List<String> = BASE_DYNAMIC_MODES + EXPERIMENTAL_DYNAMIC_MODES + ModeCombos.COMPOSITE_MODES
 
+    /** True for an experimental mode; a combined mode is never one. */
     fun isExperimentalMode(mode: String): Boolean =
         mode.lowercase(Locale.US) in EXPERIMENTAL_DYNAMIC_MODES
 
+    /**
+     * True when [mode] takes a modifier %. This and the modifier helpers below read a combined mode's
+     * weight part ([ModeCombos.weightPart]): "chains+burnout" takes the modifier of chains, "spotter" none.
+     */
     fun modeSupportsModifier(mode: String): Boolean {
-        val norm = mode.lowercase(Locale.US)
+        val norm = ModeCombos.weightPart(mode)
         return norm in setOf("eccentric", "chains", "smart_flex") || norm in EXPERIMENTAL_DYNAMIC_MODES
     }
 
-    fun dynamicModeDefaultPct(mode: String): Int = when (mode.lowercase(Locale.US)) {
+    fun dynamicModeDefaultPct(mode: String): Int = when (ModeCombos.weightPart(mode)) {
         "eccentric", "chains", "smart_flex", in EXPERIMENTAL_DYNAMIC_MODES -> 25
         else -> 0
     }
@@ -142,7 +152,7 @@ object Units {
 
     /**
      * Every modifier % the routine builder offers, lowest first: 5 to 60 in steps of 5, then
-     * 70 to 100 in steps of 10 (only chains goes past 60, see [maxModifierPctForMode]).
+     * 70 to 100 in steps of 10 (only chains, alone or with an assist, goes past 60, see [maxModifierPctForMode]).
      */
     private val ROUTINE_MODIFIER_PCT_STEPS: List<Int> =
         (MIN_MODIFIER_PCT..MAX_MODIFIER_PCT step 5).toList() +
@@ -180,10 +190,10 @@ object Units {
 
     /**
      * The highest modifier % the motor command applies for [mode]: [MAX_CHAINS_MODIFIER_PCT] for
-     * chains, [MAX_MODIFIER_PCT] for the other modes with a modifier (experimental modes
-     * included), else 0.
+     * chains (alone or with an assist), [MAX_MODIFIER_PCT] for the other modes with a modifier
+     * (experimental modes, and eccentric or smart flex with an assist, included), else 0.
      */
-    fun maxModifierPctForMode(mode: String): Int = when (mode.lowercase(Locale.US)) {
+    fun maxModifierPctForMode(mode: String): Int = when (ModeCombos.weightPart(mode)) {
         "eccentric", "smart_flex", in EXPERIMENTAL_DYNAMIC_MODES -> MAX_MODIFIER_PCT
         "chains" -> MAX_CHAINS_MODIFIER_PCT
         else -> 0
@@ -200,6 +210,21 @@ object Units {
     fun calculateDynamicAddedWeightLb(baseWeightLb: Double, mode: String, modifierPct: Int): Double {
         val eff = effectiveModifierPct(mode, modifierPct)
         return if (eff <= 0) 0.0 else round((baseWeightLb * eff / 100.0) * 2.0) / 2.0
+    }
+
+    /**
+     * The peak load, in lb, the motor builds for [weightLb] in [mode] at [modifierPct], as the daemon works it out
+     * (`motor_bridge._profile_peak_lb`): the original weight rounded to one decimal place (half-to-even, matching
+     * Python's `round(float, 1)`) before scaling to tenths, and the modifier added rounded half up. Finer than
+     * [calculateDynamicAddedWeightLb]'s half pounds, which can call two loads equal whose peaks differ by 0.1 lb.
+     */
+    fun motorPeakLb(weightLb: Double, mode: String, modifierPct: Int): Double {
+        if (!weightLb.isFinite()) return weightLb
+        val roundedLb = BigDecimal(weightLb).setScale(1, RoundingMode.HALF_EVEN).toDouble()
+        val baseTenths = round(roundedLb * 10.0)
+        val eff = effectiveModifierPct(mode, modifierPct)
+        val modifierTenths = if (eff <= 0) 0.0 else floor(baseTenths * eff / 100.0 + 0.5)
+        return (baseTenths + modifierTenths) / 10.0
     }
 
     /**

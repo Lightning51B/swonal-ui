@@ -124,8 +124,8 @@ class DiagnosticsDialog : BaseSwonalDialog() {
                     Toast.makeText(requireContext(), "Disengage weight before switching to Stock mode", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
-                StockOverlayService.start(requireContext())
-                repo.switchToStockMode()
+                // Only once the hand-off went through (it can be refused, e.g. during a Restart).
+                if (repo.switchToStockMode() && isAdded) StockOverlayService.start(requireContext())
             }
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
@@ -182,71 +182,6 @@ class DiagnosticsDialog : BaseSwonalDialog() {
                 dp(36)
             ).apply { bottomMargin = dp(8) }
         })
-
-        val exportRow = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-        }
-        fun addExportButton(label: String, isLast: Boolean, exporter: suspend () -> Result<java.io.File>) {
-            lateinit var btn: TextView
-            btn = makePillButton(label) {
-                if (!btn.isEnabled) return@makePillButton
-                btn.isEnabled = false
-                btn.alpha = 0.55f
-                btn.text = "Saving..."
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val result = try {
-                        exporter()
-                    } catch (ce: kotlinx.coroutines.CancellationException) {
-                        throw ce
-                    } catch (t: Throwable) {
-                        Result.failure(t)
-                    }
-                    if (!isAdded) return@launch
-                    btn.isEnabled = true
-                    btn.alpha = 1f
-                    btn.text = label
-                    result.onSuccess { file ->
-                        val size = LocalBackupExporter.formatFileSize(file.length())
-                        Toast.makeText(
-                            requireContext(),
-                            "Saved ${file.name} ($size) to ${file.parent}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }.onFailure { err ->
-                        Toast.makeText(
-                            requireContext(),
-                            "$label failed: ${err.message ?: "unknown error"}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            }.apply {
-                textSize = 11.5f
-                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
-                    if (!isLast) marginEnd = dp(6)
-                }
-            }
-            exportRow.addView(btn)
-        }
-        val appContext = requireContext().applicationContext
-        addExportButton("Export CSV", isLast = false) {
-            val uid = repo.uiStateFlow.value.activeUser?.id
-            val csv = withContext(Dispatchers.IO) { repo.localEngine.exportSessionsCsv(uid) }
-            LocalBackupExporter.saveTextExport(appContext, "swonal-workouts", "csv", csv)
-        }
-        addExportButton("Export JSON", isLast = false) {
-            val uid = repo.uiStateFlow.value.activeUser?.id
-            val json = withContext(Dispatchers.IO) { repo.localEngine.exportSessionsJson(uid) }
-            LocalBackupExporter.saveTextExport(appContext, "swonal-workouts", "json", json)
-        }
-        addExportButton("Backup DB", isLast = true) {
-            LocalBackupExporter.saveBackupDb(appContext, repo.localEngine)
-        }
-        content.addView(exportRow)
 
         // In-App Auto-Updater Check
         lateinit var checkUpdateBtn: TextView

@@ -12,7 +12,6 @@ import com.swonal.kiosk.history.toJson
 import com.swonal.kiosk.model.Units
 import com.swonal.kiosk.server.EmbeddedSwonalServer
 import com.swonal.kiosk.theme.SwonalFonts
-import com.swonal.kiosk.ui.SwonalWebActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -86,7 +85,7 @@ internal class MuscleReadinessWebPane(private val host: HistoryHost, private val
             }
             val endpoint = Uri.parse("http://127.0.0.1:$port/readiness.html")
             val runtime = try {
-                SwonalWebActivity.getOrCreateRuntime(app, palette.isDark)
+                ReadinessWebRuntime.getOrCreateRuntime(app, palette.isDark)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

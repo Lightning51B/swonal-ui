@@ -24,6 +24,8 @@ import com.swonal.kiosk.model.ArmPositionSets
 import com.swonal.kiosk.model.AutoCompleteSetTimer
 import com.swonal.kiosk.model.RestTimerSettings
 import com.swonal.kiosk.model.ColorMath
+import com.swonal.kiosk.model.WorkoutCard
+import com.swonal.kiosk.model.WorkoutLayout
 import com.swonal.kiosk.net.AppUpdateManager
 import com.swonal.kiosk.net.BugReportContext
 import com.swonal.kiosk.net.BugReportSender
@@ -45,7 +47,7 @@ import java.util.Locale
 /**
  * Full-page native Kiosk Application Settings & Hardware Admin screen
  * (replaces GeckoView /settings and /admin on-device with zero nested modal jumps):
- *   - Tab 0: Profiles (Active lifter Units, Theme, Form Demo Video, VBT & Symmetry, Accent swatches, Household roster)
+ *   - Tab 0: Profiles (Active lifter Units, Theme, VBT & Symmetry, Accent swatches, Workout Screen cards, Household roster)
  *   - Tab 1: AI Coach (Local Offline or BYOK OpenAI / Anthropic / Gemini / Ollama + Vosk info)
  *   - Tab 2: Network & TLS (Embedded :53013 HTTP, opt-in :53443 HTTPS + /api/tls/ca.crt)
  *   - Tab 3: Admin & System (Latest main release check, Boot & Motor Handoff, embedded Hardware Diagnostics & Motor Controls,
@@ -71,13 +73,15 @@ open class AppSettingsDialog : BaseSwonalDialog() {
     private var liveDiagStatusTv: TextView? = null
     private var liveSyncStatusTv: TextView? = null
     private var latestVersionTv: TextView? = null
-    private var liveOutdatedDaemonBanner: TextView? = null
+    private var liveOutdatedDaemonBanner: View? = null
     // Live value of the active profile's Auto-Complete Set timer row (Tab 0)
     private var liveAutoCompleteTimerTv: TextView? = null
     private var liveAutoAdjustTv: TextView? = null
     // Live values of the active profile's Rest Timer and Default Rest rows (Tab 0)
     private var liveRestTimerTv: TextView? = null
     private var liveDefaultRestTv: TextView? = null
+    // The Workout Screen card's Coach row (Tab 0): follows a coach saved while Settings is open
+    private var liveCoachRow: CoachRowSync? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -189,6 +193,21 @@ open class AppSettingsDialog : BaseSwonalDialog() {
 
     private var weekStartRow: WeekStartRow? = null
 
+    /** The Auto-Adjust "First Set Only" row on screen and its note. */
+    private class FirstSetOnlyRow(val row: View, val note: View)
+
+    private var firstSetOnlyRow: FirstSetOnlyRow? = null
+
+    /** "First Set Only" shows only while Auto-Adjust Weights is On; its value is kept while hidden. */
+    private fun syncFirstSetOnlyRow(autoAdjustOn: Boolean) {
+        val r = firstSetOnlyRow ?: return
+        val visibility = if (autoAdjustOn) View.VISIBLE else View.GONE
+        if (r.row.visibility != visibility) {
+            r.row.visibility = visibility
+            r.note.visibility = visibility
+        }
+    }
+
     private fun weekStartLabel(day: Int): String = DateFormatSymbols(Locale.US).weekdays[day]
 
     /** Shows the active profile's saved week start (e.g. changed by a sync) unless a save is running. */
@@ -247,6 +266,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                             val label = autoAdjustLabel(st.autoAdjustWeights)
                             if (tv.text.toString() != label) tv.text = label
                         }
+                        syncFirstSetOnlyRow(st.autoAdjustWeights)
                         liveRestTimerTv?.let { tv ->
                             val label = RestTimerSettings.enabledLabel(st.restTimerPrefs.enabled)
                             if (tv.text.toString() != label) tv.text = label
@@ -257,6 +277,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                         }
                         syncAccessoryRow(st)
                         syncWeekStartRow(st)
+                        liveCoachRow?.sync(st.coachConfigured)
                     }
                 }
             }
@@ -335,8 +356,10 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         liveOutdatedDaemonBanner = null
         liveAutoCompleteTimerTv = null
         liveAutoAdjustTv = null
+        firstSetOnlyRow = null
         liveRestTimerTv = null
         liveDefaultRestTv = null
+        liveCoachRow = null
         bodyContainer.removeAllViews()
         when (activeTab) {
             0 -> renderProfilesTab()
@@ -361,10 +384,10 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         val prefsCard = createSurfaceCard()
         prefsCard.addView(makeCardHeading(
             "Personal Preferences — ${activeUser?.name ?: "Active Lifter"}",
-            "Units, theme, form demo video, default accessory, VBT/symmetry telemetry, auto-complete set timer, rest timer, auto-adjust weights, and accent color"
+            "Units, theme, default accessory, VBT/symmetry telemetry, auto-complete set timer, rest timer, auto-adjust weights, and accent color"
         ))
 
-        // Toggle rows: Theme, Units, Form Demo Video, VBT & Symmetry
+        // Toggle rows: Theme, Units, VBT & Symmetry (Form Demo Video is in the Workout Screen card)
         var localDark = p.isDark
         var localUnit = ui.activeUnit
         var localDemoPip = ui.showDemoPip
@@ -411,14 +434,6 @@ open class AppSettingsDialog : BaseSwonalDialog() {
             }
         }
         prefsCard.addView(weekRow)
-
-        val (demoRow, demoValTv) = makeLargeToggleRow("Form Demo Video (PiP)", if (localDemoPip) "Shown" else "Hidden")
-        demoRow.setOnClickListener {
-            localDemoPip = !localDemoPip
-            demoValTv.text = if (localDemoPip) "Shown" else "Hidden"
-            repo.setShowDemoPip(localDemoPip)
-        }
-        prefsCard.addView(demoRow)
 
         // Used by routine items left on "Default" and by free lifts; bodyweight moves are unaffected.
         val accessories = com.swonal.kiosk.model.Accessories
@@ -536,8 +551,47 @@ open class AppSettingsDialog : BaseSwonalDialog() {
             val enabled = !repo.uiStateFlow.value.autoAdjustWeights
             repo.setAutoAdjustWeights(enabled)
             autoAdjValTv.text = autoAdjustLabel(repo.uiStateFlow.value.autoAdjustWeights)
+            syncFirstSetOnlyRow(repo.uiStateFlow.value.autoAdjustWeights)
         }
         prefsCard.addView(autoAdjRow)
+        // Nested under Auto-Adjust (per profile, Off by default): in a routine, adjust each exercise once per workout
+        val (firstSetRow, firstSetValTv) = makeLargeToggleRow(
+            "First Set Only",
+            autoAdjustLabel(repo.isAutoAdjustFirstSetOnly(cardUserId))
+        )
+        (firstSetRow.layoutParams as LinearLayout.LayoutParams).marginStart = dp(24)
+        firstSetRow.setOnClickListener {
+            // Saved for the profile this card shows; refused while locked or once another lifter is active
+            val enabled = !repo.isAutoAdjustFirstSetOnly(cardUserId)
+            if (!repo.setAutoAdjustFirstSetOnly(enabled, cardUserId)) {
+                val now = repo.uiStateFlow.value
+                val reason = when {
+                    now.authRequired -> "Unlock Swonal before changing First Set Only"
+                    now.activeUser == null -> "Not saved: no lifter is selected"
+                    else -> "Not saved: another lifter is active now"
+                }
+                Toast.makeText(requireContext(), reason, Toast.LENGTH_SHORT).show()
+            }
+            firstSetValTv.text = autoAdjustLabel(repo.isAutoAdjustFirstSetOnly(cardUserId))
+        }
+        prefsCard.addView(firstSetRow)
+        val firstSetNote = TextView(requireContext()).apply {
+            text = "On: in a routine, Auto-Adjust changes each exercise's weight only from its first set of the workout. Later sets of that exercise keep that weight."
+            textSize = 12f
+            setTextColor(p.textMuted)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = -dp(4)
+                bottomMargin = dp(10)
+                marginStart = dp(28)
+                marginEnd = dp(4)
+            }
+        }
+        prefsCard.addView(firstSetNote)
+        firstSetOnlyRow = FirstSetOnlyRow(firstSetRow, firstSetNote)
+        syncFirstSetOnlyRow(ui.autoAdjustWeights)
 
         // Accent Color Swatches
         prefsCard.addView(makeSectionLabel("Accent Color"))
@@ -606,6 +660,59 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         })
         prefsCard.addView(hexRow)
         bodyContainer.addView(prefsCard)
+
+        // 1b. Workout Screen Card: which optional cards this lifter sees (kiosk-local)
+        val screenCard = createSurfaceCard()
+        screenCard.addView(makeCardHeading(
+            "Workout Screen — ${activeUser?.name ?: "Active Lifter"}",
+            "Show, shrink or hide the optional cards. WEIGHT OFF, the cable bars, ±weight, rest timer, safety banners, Complete & Log Set and the modes always stay. Changes show once the weight is off."
+        ))
+        val (demoRow, demoValTv) = makeLargeToggleRow("Form Demo Video (PiP)", if (localDemoPip) "Shown" else "Hidden")
+        demoRow.setOnClickListener {
+            localDemoPip = !localDemoPip
+            demoValTv.text = if (localDemoPip) "Shown" else "Hidden"
+            repo.setShowDemoPip(localDemoPip)
+        }
+        screenCard.addView(demoRow)
+        val layoutValueViews = mutableMapOf<WorkoutCard, TextView>()
+        fun shownLayout(): WorkoutLayout =
+            cardUserId?.let { repo.uiStateFlow.value.workoutLayoutByUser[it] } ?: WorkoutLayout.DEFAULT
+        WorkoutCard.values().forEach { card ->
+            val (row, valueTv) = makeLargeToggleRow(card.title, card.label(shownLayout().modeOf(card)))
+            layoutValueViews[card] = valueTv
+            row.setOnClickListener {
+                val next = shownLayout().cycle(card)
+                repo.setWorkoutLayout(cardUserId, next)
+                valueTv.text = card.label(shownLayout().modeOf(card))
+            }
+            screenCard.addView(row)
+            if (card == WorkoutCard.COACH) {
+                // Without an AI coach the bar never shows: dim the row and say why, but keep it
+                // tappable and keep the stored choice, so it applies once a coach is set up. Kept
+                // live, since a save from the AI Coach tab or the embedded API can land meanwhile.
+                val coachNote = makeRowNote("Shown only when an AI coach is set up in the AI Coach tab.")
+                screenCard.addView(coachNote)
+                liveCoachRow = CoachRowSync { configured ->
+                    row.alpha = if (configured) 1f else 0.55f
+                    coachNote.visibility = if (configured) View.GONE else View.VISIBLE
+                }.also { it.sync(ui.coachConfigured) }
+            }
+            val note = when (card) {
+                WorkoutCard.VELOCITY ->
+                    "Symmetry and Velocity show only while VBT & Symmetry Telemetry is On. Hiding Velocity also hides its fatigue prompt to switch on Spotter."
+                WorkoutCard.AUDIO ->
+                    "Speaker button: a top-bar button opens the volume, Voice and Call Agent while the weight is off; it closes on its own, on a tap elsewhere or when the weight comes on. Hidden: no volume control on screen."
+                else -> null
+            }
+            if (note != null) screenCard.addView(makeRowNote(note))
+        }
+        val (resetRow, _) = makeLargeToggleRow("Reset Workout Screen", "Default")
+        resetRow.setOnClickListener {
+            repo.setWorkoutLayout(cardUserId, WorkoutLayout.DEFAULT)
+            layoutValueViews.forEach { (card, tv) -> tv.text = card.label(shownLayout().modeOf(card)) }
+        }
+        screenCard.addView(resetRow)
+        bodyContainer.addView(screenCard)
 
         // 2. Household Lifters Card
         val rosterCard = createSurfaceCard()
@@ -714,6 +821,22 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         }
         addCard.addView(addRow)
         bodyContainer.addView(addCard)
+    }
+
+    /** A muted note under a settings row. */
+    private fun makeRowNote(text: String): TextView = TextView(requireContext()).apply {
+        this.text = text
+        textSize = 12f
+        setTextColor(palette.textMuted)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = -dp(4)
+            bottomMargin = dp(10)
+            marginStart = dp(4)
+            marginEnd = dp(4)
+        }
     }
 
     private fun makeLargeToggleRow(label: String, initialValue: String): Pair<LinearLayout, TextView> {
@@ -834,14 +957,12 @@ open class AppSettingsDialog : BaseSwonalDialog() {
             val key = apiKeyInput.text.toString().trim().takeIf { it.isNotEmpty() }
             val baseUrl = baseUrlInput.text.toString().trim()
             viewLifecycleOwner.lifecycleScope.launch {
-                runCatching {
-                    repo.localAiCoach.setConfig(
-                        provider = prov,
-                        apiKey = key,
-                        model = model,
-                        baseUrl = baseUrl
-                    )
-                }.onSuccess {
+                // Through the repository, so the coach row follows the new settings without a restart.
+                val saved = runCatching {
+                    repo.saveCoachConfig(provider = prov, model = model, apiKey = key, baseUrl = baseUrl)
+                }
+                if (!isAdded) return@launch
+                saved.onSuccess {
                     apiKeyInput.setText("")
                     Toast.makeText(requireContext(), "AI Coach saved ($prov)", Toast.LENGTH_SHORT).show()
                 }.onFailure { err ->
@@ -1142,7 +1263,12 @@ open class AppSettingsDialog : BaseSwonalDialog() {
 
         tlsCard.addView(TextView(requireContext()).apply {
             text = "Companion HTTP:  ${lanIp?.let { "http://$it:$port/companion" } ?: ui.localWebServerUrl}\n" +
-                "Companion HTTPS: ${if (app.prefs.localHttpsEnabled) (lanIp?.let { "https://$it:$httpsPort/companion" } ?: "Enabled (:$httpsPort)") else "Off (opt-in)"}\n" +
+                "Companion HTTPS: ${when (app.localHttpsStatus()) {
+                    com.swonal.kiosk.SwonalApp.LocalHttpsStatus.OFF -> "Off (opt-in)"
+                    com.swonal.kiosk.SwonalApp.LocalHttpsStatus.STARTING -> "Starting… (waits up to 90 s for the clock and Wi-Fi)"
+                    com.swonal.kiosk.SwonalApp.LocalHttpsStatus.FAILED -> "Couldn't start (:$httpsPort), retrying every minute"
+                    com.swonal.kiosk.SwonalApp.LocalHttpsStatus.RUNNING -> lanIp?.let { "https://$it:$httpsPort/companion" } ?: "Running (:$httpsPort)"
+                }}\n" +
                 (if (app.prefs.localHttpsEnabled && lanIp != null) "Root CA Cert:    http://$lanIp:$port/api/tls/ca.crt\n" else "") +
                 "Passcode Lock:   ${if (app.prefs.lastKnownAuthEnabled) "Enabled" else "Off"}"
             textSize = 14f
@@ -1359,9 +1485,219 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         renderExperimentalModesCard()
         renderEmbeddedHardwareDiagnosticsCard()
         renderEmbeddedCloudSyncCard()
+        renderBackupsAndExportCard()
         renderEmbeddedExerciseCatalogCard()
         renderEmbeddedBugReportCard()
         renderSafetyDisclaimerCard()
+    }
+
+    private fun renderBackupsAndExportCard() {
+        val p = palette
+        val d = resources.displayMetrics.density
+        val appContext = requireContext().applicationContext
+        val card = createSurfaceCard()
+        card.addView(
+            makeCardHeading(
+                "Backups, Restore & Data Export",
+                "Create local SQLite (.db) or full JSON backups, export session CSVs, or restore a saved backup on-device"
+            )
+        )
+
+        val backupListContainer = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+
+        val dateFmt = java.text.SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.US)
+
+        lateinit var refreshBackupsList: () -> Unit
+        refreshBackupsList = {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val files = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.swonal.kiosk.util.LocalBackupExporter.listLocalBackups(appContext)
+                }
+                if (!isAdded) return@launch
+                backupListContainer.removeAllViews()
+                if (files.isEmpty()) {
+                    backupListContainer.addView(TextView(requireContext()).apply {
+                        text = "No local backups found yet. Tap Backup DB or Backup JSON above to create one."
+                        textSize = 12.5f
+                        setTextColor(p.textMuted)
+                    })
+                    return@launch
+                }
+                backupListContainer.addView(TextView(requireContext()).apply {
+                    text = "Saved Local Backups (${files.size})"
+                    textSize = 12.5f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(p.textMuted)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(6) }
+                })
+                for (file in files.take(10)) {
+                    val row = LinearLayout(requireContext()).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = p.elevatedPillDrawable(d, 10f)
+                        setPadding(dp(12), dp(8), dp(10), dp(8))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = dp(6) }
+                    }
+                    val meta = LinearLayout(requireContext()).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    meta.addView(TextView(requireContext()).apply {
+                        text = file.name
+                        textSize = 13f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        setTextColor(p.textPrimary)
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    })
+                    val sizeStr = com.swonal.kiosk.util.LocalBackupExporter.formatFileSize(file.length())
+                    val tsStr = dateFmt.format(java.util.Date(file.lastModified()))
+                    meta.addView(TextView(requireContext()).apply {
+                        text = "$sizeStr · $tsStr"
+                        textSize = 11.5f
+                        setTextColor(p.textMuted)
+                    })
+                    row.addView(meta)
+
+                    lateinit var restoreBtn: TextView
+                    restoreBtn = makePillButton("Restore", active = false) {
+                        if (repo.isWeightCurrentlyEngaged()) {
+                            Toast.makeText(requireContext(), "Disengage weight before restoring a backup", Toast.LENGTH_SHORT).show()
+                            return@makePillButton
+                        }
+                        if (repo.uiStateFlow.value.sessionState.activeSessionId != null) {
+                            Toast.makeText(requireContext(), "Finish or end the active workout before restoring", Toast.LENGTH_SHORT).show()
+                            return@makePillButton
+                        }
+                        val confirm = android.app.AlertDialog.Builder(requireContext())
+                            .setTitle("Restore Backup?")
+                            .setMessage("Restore data from ${file.name}?\n\nA safety backup of your current database will be created first.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Restore Now") { _, _ ->
+                                restoreBtn.isEnabled = false
+                                restoreBtn.text = "Restoring…"
+                                viewLifecycleOwner.lifecycleScope.launch {
+                                    // Safety snapshot first
+                                    com.swonal.kiosk.util.LocalBackupExporter.saveBackupDb(appContext, repo.localEngine)
+                                    val res = com.swonal.kiosk.util.LocalBackupExporter.restoreFromBackupFile(
+                                        appContext.cacheDir,
+                                        file,
+                                        repo.localDb,
+                                        repo.localEngine
+                                    )
+                                    if (!isAdded) return@launch
+                                    restoreBtn.isEnabled = true
+                                    restoreBtn.text = "Restore"
+                                    res.onSuccess { summary ->
+                                        repo.refreshAppState()
+                                        repo.notifyDirtySync()
+                                        Toast.makeText(
+                                            requireContext(),
+                                            "Restored ${summary.users} profiles, ${summary.templates} routines, ${summary.sessions} workouts",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        refreshBackupsList()
+                                    }.onFailure { err ->
+                                        Toast.makeText(
+                                            requireContext(),
+                                            "Restore failed: ${err.message ?: "unknown error"}",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            }
+                            .create()
+                        val safetyJob = viewLifecycleOwner.lifecycleScope.launch {
+                            kotlinx.coroutines.flow.merge(
+                                repo.telemetryFlow,
+                                repo.localDaemon.lastLocalTelemetry
+                            ).collect { frame ->
+                                if (frame?.weightEnabled == true || repo.isWeightCurrentlyEngaged()) {
+                                    if (confirm.isShowing) confirm.dismiss()
+                                    dismissAllowingStateLoss()
+                                }
+                            }
+                        }
+                        confirm.setOnDismissListener { safetyJob.cancel() }
+                        confirm.show()
+                    }
+                    restoreBtn.layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        dp(48)
+                    ).apply { marginStart = dp(8) }
+                    row.addView(restoreBtn)
+                    backupListContainer.addView(row)
+                }
+            }
+        }
+
+        val btnRow = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        fun addAction(label: String, isLast: Boolean, exporter: suspend () -> Result<java.io.File>) {
+            lateinit var btn: TextView
+            btn = makePillButton(label, active = false) {
+                if (!btn.isEnabled) return@makePillButton
+                btn.isEnabled = false
+                btn.text = "Saving…"
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = try {
+                        exporter()
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        Result.failure(t)
+                    }
+                    if (!isAdded) return@launch
+                    btn.isEnabled = true
+                    btn.text = label
+                    result.onSuccess { file ->
+                        val size = com.swonal.kiosk.util.LocalBackupExporter.formatFileSize(file.length())
+                        Toast.makeText(requireContext(), "Saved ${file.name} ($size)", Toast.LENGTH_LONG).show()
+                        refreshBackupsList()
+                    }.onFailure { err ->
+                        Toast.makeText(requireContext(), "$label failed: ${err.message ?: "unknown error"}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            btn.layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                if (!isLast) marginEnd = dp(8)
+            }
+            btnRow.addView(btn)
+        }
+        addAction("Backup DB", isLast = false) {
+            com.swonal.kiosk.util.LocalBackupExporter.saveBackupDb(appContext, repo.localEngine)
+        }
+        addAction("Backup JSON", isLast = false) {
+            com.swonal.kiosk.util.LocalBackupExporter.saveFullJsonBackup(appContext, repo.localDb)
+        }
+        addAction("Export CSV", isLast = true) {
+            val uid = repo.uiStateFlow.value.activeUser?.id
+            val csv = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                repo.localEngine.exportSessionsCsv(uid)
+            }
+            com.swonal.kiosk.util.LocalBackupExporter.saveTextExport(appContext, "swonal-workouts", "csv", csv)
+        }
+        card.addView(btnRow)
+        card.addView(backupListContainer)
+        bodyContainer.addView(card)
+        refreshBackupsList()
     }
 
     private fun renderVersionUpdateCard() {
@@ -1567,15 +1903,25 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         brightnessBox.addView(seekBar)
         card.addView(brightnessBox)
 
-        var minutes = app.prefs.screenSleepTimeoutMinutes
         val (row, valueTv) = makeLargeToggleRow(
             "Sleep screen after inactivity",
-            ScreenSleepPolicy.label(minutes)
+            ScreenSleepPolicy.label(app.prefs.screenSleepTimeoutMinutes)
         )
+        // Drop a result left from a keypad confirmed while this row wasn't shown, then refresh on each new one.
+        parentFragmentManager.clearFragmentResult(ScreenSleepTimeoutDialog.RESULT_KEY)
+        parentFragmentManager.setFragmentResultListener(ScreenSleepTimeoutDialog.RESULT_KEY, viewLifecycleOwner) { _, _ ->
+            valueTv.text = ScreenSleepPolicy.label(app.prefs.screenSleepTimeoutMinutes)
+        }
         row.setOnClickListener {
-            minutes = ScreenSleepPolicy.nextTimeout(minutes)
-            app.prefs.screenSleepTimeoutMinutes = minutes
-            valueTv.text = ScreenSleepPolicy.label(minutes)
+            // Safety: the keypad would cover WEIGHT OFF (it also closes, with Settings, if weight engages while open).
+            if (repo.isWeightCurrentlyEngaged()) {
+                Toast.makeText(requireContext(), "Disengage weight before changing the sleep timer", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val fm = parentFragmentManager
+            if (!fm.isStateSaved && fm.findFragmentByTag(ScreenSleepTimeoutDialog.TAG) == null) {
+                ScreenSleepTimeoutDialog().show(fm, ScreenSleepTimeoutDialog.TAG)
+            }
         }
         card.addView(row)
 
@@ -1598,6 +1944,48 @@ open class AppSettingsDialog : BaseSwonalDialog() {
             setLineSpacing(dpf(3f), 1f)
         })
         bodyContainer.addView(card)
+    }
+
+    private fun triggerBundledDaemonSync(button: TextView) {
+        if (repo.isWeightCurrentlyEngaged()) {
+            Toast.makeText(
+                requireContext(),
+                "Disengage weight before syncing the motor daemon",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val originalText = button.text
+        button.isEnabled = false
+        button.text = "Syncing daemon…"
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val outcome = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.swonal.kiosk.receiver.BootReceiver.deployBundledDaemon(appContext, force = true)
+            }
+            if (!isAdded) return@launch
+            button.isEnabled = true
+            button.text = originalText
+            val msg = when (outcome) {
+                com.swonal.kiosk.receiver.DaemonDeployer.Outcome.DEPLOYED ->
+                    "Motor daemon updated and restarting — wait a few seconds for reconnect"
+                com.swonal.kiosk.receiver.DaemonDeployer.Outcome.BOOT_SCRIPT_INSTALLED ->
+                    "Motor daemon boot script updated and restarting"
+                com.swonal.kiosk.receiver.DaemonDeployer.Outcome.UP_TO_DATE ->
+                    "Motor daemon is already up to date with this APK"
+                com.swonal.kiosk.receiver.DaemonDeployer.Outcome.NO_PYTHON ->
+                    "Termux Python 3 not found — run install-device.sh first"
+                com.swonal.kiosk.receiver.DaemonDeployer.Outcome.MISSING_DEPENDENCIES ->
+                    "Termux Python dependencies missing — run install-device.sh --sync"
+                else -> "Daemon sync failed (check Root / Magisk permissions)"
+            }
+            Toast.makeText(requireContext(), msg, Toast.LENGTH_LONG).show()
+            if (outcome == com.swonal.kiosk.receiver.DaemonDeployer.Outcome.DEPLOYED ||
+                outcome == com.swonal.kiosk.receiver.DaemonDeployer.Outcome.UP_TO_DATE
+            ) {
+                repo.setExperimentalModesEnabled(app.prefs.experimentalModesEnabled)
+            }
+        }
     }
 
     private fun renderExperimentalModesCard() {
@@ -1645,21 +2033,33 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         })
         card.addView(warningBox)
 
-        val outdatedBanner = TextView(requireContext()).apply {
-            text = "Motor daemon (tonal-daemon) update required: the running daemon on this Tonal does not yet support experimental resistance profiles. Install the latest App Update above (which now syncs tonal-daemon) or run ./scripts/install-device.sh --sync."
-            textSize = 13f
-            setTextColor(p.criticalText)
-            setLineSpacing(dpf(2f), 1f)
+        val outdatedBox = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
             background = p.criticalBannerDrawable(d, 12f, interactive = false)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             visibility = if (repo.uiStateFlow.value.daemonExperimentalModesUnsupported) View.VISIBLE else View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) }
         }
-        liveOutdatedDaemonBanner = outdatedBanner
-        card.addView(outdatedBanner)
+        outdatedBox.addView(TextView(requireContext()).apply {
+            text = "Motor daemon (tonal-daemon) update required: the running daemon on this Tonal does not yet support experimental resistance profiles."
+            textSize = 13f
+            setTextColor(p.criticalText)
+            setLineSpacing(dpf(2f), 1f)
+        })
+        lateinit var syncDaemonBtn: TextView
+        syncDaemonBtn = makePillButton("Sync Local Daemon Now", active = true) {
+            triggerBundledDaemonSync(syncDaemonBtn)
+        }
+        syncDaemonBtn.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(48)
+        ).apply { topMargin = dp(10) }
+        outdatedBox.addView(syncDaemonBtn)
+        liveOutdatedDaemonBanner = outdatedBox
+        card.addView(outdatedBox)
 
         fun statusText(enabled: Boolean) = if (enabled) "Enabled (Opted In)" else "Disabled"
         var enabled = app.prefs.experimentalModesEnabled
@@ -1796,14 +2196,29 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                 Toast.makeText(requireContext(), "Disengage weight before changing Stock Tonal state", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
+            // Not during a Restart / Shut Down attempt: it may be about to restart without a
+            // weight-off confirmation because Swonal owns the motor (claimed first, then checked).
+            com.swonal.kiosk.util.StockTonalControl.tryClaimOwnershipChange()?.let { refusal ->
+                Toast.makeText(requireContext(), refusal, Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
             val nextDisabled = !stockDisabled
             stockBusy = true
             stockValueTv.text = if (nextDisabled) "Disabling..." else "Enabling..."
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    val result = com.swonal.kiosk.util.StockTonalControl.applyDisabled(nextDisabled)
+                    val applied = com.swonal.kiosk.util.StockTonalControl.applyDisabled(nextDisabled)
+                    val result = applied.command
                     if (!isAdded) return@launch
-                    if (result.exitCode == 0) {
+                    if (result == null || result.exitCode == com.swonal.kiosk.util.RootShell.OUTCOME_UNKNOWN) {
+                        // Stopped waiting: the change may still land.
+                        stockValueTv.text = "Not confirmed"
+                        Toast.makeText(
+                            requireContext(),
+                            "Couldn't confirm the Stock Tonal change; it may still finish. Reopen Settings to see the current state.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else if (result.exitCode == 0) {
                         stockDisabled = nextDisabled
                         app.prefs.stockTonalDisabled = nextDisabled
                         stockValueTv.text = stockLabel(nextDisabled)
@@ -1812,7 +2227,9 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                             if (nextDisabled) {
                                 "Stock Tonal disabled system-wide (persists across reboots)"
                             } else {
-                                "Stock Tonal re-enabled"
+                                com.swonal.kiosk.util.StockTonalControl.enabledMessage(
+                                    applied.daemon ?: com.swonal.kiosk.receiver.DaemonPresence.UNKNOWN
+                                )
                             },
                             Toast.LENGTH_LONG
                         ).show()
@@ -1825,15 +2242,28 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                             Toast.LENGTH_LONG
                         ).show()
                     }
+                } catch (e: com.swonal.kiosk.util.OwnershipUncertainty.MarkerNotSavedException) {
+                    // Nothing ran: the record that keeps Restart safe couldn't be saved first.
+                    if (isAdded) {
+                        stockValueTv.text = stockLabel(stockDisabled)
+                        Toast.makeText(requireContext(), e.message, Toast.LENGTH_LONG).show()
+                    }
                 } finally {
                     stockBusy = false
+                    com.swonal.kiosk.util.StockTonalControl.releaseOwnershipChange()
                 }
             }
         }
         card.addView(stockRow)
         addDescription(
-            "Immediately runs `pm disable` / `pm enable` as root on Stock Tonal (machineclient2, launcher, and mcb.service). " +
-                "Persists across reboots and hides the Stock Tonal UI shortcut while disabled."
+            "Disabled: immediately runs `pm disable` as root on Stock Tonal (machineclient2, com.tonal.app, launcher, " +
+                "and the stock motor service mcb.service); this persists across reboots and hides the Stock Tonal UI " +
+                "shortcut. Enabled: runs `pm enable` on the Stock Tonal apps and launcher. If the Swonal daemon is " +
+                "installed (or root can't check), the stock motor service stays off so the daemon keeps the motor and its " +
+                "supervisor keeps restarting it; switching with Stock Tonal UI turns it on through the daemon (if the " +
+                "daemon isn't running, turn the Tonal off and on first). " +
+                "When the kiosk confirms no daemon is installed, it is re-enabled too. " +
+                "The daemon's boot scripts may disable Stock Tonal again at the next boot."
         )
 
         var takeOver = app.prefs.takeOverMotorOnBoot
@@ -1844,6 +2274,15 @@ open class AppSettingsDialog : BaseSwonalDialog() {
             motorValueTv.text = onOff(takeOver)
         }
         card.addView(motorRow)
+        lateinit var manualSyncBtn: TextView
+        manualSyncBtn = makePillButton("Sync Local Motor Daemon", active = false) {
+            triggerBundledDaemonSync(manualSyncBtn)
+        }
+        manualSyncBtn.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(48)
+        ).apply { topMargin = dp(10) }
+        card.addView(manualSyncBtn)
         addDescription(
             "On: if the Swonal daemon is installed, disable the stock motor service (com.riptlabs.mcb.service) " +
                 "and stock Tonal app, and make /dev/ttyACM0 root-only so the daemon drives the motor without background " +
@@ -2064,9 +2503,10 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                 val safe = repo.disableWeightAndAwait()
                 if (!safe) {
                     Toast.makeText(requireContext(), "Disengage weight before switching to Stock mode", Toast.LENGTH_LONG).show()
-                } else {
+                } else if (repo.switchToStockMode()) {
+                    // Only once the hand-off went through (it can be refused, e.g. during a Restart).
+                    if (!isAdded) return@launch
                     com.swonal.kiosk.service.StockOverlayService.start(requireContext())
-                    repo.switchToStockMode()
                     Toast.makeText(requireContext(), "Launching Stock Tonal with Return-to-Swonal pill...", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -2738,5 +3178,20 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         fun newInstance(initialTab: Int = 0): AppSettingsDialog = AppSettingsDialog().apply {
             arguments = Bundle().apply { putInt(ARG_INITIAL_TAB, initialTab) }
         }
+    }
+}
+
+/**
+ * Keeps the Workout Screen card's Coach row (its dimming and note) in step with whether an AI
+ * coach is set up while Settings stays open. [show] runs once with the first value, then only when
+ * it changes.
+ */
+internal class CoachRowSync(private val show: (configured: Boolean) -> Unit) {
+    private var shown: Boolean? = null
+
+    fun sync(configured: Boolean) {
+        if (configured == shown) return
+        shown = configured
+        show(configured)
     }
 }
