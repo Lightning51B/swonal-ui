@@ -6,6 +6,16 @@ A program belongs to one lifter. Each training day points to a saved routine, in
 
 On the trainer, tap **Choose a Program** below the profile bar. If a program is already active, tap **Change Program** beside its name. Browsing keeps your current program active. Starting another program pauses the previous one. Use **My Programs** to review or resume saved programs.
 
+The trainer shows the active unfinished program under the active profile. Select a week, swipe, or use the arrows. Day 1 starts on the enrollment date. Later weeks can appear if workouts move past the original schedule. Tap the week counter to return to today. Select a day and choose **View workout** to see logged exercises or preview a routine. Tap the program title to open the full calendar. **Start workout** launches the next unfinished workout. The calendar collapses during a session. When there is no active unfinished program, **Choose a Program** appears between workouts.
+
+Library rows show the schedule and total workouts alongside the longest workout duration and difficulty. Open a row for the full program.
+
+Swonal prepares each scheduled workout once and archives the generated templates so they stay out of the main routine list. They remain available to the local workout engine after the library file is removed. Enrollment is per lifter. Starting the same program again selects the latest run and its first unfinished workout. If chosen training days put the first workout in the future, enrollment can finish without launching a session. Completing it leaves a finished calendar.
+
+The schedule follows the imported cadence relative to the local enrollment date. Custom weeks spread their workouts evenly across seven days. Each missed workout moves forward to today, shifting all later dates by the same number of days. A late completion preserves that delay. Finished days list the exercises actually logged for that lifter. Days without a scheduled session appear as rest. Reopen the calendar or refresh to recalculate dates.
+
+Search by name and combine level, length, days per week, goal, training type, maximum session duration, included body area and excluded gear. Maximum duration uses the longest listed workout. Body area matches a program containing a workout tagged for that area. Equipment exclusions use the library's program accessory list.
+
 ## Build a program
 
 1. Select the lifter. Save their routines first.
@@ -39,13 +49,9 @@ The trainer and server read a separate, private SQLite catalog offline. On the t
 
 Each set selects Standard, Eccentric, Chains or Smart Flex with at most one assist. Drop Set uses V1 Burnout. The source supplies curve flags without modifier amounts, so Swonal uses its 25% default. Conflicting curves fall back to Standard with the available assist, and Spotter wins conflicting assists. Unsupported flags never enable experimental profiles. Bodyweight movements stay unweighted. On startup the original local catalog is needed to upgrade untouched older archived program workouts in place. Edited templates and completion history are preserved.
 
-Administrators can also provision a catalog manually. Copy `program-library.db` to `packages/server-app/data/` or set `SWONAL_PROGRAM_LIBRARY_DB` to its absolute path for the server and stdio MCP. On Android the file belongs in the app's private `databases/` directory. Provision it separately on each device. Personal plan sync excludes this file.
+Administrators can also provision a catalog manually. Copy `program-library.db` to `packages/server-app/data/` or set `SWONAL_PROGRAM_LIBRARY_DB` to its absolute path for the server and stdio MCP. On Android the file belongs in the app's private `databases/` directory. Catalog transfers are separate from personal plan sync.
 
 Each program has ordered week/day entries in `program_workouts`. Repeated workouts share one record in `workouts`. Its ordered `workout_sets` reference movements and can have several `set_modes`. The `movement_matches` table stores the Swonal catalog key and matching method. A match requires a unique normalized name or reviewed alias, compatible equipment and matching side behavior. The local engine resolves the key to a single active exercise. Unmatched movements retain their source names. Each rest applies only after the immediately preceding exercise. With the original catalog present, startup also corrects repeated rest breaks in unchanged archived library workouts.
-
-A client sends the file as a fixed-length `application/octet-stream` body to `POST /api/program-library/import`. The response includes `programs`, `workouts` and `movementsAdded` counts for new entries. Both engines validate the schema in `packages/catalog/program-import.json` and merge into a temporary database. Allow space for the upload and the merged catalog. The server process needs write access to the catalog directory.
-
-`GET /api/program-library/workouts` lists distinct scheduled workouts. `POST` to the same endpoint with `userId` and `workoutId` prepares a standalone routine for the existing start or queue flow. Neither endpoint engages resistance.
 
 ### V1 movement coverage
 

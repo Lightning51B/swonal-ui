@@ -1,3 +1,4 @@
+import rules from '../../catalog/program-import.json';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -397,4 +398,11 @@ describe('Fresh-install seed reads the catalog', () => {
     expect(await prisma.setLog.count({ where: { exerciseId: bench.id } })).toBeGreaterThan(0);
     expect(await prisma.setLog.count()).toBe(8);
   });
+});
+
+it('keeps program movements separate from the core catalog', () => {
+  const optional = new Set(rules.programKeys);
+  const keys = CATALOG_EXERCISES.filter((entry) => optional.has(entry.key));
+  expect(keys).toHaveLength(optional.size);
+  expect(CATALOG_EXERCISES.length - keys.length).toBe(146);
 });
