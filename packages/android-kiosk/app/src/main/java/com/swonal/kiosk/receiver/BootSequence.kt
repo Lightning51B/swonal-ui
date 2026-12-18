@@ -28,6 +28,10 @@ class BootSequence(private val host: Host) {
         /** Opens (or brings to the front) the kiosk's MainActivity. Must not throw. */
         fun launchKiosk()
 
+        /** Where a command that changes who owns the motor is recorded while its result is unknown. */
+        val ownershipUncertainty: com.swonal.kiosk.util.OwnershipUncertainty
+            get() = com.swonal.kiosk.util.StockTonalControl.ownershipUncertainty
+
         /** Runs one root shell command, bounded at [BootPlanner.ROOT_COMMAND_TIMEOUT_MS]. */
         fun su(command: String): BoundedShell.Result
 
@@ -63,8 +67,21 @@ class BootSequence(private val host: Host) {
             host.launchKiosk()
         }
 
-        val probe = host.su(BootPlanner.daemonProbeCommand())
-        val daemon = BootPlanner.parseDaemonProbe(probe.exitCode, probe.stdout, probe.timedOut)
+        var probe = host.su(BootPlanner.daemonProbeCommand())
+        var daemon = BootPlanner.parseDaemonProbe(probe.exitCode, probe.stdout, probe.timedOut)
+        // On Tonal V1, Magisk can still be initializing shortly after BOOT_COMPLETED and block the
+        // first su call past ROOT_COMMAND_TIMEOUT_MS. Retry on timeout before concluding root is unavailable.
+        var probeAttempt = 1
+        while (daemon == DaemonPresence.UNKNOWN && probe.timedOut && probeAttempt < MAX_DAEMON_PROBE_ATTEMPTS) {
+            host.warn(
+                "Root daemon probe timed out (attempt $probeAttempt/$MAX_DAEMON_PROBE_ATTEMPTS); " +
+                    "waiting ${DAEMON_PROBE_RETRY_PAUSE_MS} ms for Magisk and retrying"
+            )
+            host.pause(DAEMON_PROBE_RETRY_PAUSE_MS)
+            probeAttempt++
+            probe = host.su(BootPlanner.daemonProbeCommand())
+            daemon = BootPlanner.parseDaemonProbe(probe.exitCode, probe.stdout, probe.timedOut)
+        }
         if (daemon == DaemonPresence.UNKNOWN) {
             host.error(
                 "Root shell probe for the Swonal daemon failed (timedOut=${probe.timedOut} after " +
@@ -82,7 +99,29 @@ class BootSequence(private val host: Host) {
                 "-> motor ${plan.motorOutcome}"
         )
         for (command in plan.afterKioskExit) {
-            runRoot(command)
+            if (command.contains(BootPlanner.MCB_SERVICE_PACKAGE)) {
+                // Changes who owns the motor. Recorded on disk as pending before it is dispatched
+                // (not dispatched if that can't be saved; the motor check below still records the
+                // state). A definitive exit status removes the record: the motor check records
+                // the result. Anything else (a timeout, an unreadable outcome, a throw) may still
+                // be running, so it becomes the sticky mark for the rest of this boot. If this
+                // process dies first, the next one reads the leftover record as uncertain.
+                try {
+                    host.ownershipUncertainty.beginBootWork()
+                } catch (e: com.swonal.kiosk.util.OwnershipUncertainty.MarkerNotSavedException) {
+                    host.error("Not running '$command': ${e.message}")
+                    continue
+                }
+                var definitive = false
+                try {
+                    val result = runRoot(command)
+                    definitive = !result.timedOut && result.exitCode != com.swonal.kiosk.util.RootShell.OUTCOME_UNKNOWN
+                } finally {
+                    host.ownershipUncertainty.finishBootWork(definitive)
+                }
+            } else {
+                runRoot(command)
+            }
         }
         val outcome = if (plan.motorCommand == null) plan.motorOutcome else confirmMotorState(plan.motorOutcome)
         host.recordBootMotorOutcome(outcome, daemon)
@@ -108,5 +147,10 @@ class BootSequence(private val host: Host) {
             !result.isSuccess -> host.warn("Boot command exited ${result.exitCode}: $command (${result.stderr})")
         }
         return result
+    }
+
+    companion object {
+        internal const val MAX_DAEMON_PROBE_ATTEMPTS = 3
+        internal const val DAEMON_PROBE_RETRY_PAUSE_MS = 5_000L
     }
 }

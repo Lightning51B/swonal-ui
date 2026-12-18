@@ -10,16 +10,20 @@ import coil.ImageLoaderFactory
 import coil.decode.SvgDecoder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.swonal.kiosk.audio.AndroidStreamVolumes
+import com.swonal.kiosk.audio.DeviceVolumeController
 import com.swonal.kiosk.audio.LibrespotAudioBridge
 import com.swonal.kiosk.audio.SwonalSoundEngine
 import com.swonal.kiosk.net.SwonalPreferences
 import com.swonal.kiosk.net.SwonalRepository
 import com.swonal.kiosk.net.SwonalTlsConfig
 import com.swonal.kiosk.net.SwonalTlsFactory
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class SwonalApp : Application(), ImageLoaderFactory {
     lateinit var prefs: SwonalPreferences
@@ -29,6 +33,8 @@ class SwonalApp : Application(), ImageLoaderFactory {
     lateinit var repository: SwonalRepository
         private set
     lateinit var soundEngine: SwonalSoundEngine
+        private set
+    lateinit var deviceVolume: DeviceVolumeController
         private set
     lateinit var librespotAudioBridge: LibrespotAudioBridge
         private set
@@ -44,15 +50,37 @@ class SwonalApp : Application(), ImageLoaderFactory {
     private var nsdAdvertiser: com.swonal.kiosk.server.SwonalNsdAdvertiser? = null
     lateinit var bleHeartRateMonitor: com.swonal.kiosk.heartrate.BleHeartRateMonitor
         private set
+    lateinit var mediaStageController: com.swonal.kiosk.media.NativeMediaStageController
+        private set
 
     override fun onCreate() {
         super.onCreate()
         if (!isMainProcess()) {
-            // Child processes (e.g. GeckoView :gpu or :tab* services) must NOT run
-            // app-level singletons, sounds, repository loops, or GeckoRuntime.
+            // Non-main helper processes must NOT initialize app-level singletons,
+            // sounds, or repository loops.
             return
         }
+        // Before anything can take input (the embedded API included): a Restart / Shut Down from an
+        // earlier kiosk process may be pending until MainActivity applies the startup restore.
+        com.swonal.kiosk.util.MotorAdmission.installStartupGate()
+        // Before anything can change who owns the motor (the boot hook runs in this process too).
+        val ownership = com.swonal.kiosk.util.OwnershipUncertainty(
+            com.swonal.kiosk.util.OwnershipUncertainty.BootScopedPrefsStore(this),
+            onMarkerNotSaved = {
+                android.util.Log.e("SwonalApp", "Couldn't save a motor ownership record to storage")
+            }
+        )
+        com.swonal.kiosk.util.StockTonalControl.ownershipUncertainty = ownership
+        // Read the persisted record off the main thread; until it is read, a Restart without the
+        // daemon's answer counts ownership as uncertain, and later checks use memory only.
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { ownership.load() }
         prefs = SwonalPreferences(this)
+        // Put back the DEVICE volume (and speaker-icon mute) the lifter set; also keeps STREAM_SYSTEM
+        // in step with it so system clicks follow the music level.
+        deviceVolume = DeviceVolumeController(
+            AndroidStreamVolumes(getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager),
+            prefs
+        ).apply { restore() }
         tlsConfig = SwonalTlsFactory.create(this)
         com.swonal.kiosk.net.AppUpdateManager.configureTls(tlsConfig)
         soundEngine = SwonalSoundEngine(this).apply {
@@ -69,8 +97,8 @@ class SwonalApp : Application(), ImageLoaderFactory {
             prefs = prefs,
             tlsConfig = tlsConfig,
             localDbPath = localDbFile.absolutePath,
-            // Demo profiles, routines and PRs; the built-in exercises come from the catalog.
-            seedCatalogJson = readAsset("seed/seed_catalog.json"),
+            // Built-in exercises come from ExerciseCatalog; do not auto-seed demo profiles or routines.
+            seedCatalogJson = null,
             exerciseCatalogJson = readAsset(com.swonal.kiosk.db.ExerciseCatalog.ASSET_PATH),
             exerciseLegacySeedJson = readAsset(com.swonal.kiosk.db.ExerciseCatalog.LEGACY_ASSET_PATH)
         )
@@ -95,19 +123,25 @@ class SwonalApp : Application(), ImageLoaderFactory {
                 }
             }
         )
+        val mediaConfigStore = com.swonal.kiosk.media.MediaSourceConfigStore(
+            db = repository.localDb,
+            cipher = prefs.secretCipher
+        )
+        val mediaRegistry = com.swonal.kiosk.media.MediaSourceRegistry(
+            listOf(
+                com.swonal.kiosk.media.YouTubeMediaSource(mediaConfigStore, tlsConfig),
+                com.swonal.kiosk.media.PlexMediaSource(mediaConfigStore, tlsConfig),
+                com.swonal.kiosk.media.JellyfinMediaSource(mediaConfigStore, tlsConfig),
+                com.swonal.kiosk.media.DirectStreamMediaSource(mediaConfigStore)
+            )
+        )
+        mediaStageController = com.swonal.kiosk.media.NativeMediaStageController(
+            registry = mediaRegistry,
+            configStore = mediaConfigStore,
+            backend = com.swonal.kiosk.media.ExoPlayerMediaBackend(this, tlsConfig),
+            isWeightEngaged = { repository.isWeightCurrentlyEngaged() }
+        )
         startEmbeddedCompanionServer()
-
-        // Synchronize STREAM_SYSTEM to media volume so system UI doesn't blast deafening clicks
-        runCatching {
-            val audioMgr = getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
-            if (audioMgr != null) {
-                val musicMax = audioMgr.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                val musicCur = audioMgr.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
-                val systemMax = audioMgr.getStreamMaxVolume(android.media.AudioManager.STREAM_SYSTEM).coerceAtLeast(1)
-                val systemTarget = ((musicCur.toFloat() / musicMax.toFloat()) * systemMax.toFloat()).toInt()
-                audioMgr.setStreamVolume(android.media.AudioManager.STREAM_SYSTEM, systemTarget, 0)
-            }
-        }
     }
 
     private fun isMainProcess(): Boolean {
@@ -143,6 +177,28 @@ class SwonalApp : Application(), ImageLoaderFactory {
             .build()
     }
 
+    /**
+     * Hardened, cookie-less Coil [ImageLoader] for untrusted external media artwork URLs
+     * (YouTube extractors, Plex, Jellyfin): enforces [com.swonal.kiosk.util.UrlSecurity.createSafeDns]
+     * (`allowLoopback = false`, permitting RFC1918 LAN) and disables HTTP redirects so crafted
+     * extractor thumbnails can never probe loopback services like `:8765`.
+     */
+    val mediaArtworkImageLoader: ImageLoader by lazy {
+        val safeClient = OkHttpClient.Builder()
+            .sslSocketFactory(tlsConfig.sslSocketFactory, tlsConfig.trustManager)
+            .dns(com.swonal.kiosk.util.UrlSecurity.createSafeDns(allowLoopback = false))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+        ImageLoader.Builder(this)
+            .okHttpClient(safeClient)
+            .crossfade(150)
+            .build()
+    }
+
     private fun startEmbeddedCompanionServer() {
         val mediaDir = java.io.File(filesDir, "media").apply { mkdirs() }
         fun createServer(
@@ -163,7 +219,9 @@ class SwonalApp : Application(), ImageLoaderFactory {
         localHttpsListener = LocalHttpsListener(LocalTlsCertManager(java.io.File(filesDir, "tls"))) { material, sessions ->
             createServer(SwonalPreferences.DEFAULT_EMBEDDED_HTTPS_PORT, { material.caPem }, https = true, authSessions = sessions)
         }
-        fun createHttpServer(port: Int) = createServer(port, { localHttpsConnection.value?.caPem })
+        fun createHttpServer(port: Int) = createServer(port, {
+            localHttpsConnection.value?.caPem.takeIf { prefs.localHttpsEnabled }
+        })
 
         val preferredPort = SwonalPreferences.DEFAULT_EMBEDDED_PORT
         val primary = runCatching {
@@ -188,18 +246,40 @@ class SwonalApp : Application(), ImageLoaderFactory {
         localHttpsWorker.scheduleWithFixedDelay(::refreshLocalHttps, 0, 5, TimeUnit.SECONDS)
     }
 
+    private val httpsGeneration = AtomicLong()
+    private var httpsReadyDeadline = 0L
+    private val _localHttpsFailed = MutableStateFlow(false)
+    val localHttpsFailed = _localHttpsFailed.asStateFlow()
+
     fun reconfigureLocalHttps(enabled: Boolean) {
         prefs.localHttpsEnabled = enabled
-        localHttpsWorker.execute(::refreshLocalHttps)
+        httpsGeneration.incrementAndGet()
+        localHttpsWorker.execute {
+            httpsReadyDeadline = 0L
+            if (!enabled) localHttpsListener.refresh(false, emptySet())
+            refreshLocalHttps()
+        }
     }
 
     private fun refreshLocalHttps() {
+        val generation = httpsGeneration.get()
         val enabled = prefs.localHttpsEnabled
         val ips = EmbeddedSwonalServer.discoverLanIpv4s()
         _localLanIp.value = ips.firstOrNull()
         try {
-            localHttpsListener.refresh(enabled, ips.toSet())
+            if (!enabled) {
+                httpsReadyDeadline = 0L
+            } else if (localHttpsConnection.value == null) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (httpsReadyDeadline == 0L) httpsReadyDeadline = now + 90_000L
+                if (now < httpsReadyDeadline && (!localHttpsListener.isClockSet() || ips.isEmpty())) return
+            }
+            localHttpsListener.refresh(enabled, ips.toSet()) {
+                prefs.localHttpsEnabled && httpsGeneration.get() == generation
+            }
+            _localHttpsFailed.value = false
         } catch (error: Exception) {
+            _localHttpsFailed.value = true
             Log.w("SwonalApp", "Could not refresh local Companion HTTPS", error)
         }
     }

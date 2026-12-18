@@ -1,3 +1,4 @@
+import { CompositeMode, weightPart } from './utils/modeCombos';
 import { WeightUnit } from './utils/units';
 
 export type ExperimentalDynamicMode =
@@ -16,7 +17,8 @@ export type DynamicMode =
   | 'spotter'
   | 'burnout'
   | 'smart_flex'
-  | ExperimentalDynamicMode;
+  | ExperimentalDynamicMode
+  | CompositeMode;
 
 export const EXPERIMENTAL_DYNAMIC_MODES: Array<{
   id: ExperimentalDynamicMode;
@@ -39,8 +41,10 @@ export function isExperimentalMode(mode: string): boolean {
   return EXPERIMENTAL_MODE_SET.has(mode);
 }
 
+/** Whether `mode` (any case) takes a modifier %: a combined mode does when its weight part does ("chains+burnout"). */
 export function modeSupportsModifier(mode: string): boolean {
-  return mode === 'eccentric' || mode === 'chains' || mode === 'smart_flex' || EXPERIMENTAL_MODE_SET.has(mode);
+  const weight = weightPart(mode);
+  return weight === 'eccentric' || weight === 'chains' || weight === 'smart_flex' || EXPERIMENTAL_MODE_SET.has(weight);
 }
 export type AccessoryType = 'HANDLES' | 'BAR' | 'ROPE' | 'ANKLE_STRAPS' | 'BODYWEIGHT';
 export type BlockType = 'WARMUP' | 'STRAIGHT_SET' | 'SUPERSET' | 'CIRCUIT';
@@ -133,7 +137,11 @@ export interface SetLogEntry {
   setNumber: number;
   mode: DynamicMode;
   weightLb: number;
+  /** Full-weight reps. */
   repsCompleted: number;
+  /** Reps Spotter or Burnout lightened, and their volume; null on a set that didn't measure them. */
+  assistedReps?: number | null;
+  assistedVolumeLb?: number | null;
   volumeLb: number;
   rpe?: number | null;
   /** The set's own lifter (partner mode); null for an older set = the session's owner. */
@@ -214,6 +222,12 @@ export interface TelemetryFrame {
   };
   /** Set by the server on a frame replayed from its cache rather than just sent by the daemon. */
   snapshot?: boolean;
+  /**
+   * Where server-app relayed it from: the daemon its commands go to (with that link's [daemonLinkId]) or a paired
+   * kiosk (merged over the daemon's last frame). Missing from a kiosk's own server and from cached snapshots.
+   */
+  source?: 'daemon' | 'kiosk';
+  daemonLinkId?: string | null;
 }
 
 /**
@@ -225,7 +239,8 @@ export interface StepLoadStatus {
   id: string | null;
   state: 'sent' | 'owed' | 'superseded' | 'dropped' | 'refused';
   // LOCKED: a locked kiosk sends no load. SET_UNLOGGED: the kiosk holds a step load while the set it shows has
-  // reps not logged.
+  // reps not logged. AUTO_UNKNOWN: an AUTO step's weight for its lifter isn't known on the kiosk yet, so nothing
+  // was sent.
   reason?:
     | 'ENGAGED'
     | 'LINK_LOST'
@@ -233,7 +248,8 @@ export interface StepLoadStatus {
     | 'USER_CHANGED'
     | 'INVALID'
     | 'LOCKED'
-    | 'SET_UNLOGGED';
+    | 'SET_UNLOGGED'
+    | 'AUTO_UNKNOWN';
   message: string;
 }
 
@@ -437,6 +453,8 @@ export interface CoachSuggestedAction {
   exerciseQuery?: string;
   enabled?: boolean;
   label: string;
+  /** Companion only: the weight a voice mode change's button names, when the new mode changes the current one. */
+  offeredLb?: number;
 }
 
 export interface AiCoachPublicConfig {

@@ -54,7 +54,7 @@ comparisons, and the exercise chart.
 
 - Replaces today's History screen.
 - Lifter pills at the top choose whose history you see; they apply to every tab.
-- Tabs: **Summary · Calendar · Exercises · PRs · Lifetime · Awards**.
+- Tabs: **Summary · Calendar · Exercises · PRs · Strength · Lifetime · Awards**.
 - Partner workouts show only the selected lifter's sets, labelled "Partner workout with …".
 
 ## 5. Calendar
@@ -62,7 +62,11 @@ comparisons, and the exercise chart.
 - Month grid, week starting on the profile's day, today highlighted, future days greyed.
 - Previous/next month arrows and a **Today** button.
 - Workout days shaded in 4 levels by that day's volume compared with the lifter's own last 90 days
-  (one shade when there's too little history).
+  (one shade when there's too little history), in History's load colors: mint, yellow, orange,
+  pink-red, the same scale as the Summary body map.
+- A **Week** column ends each row: the week's workout count over its volume ("3" over "12.4k lb"),
+  "—" for a past or current week with none, blank for a week that hasn't started. A week that
+  crosses a month edge counts all 7 days. Display only.
 - Tap a day: one workout opens it; several show a short list first.
 
 ## 6. Week and month summaries
@@ -78,11 +82,13 @@ comparisons, and the exercise chart.
   "Legs / Posterior".
 - **Body map** (above the muscle-group bars): front and back figures with each muscle shaded in 4
   levels by its weighted sets in the period, relative to the period's most-worked muscle, with a
-  "Lighter → More" legend. It counts the same sets as the bars. A catalog exercise counts each
-  primary muscle of its muscle profile as 1 set and each secondary one as 0.5. An exercise without a
-  profile counts its own muscle tags (the first as primary); broad tags such as "Chest" aren't drawn.
-  The figures and muscle names are the web History page's muscle map. Display-only (the regions are
-  too small to tap); the bars keep the numbers.
+  "Lighter → More" legend. The levels go mint, yellow, orange, pink-red (the web muscle map's
+  low/mid/high load colors, with orange between, shared with the Calendar), deeper on the light
+  theme; they don't follow the lifter's accent. Untrained muscles stay gray. It counts the same sets
+  as the bars. A catalog exercise counts each primary muscle of its muscle profile as 1 set and each
+  secondary one as 0.5. An exercise without a profile counts its own muscle tags (the first as
+  primary); broad tags such as "Chest" aren't drawn. The figures and muscle names are the web History
+  page's muscle map. Display-only (the regions are too small to tap); the bars keep the numbers.
 
 ## 7. Workout detail
 
@@ -146,8 +152,9 @@ No achievements are built in this project.
 
 - ~3-second overlay: trophy pops in, confetti in the profile's accent color, message like
   "New PR! Bench Press · 110 lb × 8 · +10 lb". Partner mode names the lifter.
-- Plays after the set is logged, dismisses itself (tap to dismiss early), never blocks the rest
-  timer or the next set. Keeps the existing PR sound and music dip.
+- Plays after the set is logged and never blocks the rest timer or the next set; a tap or a lift hides it
+  and stops its sound, and none starts mid-rep. Kiosk sound: a PR fanfare (the web keeps its chime) with
+  the music dip; an award adds a twinkle or ding after the set's own sound.
 - Uses the new PR rule; a "first" gets a small "First time!" note instead. Each PR in a workout
   celebrates; the post-workout summary lists them all.
 - Built with built-in Android animation (API 23 safe, light on Tonal V1 hardware).
@@ -178,11 +185,75 @@ live in `com.swonal.kiosk.strength` (`StrengthMoves`, `StrengthEngine`).
   pins every catalog key to one. A custom exercise counts when its muscle group is one of the seven
   standard ones (any case), with a generic type for that group; a library move edited into another
   region's group scores as that group's generic type.
+- **Which sets count.** `strengthReportFor` (`db/history/StrengthQueries.kt`) reads the lifter's live sets:
+  a set belongs to its own lifter, or to the workout's owner when it names none. Deleted sets and deleted
+  workouts never count, nor do workouts whose start can't be read or is before 1970. A set needs at least one
+  completed rep and a weight from 0 to 200 lb (heavier rows are bad data).
 - **What doesn't count:** bodyweight moves (Push-Up), off-Tonal moves, time-tracked moves, exercises
   whose group is "Full Body" or other text, sets whose exercise row is missing (an exercise deleted from
   the library keeps counting), and sets at 0 lb. Each move that doesn't count is still listed in the
   report with its reason and never changes a number. A move with only 0 lb sets is listed as no weight
   (`NO_WEIGHT`); a move with any heavier set scores normally and just skips its 0 lb sets.
+
+### Profile pill
+
+The active lifter's pill on the main screen shows a dumbbell and their overall score between the name and
+the weekly streak flame ("Sam [dumbbell] 512 [flame] 3"; `ui/StrengthBadge.kt`). It is read again after any
+change to logged sets (a new set, a History edit or delete, a sync) or to an exercise, and hidden when the
+lifter has no score or the read fails.
+
+### Strength tab
+
+- History's Strength tab (between PRs and Lifetime; the tab labels stay on one line) shows the
+  selected lifter's Strength Score: the big overall number, "Average of the parts you train", and the
+  change since the previous workout that had a scored set ("▲ 8 since Mar 3" / "▼ 3 since …"; nothing
+  when it is unchanged or the first score). Below it, Upper body, Lower body and Core, each with its
+  muscle groups; a part the lifter hasn't trained reads "Not counted yet".
+- Between the score and the parts, "Over time" charts the score with one dot per day (the exercise chart's
+  view, with a quieter selection: a faint dashed line and a ring around the dot). Overall or one trained
+  part: a day's dot is the score after that day's last workout that trained the line (any scored set for
+  Overall, a set of one of the part's groups for a part), so a part gets no dot on a day that didn't train
+  it. Timeframes: 1 month, 3 months, 6 months, 12 months and Lifetime, each counted back from today's
+  date; a timeframe is offered only when the history reaches back past its start (a longer one would draw
+  the same line as Lifetime), and the row is hidden when Lifetime is the only one. It opens on 3 months;
+  when that has fewer than two days, on the shortest longer timeframe that has two; else on Lifetime (so a
+  lifter with less than 3 months of history opens on Lifetime). The axis starts at the first day shown, not
+  at the timeframe's start, so the line always spans the width, and ends today (or on the latest day, if the
+  clock has moved back before it). A ringed dot beat every
+  earlier day of that line, over all history; tapping one shows "Mar 3, 2026 · 512", plus "New high" when
+  it is ringed, how many of the day's workouts trained the line when more than one did, and the groups first
+  counted that day
+  ("Back counted for the first time"), since a newly counted weaker group lowers the average. The chips
+  only change the view, and start over when the tab rebuilds its body: a tab or lifter switch, or a reload
+  that changes what the tab shows (the report, the weight unit or the score card). A reload that changes
+  none of these keeps them. Hidden until the lifter has scored workouts on two different days; a timeframe
+  or part with fewer than two days says so instead of drawing.
+- With no scored set yet it says "No Strength Score yet" and "Do any workout to get your first Strength
+  Score." A failed read shows an error with Try again, never zeros.
+- It reads `strengthReportFor` off the main thread and reloads while shown when a set is logged, edited or
+  undone, when the lifter's weight unit changes, or when an exercise is edited (a changed group,
+  accessory, place, sides or tracking can change what counts). Like the rest of History it stays viewable
+  while the kiosk is locked; it has no controls that change data or weights.
+- Below the score (and the region cards, when there is a score), "What counts toward your Strength
+  Score" lists the lifter's scored moves by region in the score's own order, each with its points, its
+  estimated 1RM in the lifter's unit and its workouts with a weighted set. "Not scored" lists every other
+  move the lifter did with its reason (bodyweight move, done off the Tonal, timed move, custom move
+  without a standard muscle group, no weighted sets yet, or exercise no longer in the library, when its
+  exercise row is missing). "How it works" sums up the rules in a few lines and shows even before the
+  first score. Read-only (`StrengthMovesSection`, text in `StrengthMovesModel`).
+
+### Post-workout summary
+
+- A "STRENGTH SCORE" tile beside the heart-rate tile (or alone across the row when there is none),
+  after the new PRs (`ui/dialogs/StrengthSummaryLine.kt`): the workout owner's score right after this
+  workout ("512"), a chip with its change since their previous scored workout ("▲ 8", "▼ 3", "No change",
+  or "First score" for their first), and, from their second scored workout, a trend line of their last
+  7 scored workouts up to this one. The change is the difference of the two shown (rounded) overall
+  scores.
+- Owner only: a work-in partner's score is not shown here.
+- The summary never waits for it. The score is read when the summary opens, with the awards card's time
+  limit; it shares the database with the awards read, so the limit includes any wait for it. The tile
+  stays hidden when the read fails or runs out of time, or when the workout had no scored set.
 
 ## PR plan
 
@@ -296,8 +367,7 @@ would never reach the server or other devices.
   set stops counting locally. 14b makes sync carry edits and deletion marks for sets and workouts
   (update-if-newer instead of insert-or-ignore), recomputes workout volume from non-deleted sets
   on both sides, and filters deleted rows from server reads (REST, exports, MCP, AI coach).
-  Known limits: the web's existing PR cards may stay high after a delete until the web history
-  is rebuilt; a workout already shared to friends (Nostr) isn't un-shared.
+  Known limit: a workout already shared to friends (Nostr) isn't un-shared.
   How 14b does it:
   - Sets and workouts sync two new optional fields, `deletedAtMs` and `revisionMs` (the row's
     `updated_at_ms` on the kiosk; stored as `SetLog`/`WorkoutSession.revisionMs` on the server).
@@ -325,6 +395,26 @@ would never reach the server or other devices.
     `workingMaxWeightLb` only when there is none. The stored record is used only where the lifter
     has no counted set (one with a rep) of the exercise, deleted or not, on the server and the
     kiosk, so a 0-rep set logged as such doesn't hide a seeded record.
+  - A stored record whose counted sets are all deleted is removed, so it stops showing and
+    travelling: on the kiosk after a History change or a pull (for the pairs whose sets it changed
+    and every pulled record), on the server after a push (for the pairs in its workouts and every
+    pushed record), each after its record merge, so a device that still holds the old record can't
+    bring it back. A record with live sets is raised to them, created if missing, and never lowered
+    (the MAX merge would raise it again from any peer); readers use live sets instead. So a workout
+    that comes back (a History Undo, a workout in progress that refused a pulled deletion, one made
+    active again) gets its record back: the kiosk raises its own and marks it for sync, and the
+    server rebuilds its own from the pushed workout. A seeded record the lifter has since logged and
+    then deleted every counted set of goes too (readers already ignored it once a counted set
+    existed).
+  - Only a set stored with its lifter changes a stored record (removes, raises or creates it). A set
+    whose lifter is inferred from the workout's owner (the kiosk's `user_id_inferred`: back-filled,
+    or pulled without one; a server `SetLog` with no `userId`) may be a partner's that a later sync
+    names, so a record raised from it could carry someone else's lift and one removed for it could be
+    a seeded record nothing can rebuild. Such a record stays stored, as before this change; readers
+    still count the set for the owner, so they show the same records either way.
+  - Known limit: an older kiosk or server keeps such a record (readers on an updated device ignore
+    it). An older kiosk sends it again only if it logs a new record on that exercise, and an updated
+    receiver then keeps it only while that exercise has a live set.
   - Known limit: a set edited down to 0 reps stops counting, so if it was the lifter's only counted
     set of the exercise, the stored (only-up) record serves as the working weight again. Nothing
     makes such an edit: the kiosk's History refuses reps outside 1–500 and the server has no editor,
@@ -349,8 +439,22 @@ would never reach the server or other devices.
     With an app passcode set, `/api/sync` requires it like every other `/api` route; with none set,
     the Home Server trusts its LAN, as it already does for every other write (profiles, routines,
     workouts).
-  - Server reads (REST sessions and overload, CSV/JSON exports, MCP, AI coach) skip deleted sets and
-    workouts; REST refuses to add a set to or complete a deleted workout. Sync pull and the restore
+  - Server reads (REST sessions and overload, CSV/JSON exports, MCP including `get_workout_history`,
+    AI coach, a routine's last finish) skip deleted sets and workouts; REST refuses to add a set to or
+    complete a deleted workout. The records they show (`/api/prs` for the web's PR cards and weight
+    preset, the MCP profile resource and strength history, the AI coach) come from live sets like the
+    kiosk's (`liveRecords`): the stored record only where the lifter has no counted set of the
+    exercise, deleted or not. `get_workout_history` still counts a stored record older than a workout
+    as "before" (seeded records), unless the lifter deleted a counted set of that exercise or edited
+    one (even to 0 reps). It lists a workout only if the lifter has a live set in it.
+    A set logged over REST is a "new PR" against the live record before it, not the stored one. An
+    open web page shows these once it reloads its data (sync doesn't push a refresh to it).
+  - Deleting an exercise (REST and kiosk) counts only live sets: one whose sets were all deleted can
+    be deleted. It is only marked, like every exercise delete, so its deleted sets keep pointing at a
+    stored row and sync still carries their marks. An Undo or a newer edit from another device can
+    bring such a set back; it then points at a deleted exercise, the same state as a set logged
+    offline on an exercise another device deleted, which History already shows (deleted exercises'
+    sets stay history). Sync pull and the restore
     bundle still return deleted rows, with their marks, so every device learns of a deletion.
 - **Edits vs the workout in progress (15).** An edit reads the workouts in progress inside its
   transaction and holds them still until the write is done: the engine changes its active workout

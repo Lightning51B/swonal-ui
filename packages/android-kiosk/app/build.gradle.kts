@@ -1,6 +1,8 @@
 import java.net.URI
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestResult
 
 plugins {
     alias(libs.plugins.android.application)
@@ -128,7 +130,7 @@ android {
             "FragmentLiveDataObserve",
             "FragmentBackPressedCallback",
             "FragmentAddMenuProvider",
-            // Pre-existing non-API-23 issues: GeckoView transitive NotificationUtil (Android 13+),
+            // Pre-existing non-API-23 issues:
             // StockOverlayService foregroundServiceType (Android 14+, kiosk runs API 23), and
             // obtainStyledAttributes(intArrayOf(...)) literal index in RoutineBuilderDialog.
             "NotificationPermission",
@@ -142,6 +144,15 @@ android {
     testOptions {
         unitTests.all {
             it.useJUnitPlatform()
+            // The tests that run the daemon listener probe under a real /bin/sh only run on Linux:
+            // print their outcome, so a CI log shows they ran rather than skipped.
+            it.afterTest(
+                KotlinClosure2<TestDescriptor, TestResult, Unit>({ test, result ->
+                    if (test.className?.endsWith(".DaemonEndpointTest") == true && test.name.startsWith("the real probe script")) {
+                        println("[real-sh probe test] ${test.name}: ${result.resultType}")
+                    }
+                })
+            )
         }
     }
 
@@ -163,10 +174,6 @@ dependencies {
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
-    // Embedded modern WebView engine (Mozilla GeckoView 140 ESR for arm64-v8a, minSdk 21+)
-    // Replaces Android 6.0's obsolete System WebView v44 so /history, /settings, /admin render 100% in-app.
-    implementation(libs.geckoview.arm64)
-
     // Networking & Serialization
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
@@ -176,6 +183,8 @@ dependencies {
     implementation(libs.coil)
     implementation(libs.coil.svg)
     implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.exoplayer.hls)
+    implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.androidx.media3.ui)
 
     // Native QR Code generation
@@ -251,6 +260,45 @@ val syncCatalogAssets by tasks.registering {
     }
 }
 android.sourceSets.getByName("main").assets.srcDir(catalogAssetsDir)
+
+// The Swonal motor daemon (packages/tonal-daemon) rides inside the APK so every kiosk build carries the
+// daemon it was released with: assets/daemon/**. BUNDLE_SHA256 (over every file's path and bytes) lets the
+// boot hook (DaemonDeployer) tell whether the copy on the Tonal is the one this APK ships.
+val daemonAssetsDir = layout.buildDirectory.dir("generated/daemonAssets")
+val syncDaemonAssets by tasks.registering {
+    val daemonRoot = file("../../tonal-daemon")
+    val dirs = listOf("src", "swolectl")
+    val files = listOf(
+        "pyproject.toml", "requirements-termux-py38.txt", "config.example.yaml",
+        "start-daemon.sh", "supervise-daemon.sh"
+    )
+    inputs.dir(daemonRoot.resolve("src"))
+    inputs.dir(daemonRoot.resolve("swolectl"))
+    inputs.files(files.map { daemonRoot.resolve(it) })
+    outputs.dir(daemonAssetsDir)
+    doLast {
+        val out = daemonAssetsDir.get().file("daemon").asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val sources = mutableListOf<Pair<String, File>>()
+        for (d in dirs) {
+            daemonRoot.resolve(d).walkTopDown()
+                .filter { it.isFile && !it.path.contains("__pycache__") && !it.name.endsWith(".pyc") }
+                .forEach { sources += daemonRoot.toPath().relativize(it.toPath()).toString() to it }
+        }
+        for (f in files) sources += f to daemonRoot.resolve(f)
+        for ((rel, src) in sources.sortedBy { it.first }) {
+            val dest = File(out, rel)
+            dest.parentFile.mkdirs()
+            src.copyTo(dest, overwrite = true)
+            digest.update(rel.toByteArray())
+            digest.update(src.readBytes())
+        }
+        File(out, "BUNDLE_SHA256").writeText(digest.digest().joinToString("") { "%02x".format(it) })
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(daemonAssetsDir)
 
 val syncVoskModel by tasks.registering {
     val modelName = "vosk-model-small-en-us-0.15"
@@ -332,5 +380,5 @@ val syncVoskModel by tasks.registering {
 }
 
 tasks.matching { it.name == "preBuild" }.configureEach {
-    dependsOn(syncWebAssets, syncCatalogAssets, syncVoskModel)
+    dependsOn(syncWebAssets, syncCatalogAssets, syncDaemonAssets, syncVoskModel)
 }

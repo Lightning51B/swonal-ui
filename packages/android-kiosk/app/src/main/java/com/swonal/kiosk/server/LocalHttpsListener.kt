@@ -19,19 +19,26 @@ class LocalHttpsListener(
     private val _connection = MutableStateFlow<Connection?>(null)
     val connection = _connection.asStateFlow()
     private var server: EmbeddedSwonalServer? = null
-    private var renewAfterMillis = 0L
+    private var lastCertificateCheck = 0L
+    fun isClockSet() = certManager.isClockSet()
     private var authSessions: ConcurrentHashMap<String, Long>? = null
 
     // The app calls this from one worker. Keep the old listener available during certificate
     // generation and publish the replacement only after its socket is bound.
-    fun refresh(enabled: Boolean, lanIps: Set<String>) {
+    fun refresh(enabled: Boolean, lanIps: Set<String>, stillWanted: () -> Boolean = { true }) {
         if (!enabled) {
             stop()
             authSessions = null
             return
         }
-        if (_connection.value?.lanIps == lanIps && System.currentTimeMillis() < renewAfterMillis) return
+        val now = System.nanoTime()
+        if (_connection.value?.lanIps == lanIps) {
+            if (now - lastCertificateCheck < 60_000_000_000L) return
+            lastCertificateCheck = now
+            if (!certManager.listenerNeedsRefresh(lanIps.toList())) return
+        }
         val material = certManager.createMaterial(lanIps.toList())
+        if (!stillWanted()) return
         stop()
         val sessions = authSessions ?: ConcurrentHashMap<String, Long>().also { authSessions = it }
         val next = createServer(material, sessions)
@@ -42,8 +49,13 @@ class LocalHttpsListener(
             next.stopServer()
             throw error
         }
+        if (!stillWanted()) {
+            next.stopServer()
+            return
+        }
         server = next
-        renewAfterMillis = material.renewAfterMillis
+        certManager.noteServed(material.tls)
+        lastCertificateCheck = now
         _connection.value = Connection(next.listeningPort, lanIps, material.caPem, material.caFileSha256)
     }
 
@@ -51,5 +63,6 @@ class LocalHttpsListener(
         _connection.value = null
         server?.stopServer()
         server = null
+        certManager.clearServed()
     }
 }

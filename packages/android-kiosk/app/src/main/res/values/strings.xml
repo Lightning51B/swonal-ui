@@ -8,4 +8,5 @@
     <string name="trainer_camera_live">Live</string>
     <string name="trainer_camera_reps">Reps</string>
     <string name="trainer_camera_per_rep">Per Rep</string>
+    <string name="sound_mute">Sound Mute</string>
 </resources>

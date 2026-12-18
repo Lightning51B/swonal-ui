@@ -38,3 +38,35 @@ internal object KeypadDraft {
         }
     }
 }
+
+/**
+ * The number a keypad shows: it opens on [initial], the first key may start a new number
+ * ([KeypadDraft.next] `startNew`), and later keys edit it.
+ */
+internal class KeypadEntry(initial: String, private val allowDecimal: Boolean, private val maxDigits: Int) {
+    var text: String = initial
+        private set
+
+    private var keyPressed = false
+
+    /** Applies [key] and returns the new [text]. */
+    fun press(key: String): String {
+        text = KeypadDraft.next(text, key, allowDecimal, maxDigits, startNew = !keyPressed)
+        keyPressed = true
+        return text
+    }
+
+    /**
+     * Whether [value] is the number the lifter typed: a key was pressed and [text] reads [value]. Not the value it
+     * opened on untouched, nor a preset for another number (presets never write into [text]).
+     */
+    fun isTyped(value: Double): Boolean = keyPressed && text.toDoubleOrNull() == value
+
+    /**
+     * Whether the keypad closes after [value] was chosen: always when [set]. When held ([set] false), unless [value]
+     * is the number the lifter typed ([isTyped]) and the lifter shown is still the one it opened for ([sameLifter]:
+     * the keypad's unit is theirs). The opening draft (possibly a previous lifter's load), a preset, and a number
+     * typed for a lifter no longer shown close; only a number typed for the lifter shown stays.
+     */
+    fun closesOn(value: Double, set: Boolean, sameLifter: Boolean): Boolean = set || !sameLifter || !isTyped(value)
+}
