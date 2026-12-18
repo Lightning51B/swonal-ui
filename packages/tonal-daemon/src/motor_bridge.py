@@ -486,6 +486,23 @@ class MotorLoadRefused(ValueError):
         self.code = code
 
 
+class ModeSwitchEngageRefused(RuntimeError):
+    """An engage was refused because a mode switch (Custom / Stock) is in progress.
+
+    Raised from every engage path (WebSocket enable / toggle, a Smart Handle / Bar button press,
+    the mock bar-tilt auto enable) while ``begin_engage_block`` holds engages for a switch. Its
+    stock-app teardown and motor re-init take seconds, and nothing should put weight on in that
+    window. Turning the weight off is never refused. A RuntimeError, so callers that already
+    catch RuntimeError from enable / toggle keep working.
+    """
+
+    code = "MODE_SWITCH_IN_PROGRESS"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__("Refused: %s in progress; Weight On is blocked until it finishes" % reason)
+        self.reason = reason
+
+
 class CableState(BaseModel):
     position: float = 0.0
     velocity: float = 0.0
@@ -571,6 +588,10 @@ def _boot_id() -> Optional[str]:
 # kept, so a warm link (the board already streaming, which never announces) can be checked against
 # it. Next to the arm-position and expected-accessory files. See _verify_link_firmware().
 DEFAULT_FIRMWARE_RECORD_PATH = "/data/local/swonal-motor-firmware.json"
+# The arm-position cache and the expected-accessory declaration on hardware, when the config
+# names no daemon.arm_cache_path / daemon.expected_accessory_path (--mock keeps neither).
+DEFAULT_ARM_CACHE_PATH = "/data/local/swonal-arm-positions.json"
+DEFAULT_EXPECTED_ACCESSORY_PATH = "/data/local/swonal-expected-accessory.json"
 # How the firmware on the current motor link was verified (/health "firmware_verified_by").
 FIRMWARE_VERIFIED_BY_ANNOUNCEMENT = "announcement"
 FIRMWARE_VERIFIED_BY_LAST_COLD_START = "last_cold_start"
@@ -1842,6 +1863,12 @@ class MotorBridge:
         self.state = "DISCONNECTED"
         self.weight_enabled = False
         self.maintenance_locked = False
+        # Reasons engages are held for (begin_engage_block): a mode switch. Disengages still run.
+        self._engage_blocks: list[str] = []
+        # release_port() calls in progress, counted from the call (before the release queues for
+        # _cmd_lock) until it returns. A refused button press's disengage is not queued behind
+        # one (see disengage_after_refused_press()).
+        self._port_releases = 0
         # Start at the configured minimum, not a fixed 45 lb: a handle/bar press right after the
         # daemon starts (or the board engaging on its own) must not apply a weight nobody chose.
         # This is only the daemon's record: the board keeps the last profile it was sent, so every
@@ -1858,7 +1885,7 @@ class MotorBridge:
         daemon_cfg = config.get("daemon", {})
         expected_path = daemon_cfg.get("expected_accessory_path")
         if expected_path is None and not self.mock_mode:
-            expected_path = "/data/local/swonal-expected-accessory.json"
+            expected_path = DEFAULT_EXPECTED_ACCESSORY_PATH
         self._expected_accessory_path: Optional[Path] = (
             Path(expected_path) if expected_path else None
         )
@@ -1980,6 +2007,7 @@ class MotorBridge:
         # True while a refused button press waits for the board to confirm its disengage: then
         # only that confirmation clears weight_enabled, not a WEIGHT OFF sent past the lock.
         self._held_press_confirming = False
+        self._switch_confirming_ctrl: Any = None
         # Meanwhile, True while that press's FAULT is only provisional (it began outside FAULT):
         # the telemetry-loop fail-safe's own FAULT then still counts as a fault event (see
         # _telemetry_loop_failsafe()).
@@ -2028,9 +2056,7 @@ class MotorBridge:
         # are registered on.
         self._frame_callback_ctrl: Any = None
         self._arm_cache_path = Path(
-            config.get("daemon", {}).get(
-                "arm_cache_path", "/data/local/swonal-arm-positions.json"
-            )
+            config.get("daemon", {}).get("arm_cache_path", DEFAULT_ARM_CACHE_PATH)
         )
         self._hardware_arm_positions = self._load_cached_arm_positions()
         self._last_saved_arm_key = ""
@@ -2481,9 +2507,18 @@ class MotorBridge:
         return self._hardware_arm_positions
 
     async def initialize(
-        self, *, startup: bool = False, allow_stock_reacquire: bool = True
+        self,
+        disable_first: bool = False,
+        *,
+        startup: bool = False,
+        allow_stock_reacquire: bool = True,
     ) -> None:
         """Start hardware or mock motor loop.
+
+        ``disable_first``: the first motor command after the board's bring-up is a disengage that
+        the board must confirm (see _bring_up_link_unlocked()), even if the daemon's state says
+        idle with the weight off and the board's latch reads off. A mode switch passes it when its
+        own disengage at the start of the switch wasn't confirmed.
 
         ``startup`` marks the daemon's first bring-up (lifespan). If its link never comes up
         (see _bring_up_link_unlocked()), the bridge is left in FAULT with the telemetry loop
@@ -2513,7 +2548,7 @@ class MotorBridge:
                         "Motor port is released to Stock mode; switch to Custom mode to re-acquire"
                     )
                 if not self._link_lost:
-                    await self._bring_up_link_unlocked(startup=startup)
+                    await self._bring_up_link_unlocked(disable_first, startup=startup)
                     return
             # The telemetry loop declared link loss while we waited for _cmd_lock: reconnect.
 
@@ -2605,7 +2640,9 @@ class MotorBridge:
             "recovered": True,
         }
 
-    async def _bring_up_link_unlocked(self, *, startup: bool = False) -> None:
+    async def _bring_up_link_unlocked(
+        self, disable_first: bool = False, *, startup: bool = False
+    ) -> None:
         """Open the controller if needed and bring it up (caller holds _cmd_lock, link not lost).
 
         Runs at daemon startup, on Stock -> Custom, and on re-init (/api/mode/custom while already
@@ -2635,13 +2672,18 @@ class MotorBridge:
         LinkLostDuringBringUpError, so the daemon stays up instead of exiting with no disengage
         sent. Without it, for other errors (e.g. a firmware mismatch: the board answered) and for
         failures after the handshake, the error is raised as before.
+
+        ``disable_first`` (a mode switch whose own disengage at its start wasn't confirmed) counts
+        the weight as possibly on even when the daemon's state says idle and off and the board's
+        newest sample reads its latch off: one off sample is not the settle window.
         """
         was_state = self.state
         # IDLE_WEIGHT_OFF with weight_enabled False is only the daemon's record: on a live link
         # the board's own latch must read off in its newest sample too (it can latch on by
         # itself, e.g. a handle button the firmware handles). Otherwise the weight may be on.
         possibly_on = (
-            self.weight_enabled
+            disable_first
+            or self.weight_enabled
             or was_state != "IDLE_WEIGHT_OFF"
             or not self._read_only_latch_off()
         )
@@ -4168,6 +4210,7 @@ class MotorBridge:
         self._refuse_engage_while_lock_unread()
         if self._maintenance_lock_active():
             raise RuntimeError("Cannot enable resistance: system update maintenance lock active")
+        self._check_engage_block()
         if self.state == "FAULT":
             raise RuntimeError("Cannot enable resistance: Motor controller in FAULT state")
         if self.state == "STOCK_MODE":
@@ -4204,6 +4247,10 @@ class MotorBridge:
                     "Engaging while the motor board's last profile echo (0x1023) does not match "
                     "the profile sent (see /health profile_echo)"
                 )
+            # A mode switch's hold can begin while that write runs (it doesn't need _cmd_lock to
+            # begin): check it again, so an enable that passed the first check isn't sent into a
+            # switch.
+            self._check_engage_block()
             try:
                 if hasattr(self._controller, "enable_resistance") and callable(
                     self._controller.enable_resistance
@@ -4280,6 +4327,7 @@ class MotorBridge:
         if self._link_lost and not self.mock_mode:  # refuse now, don't queue behind a reconnect
             raise RuntimeError("Cannot enable resistance: motor board link lost (reconnecting)")
         self._refuse_engage_while_lock_unread()  # at once, not after waiting for the lock
+        self._check_engage_block()
         epoch = self._off_epoch
         async with self._cmd_lock:
             self._refuse_enable_after_weight_off(epoch)
@@ -4378,10 +4426,13 @@ class MotorBridge:
             # decided before them doesn't undo them. (A cutoff's stop decided after them is held
             # anyway; a client's WEIGHT OFF sent after them reports off, D2.)
             return
-        # While a refused button press waits for the board to confirm its disengage, a WEIGHT OFF
-        # that went past the lock leaves the weight counted possibly on: its write returning is
-        # no latch reading, and that confirmation clears it (_disengage_after_held_press_unlocked).
-        if not self._held_press_confirming:
+        # While a refused button press or mode-switch disengage waits for the board to confirm its
+        # disengage, a WEIGHT OFF that went past the lock leaves the weight counted possibly on: its
+        # write returning is no latch reading, and that confirmation clears it.
+        if not self._held_press_confirming and (
+            self._switch_confirming_ctrl is None
+            or self._switch_confirming_ctrl is not self._controller
+        ):
             self.weight_enabled = False
         if self.state not in ("FAULT", "STOCK_MODE"):
             self.state = "IDLE_WEIGHT_OFF"
@@ -4966,6 +5017,18 @@ class MotorBridge:
         self._lock_persist_failing = False
         return True
 
+    def weight_possibly_on(self) -> bool:
+        """The weight may be on: weight_enabled, or the board's newest sample reads its latch on,
+        whatever the state. In FAULT a disengage write that returned (WEIGHT OFF, a press, a
+        cutoff, the guard's retry) clears weight_enabled, but that is no latch reading; outside
+        FAULT the board can latch on by itself (a handle button the firmware handles) before the
+        guard's grace ends. Used by the mode switches: before the motor is handed to Stock, which
+        can't be undone from here, and to tell whether a failed WEIGHT OFF may matter.
+
+        No sample at all (the board sent none) is not counted as on here, as before this check
+        existed: refusing then could leave no way to Stock but the power switch."""
+        return self.weight_enabled or self._hardware_reports_engaged()
+
     def _toggle_turns_off(self) -> bool:
         """A toggle turns the weight off while it is on, and in FAULT (where enables are refused
         anyway) while the board reads its latch on: a WEIGHT OFF whose write returned clears
@@ -5022,14 +5085,16 @@ class MotorBridge:
             # bring-up, where it would find the weight already off and engage it instead.
             await self._disengage_during_bring_up()
             return self.weight_enabled
-        if from_button and not self._toggle_turns_off():
-            try:
-                self._check_button_engage_allowed()
-            except ButtonEngageHeld:
-                async with self._cmd_lock:
-                    await self._disengage_after_held_press_unlocked()
-                raise
         if not self._toggle_turns_off():
+            # A mode switch's refusal first: its reason is the one that holds the engage.
+            self._check_engage_block()
+            if from_button:
+                try:
+                    self._check_button_engage_allowed()
+                except ButtonEngageHeld:
+                    async with self._cmd_lock:
+                        await self._disengage_after_held_press_unlocked()
+                    raise
             self._refuse_engage_while_lock_unread()  # an engage; turning off is never refused
         epoch = self._off_epoch
         async with self._cmd_lock_or_weight_off_bypass(self._toggle_turns_off) as bypass:
@@ -5042,6 +5107,7 @@ class MotorBridge:
                 await self._disable_resistance_unlocked()
             else:
                 if from_button:
+                    self._check_engage_block()
                     try:
                         self._check_button_engage_allowed()
                     except ButtonEngageHeld:
@@ -5050,6 +5116,70 @@ class MotorBridge:
                 self._refuse_enable_after_weight_off(epoch)
                 await self._enable_resistance_unlocked()
             return self.weight_enabled
+
+    async def disengage_after_refused_press(self) -> bool:
+        """Answer a Smart Handle / Bar press whose engage was refused with a disengage.
+
+        The motor board toggles its latch by itself on a handle button-2 press (see
+        _is_accessory_button_press), whatever the daemon decides. An accepted press is answered
+        with the daemon's own toggle, so the two agree; a refused one (a mode switch's hold,
+        FAULT, the maintenance lock) used to send nothing, and the firmware's
+        own engage then stood until the uncommanded-engage guard's grace period ended (~0.5 s,
+        felt on a Tonal V1 at the end of a switch to Custom). A refused press leaves the weight
+        off (or, after a failed write, in FAULT as possibly on) as far as the daemon is
+        concerned, so a disengage only makes the board agree. It changes nothing the daemon has
+        recorded (hold_on, as a held cutoff's stop): in FAULT the weight stays counted as possibly
+        on (the telemetry fail-safe's, or an unconfirmed switch disengage's), until a disengage
+        that is confirmed, or a client's own WEIGHT OFF, clears it. A press held by an app
+        (ButtonEngageHeld: an owed attachment or step load) is not answered here:
+        toggle_resistance() has already tried to send and confirm its disengage
+        (_disengage_after_held_press_unlocked()). Known race (errs safe): an
+        explicit enable that takes the command lock between the refusal and this disengage is
+        turned off at the board while the record still reads it on; the next toggle is a WEIGHT
+        OFF.
+
+        Best effort and never raises: the caller is the button handler, which still has to tell
+        the clients. Sends nothing where a write can't help: a lost link (the reconnect
+        disengages first; waiting for the lock behind that reconnect would only delay the
+        broadcast) and a read-only link
+        (swolectl refuses disable too, which would put an idle bridge in FAULT). During a
+        bring-up on a usable link the disengage goes past the lock (disable_resistance()), and
+        a mode switch never holds disengages, so this can't wait on the switch. Nor is one
+        queued behind a release of the port (release_port(), Stock handoff or shutdown, from
+        the call on): the release sends its own disengage under the lock and then closes the
+        port, so a disengage queued behind it (the lock is first come, first served) would
+        normally find no port to write to, and would only hold back the broadcast until the
+        release ends (the close can wait behind a running write). While the release holds the
+        lock no loop stop starts (_loop_stops_blocked), so the uncommanded-engage guard doesn't
+        act either: a latch the board sets on a press after the release's write is left to the
+        Stock app, as it was when the queued disengage found the port closed. Where the release
+        keeps the port: if it is cancelled while it waits for the lock, the uncommanded-engage
+        guard turns off a latch the press set (if the telemetry loop is running); if it stops for
+        a telemetry-loop stall exit, the process exits within LOOP_STALL_EXIT_GRACE_SEC and the
+        restart disengages first. The bring-up bypass, if usable when the press comes, still goes
+        first; it is not checked again later (a bring-up holding the lock sends and confirms its
+        own disengage, and the release follows it).
+
+        Returns True if a disengage was sent.
+        """
+        if self._link_lost and not self.mock_mode:
+            logger.warning("Refused press: motor board link lost, no disengage sent")
+            return False
+        if self._read_only_link():
+            logger.info("Refused press: read-only motor link, no disengage sent")
+            return False
+        if self._port_releases and not self._can_preempt_bring_up():
+            logger.info(
+                "Refused press: the motor port is being released (it sends its own disengage), "
+                "no disengage queued behind it"
+            )
+            return False
+        try:
+            await self.disable_resistance(hold_on=True)
+        except Exception as exc:
+            logger.critical("Disengage after a refused button press FAILED: %s", exc)
+            return False
+        return True
 
     async def _disengage_after_held_press_unlocked(self) -> None:
         """Disengage after a refused button engage (caller holds _cmd_lock).
@@ -5405,6 +5535,105 @@ class MotorBridge:
                 "on" if self.weight_enabled else "off",
             )
         self.step_load_hold = held
+
+    def _check_engage_block(self) -> None:
+        """Raise ModeSwitchEngageRefused while begin_engage_block() holds engages."""
+        if self._engage_blocks:
+            raise ModeSwitchEngageRefused(self._engage_blocks[-1])
+
+    @property
+    def engage_block_reason(self) -> Optional[str]:
+        """Why engages are held right now (e.g. a mode switch), or None."""
+        return self._engage_blocks[-1] if self._engage_blocks else None
+
+    def begin_engage_block(self, reason: str) -> None:
+        """Refuse every engage (ModeSwitchEngageRefused) until the matching end_engage_block().
+
+        Checked in _enable_resistance_unlocked(), under the command lock, so it covers the
+        WebSocket, REST and button paths, including an enable already waiting for the lock.
+        Disengages are never held. Blocks nest: each begin needs its own end.
+        """
+        self._engage_blocks.append(reason)
+        logger.warning("Engage held: %s", reason)
+
+    def end_engage_block(self, reason: str) -> None:
+        """Release one begin_engage_block(reason); engages work again once none are left."""
+        try:
+            self._engage_blocks.remove(reason)
+        except ValueError:
+            logger.error("end_engage_block(%r) without a matching begin", reason)
+            return
+        if not self._engage_blocks:
+            logger.info("Engage hold released (%s)", reason)
+
+    async def disengage_and_confirm(self, timeout: Optional[float] = None) -> bool:
+        """Turn the weight off, then wait for the board to report it off, with the same settle
+        window as a reconnect (_wait_for_board_resistance_off(): the latch off in every sample
+        received after the write for LINK_DISENGAGE_SETTLE_SEC, in at least
+        LINK_DISENGAGE_SETTLE_SAMPLES of them, within LINK_DISENGAGE_CONFIRM_SEC). One off
+        sample is not enough: the latch can read off briefly and then on again.
+
+        Returns True once the board confirmed it, or at once when there is no board link to ask
+        (mock mode, or the port is released for Stock). Returns False if it didn't confirm in
+        time, with the bridge in FAULT and weight_enabled True ("possibly on"); the caller decides
+        what to do (a switch to Custom then disengages again in its bring-up). A failed disengage
+        raises, as disable_resistance() does (weight_enabled stays True, state FAULT).
+        ``timeout`` is ignored (kept for callers): the reconnect's deadline,
+        LINK_DISENGAGE_CONFIRM_SEC, applies.
+        """
+        async with self._cmd_lock:
+            ctrl = None if self.mock_mode else self._controller
+            if ctrl is None:
+                await self._disable_resistance_unlocked()
+                return True
+            was_fault = self.state == "FAULT"
+            await self._disable_resistance_unlocked(hold_on=True)
+            self.state = "FAULT"
+            self.weight_enabled = True
+            self._switch_confirming_ctrl = ctrl
+            fault_events = self._fault_events
+            tap = self._latch_tap_for(ctrl)
+            # Only samples received after the write say anything about it.
+            after_write = _rx_mark(ctrl)
+            if tap is not None:
+                tap.start()
+        try:
+            await self._wait_for_board_resistance_off(ctrl, after_write, tap)
+        except asyncio.CancelledError:
+            if self._controller is ctrl:
+                self.state = "FAULT"
+                self.weight_enabled = True
+            raise
+        except RuntimeError:
+            # The write returned but the board didn't confirm: don't report the weight off. As in a
+            # bring-up that can't confirm it, FAULT with the weight counted as possibly on, so
+            # /health and the uncommanded-engage guard don't take it for idle while the switch runs
+            # (the guard keeps retrying the disengage); the switch's bring-up disengages again.
+            logger.critical(
+                "Mode switch: the board did not confirm resistance off after the disengage; "
+                "FAULT with the weight counted as possibly on until the board confirms it off "
+                "(Switch to Custom re-checks it)."
+            )
+            if self._controller is ctrl:
+                self.state = "FAULT"
+                self.weight_enabled = True
+            return False
+        finally:
+            if self._switch_confirming_ctrl is ctrl:
+                self._switch_confirming_ctrl = None
+            if tap is not None:
+                tap.stop()
+        async with self._cmd_lock:
+            if (
+                self._controller is ctrl
+                and self._fault_events == fault_events
+                and self._latest_disengage_write_confirmed()
+            ):
+                self.weight_enabled = False
+                if not was_fault and self.state not in ("STOCK_MODE", "DISCONNECTED"):
+                    self.state = "IDLE_WEIGHT_OFF"
+                return True
+            return False
 
     async def set_expected_accessory(
         self, accessory: Optional[str], owner: Optional[str] = None
@@ -6989,6 +7218,17 @@ class MotorBridge:
 
     async def release_port(self) -> None:
         """Disengage motor power, stop telemetry loop, and release serial port for Stock mode / shutdown."""
+        # Counted from here, with no await before the release takes its place in the _cmd_lock
+        # queue: a refused button press's disengage asked for after this point would only queue
+        # behind the release (see disengage_after_refused_press()).
+        self._port_releases += 1
+        try:
+            await self._release_port()
+        finally:
+            self._port_releases -= 1
+
+    async def _release_port(self) -> None:
+        """release_port(), counted in _port_releases by its caller."""
         async with self._cmd_lock:
             # No loop stop is started while the release runs, and one waiting for the lock (none
             # is writing: this holds it) is cancelled, also one queued during the release's own
