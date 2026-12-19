@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { unzipSync, zipSync } from 'fflate';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { prisma } from '../src/server/db';
 import { createSwonalServer } from '../src/server/index';
 import rules from '../../catalog/program-import.json';
-import { mergeCatalog } from '../src/server/services/programImport';
+import { matchesDemoUpgrade, mergeCatalog } from '../src/server/services/programImport';
 import { CATALOG_EXERCISES } from '../src/server/services/exerciseCatalog';
 
 it('imports only program workouts and their missing movements, without overwriting or enrolling', async () => {
@@ -189,6 +189,34 @@ it('creates new movements once and rejects a mismatched V1 setup before publicat
     await server.close();
     await prisma.exercise.deleteMany({ where });
     vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('only upgrades a verified legacy demo with its approved replacement', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'demo-upgrade-'));
+  try {
+    mkdirSync(join(dir, 'swonal-form-20261213'));
+    const old = join(dir, 'swonal-form-20261213/bench-press.mp4');
+    const clip = join(dir, 'candidate.mp4');
+    const dest = join(dir, 'program-bench-press.mp4');
+    writeFileSync(old, Buffer.alloc(64, 1));
+    writeFileSync(clip, Buffer.alloc(64, 2));
+    const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+    const pair = { legacy: digest(old), approved: digest(clip) };
+    const url = '/media/swonal-form-20261213/bench-press.mp4';
+    const matches = () => matchesDemoUpgrade('bench-press', url, dir, clip, pair);
+    expect(matches()).toBe(true);
+    expect(matchesDemoUpgrade('bench-press', '/media/custom.mp4', dir, clip, pair)).toBe(false);
+    expect(matchesDemoUpgrade('bench-press', url, dir, old, pair)).toBe(false);
+    expect(matchesDemoUpgrade('bench-press', url, dir, clip, rules.demoUpgrades['bench-press'])).toBe(false);
+    writeFileSync(dest, readFileSync(old));
+    expect(matches()).toBe(false);
+    writeFileSync(dest, readFileSync(clip));
+    expect(matches()).toBe(true);
+    writeFileSync(old, readFileSync(clip));
+    expect(matches()).toBe(false);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

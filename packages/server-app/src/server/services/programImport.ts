@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { constants, mkdirSync, rmSync, copyFileSync, createWriteStream, existsSync, renameSync } from 'node:fs';
+import { constants, readFileSync, statSync, mkdirSync, rmSync, copyFileSync, createWriteStream, existsSync, renameSync } from 'node:fs';
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
 import { openPromise } from 'yauzl';
@@ -17,6 +17,22 @@ import { programLibraryPath } from './programLibrary';
 export const MAX_ANIMATIONS = 256;
 export const MAX_CLIP = 4 * 1024 * 1024;
 export const animationKey = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+type DemoUpgrade = { legacy: string; approved: string };
+const upgrades = new Map<string, DemoUpgrade>(Object.entries(rules.demoUpgrades));
+
+export function matchesDemoUpgrade(key: string, url: string, dir: string, clip: string, pair: DemoUpgrade) {
+  if (url !== `/media/swonal-form-20261213/${key}.mp4`) return false;
+  const old = join(dir, 'swonal-form-20261213', key + '.mp4');
+  const destination = join(dir, `program-${key}.mp4`);
+  function matchesFile(file: string, expected: string) {
+    const stat = statSync(file, { throwIfNoEntry: false });
+    return stat?.isFile() && stat.size >= 32 && stat.size <= MAX_CLIP &&
+      createHash('sha256').update(readFileSync(file)).digest('hex') === expected;
+  }
+  return matchesFile(old, pair.legacy) && matchesFile(clip, pair.approved) &&
+    (!existsSync(destination) || matchesFile(destination, pair.approved));
+}
+
 export function mediaDirectory() {
   const root = basename(__dirname) === 'server' ? '../..' : '../../..';
   return process.env.MEDIA_DIR || (existsSync('/data/media') ? '/data/media' : join(__dirname, root, 'data/media'));
@@ -40,7 +56,7 @@ export function programWorkouts() {
   return existsSync(path) ? query(path, rules.workouts) : [];
 }
 
-async function addMovements(path: string, beforeCommit?: () => void, animation?: (key: string) => string | undefined) {
+async function addMovements(path: string, beforeCommit?: () => void, animation?: (key: string, protectedUrl?: string) => string | undefined) {
   const known = new Map(CATALOG_EXERCISES.map(e => [e.key, e]));
   const byKey = new Map<string, CatalogExercise>();
   for (const row of query(path, rules.keys)) {
@@ -133,10 +149,14 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
     const movementsAdded = await addMovements(staged, () => {
       if (!authorized()) throw new Error('Authentication expired');
       renameSync(staged, path);
-    }, key => {
+    }, (key, protectedUrl) => {
       const clip = clips.get(key);
       if (!clip || !animationKey.test(key) || key.length > 128) return;
       const dir = mediaDirectory();
+      if (protectedUrl) {
+        const pair = upgrades.get(key);
+        if (!pair || !matchesDemoUpgrade(key, protectedUrl, dir, clip, pair)) return;
+      }
       mkdirSync(dir, { recursive: true });
       const file = join(dir, `program-${key}.mp4`);
       if (!existsSync(file)) {
