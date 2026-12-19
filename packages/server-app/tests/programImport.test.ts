@@ -160,18 +160,26 @@ it('creates new movements once and rejects a mismatched V1 setup before publicat
     expect((await (await upload('neutral-curl', 1)).json()).movementsAdded).toBeGreaterThanOrEqual(2);
     expect((await (await upload('neutral-curl', 2)).json()).movementsAdded).toBe(0);
     expect(readFileSync(join(dir, 'media/program-neutral-curl.mp4')).at(-1)).toBe(1);
+    const bench = await prisma.exercise.findFirstOrThrow({ where: { catalogKey: 'bench-press' } });
+    try {
+      expect((await upload('bench-press', 1)).status).toBe(200);
+      expect((await prisma.exercise.findUniqueOrThrow({ where: { id: bench.id } })).mediaUrl)
+        .toBe('/media/program-bench-press.mp4');
+    } finally {
+      await prisma.exercise.update({ where: { id: bench.id }, data: { mediaUrl: bench.mediaUrl, updatedAt: bench.updatedAt } });
+    }
     const subset = await fetch('http://127.0.0.1:' + server.port + '/api/sync/program-catalog/export', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(['p']),
     });
     expect(Object.keys(unzipSync(new Uint8Array(await subset.arrayBuffer()))).sort()).toEqual([
-      'animations/neutral-curl.mp4', 'program-library.db',
+      'animations/bench-press.mp4', 'animations/neutral-curl.mp4', 'program-library.db',
     ]);
-    await prisma.exercise.updateMany({ where: { catalogKey: keys[1] }, data: { mediaUrl: '/media/own.gif' } });
+    await prisma.exercise.updateMany({ where: { catalogKey: keys[1] }, data: { mediaUrl: '/media/own.svg' } });
     expect((await upload(keys[1], 1)).status).toBe(200);
     expect(existsSync(join(dir, 'media/program-imported-77616c6c.mp4'))).toBe(false);
     expect(await prisma.exercise.findMany({ where, orderBy: { name: 'asc' } })).toMatchObject([
       { name: 'Neutral Curl', mediaUrl: '/media/program-neutral-curl.mp4', accessory: 'HANDLES', notes: 'Keep wrists straight' },
-      { name: 'Wall Reach', mediaUrl: '/media/own.gif', accessory: 'BODYWEIGHT', sides: 'alternating' },
+      { name: 'Wall Reach', mediaUrl: '/media/own.svg', accessory: 'BODYWEIGHT', sides: 'alternating' },
     ]);
     await prisma.exercise.updateMany({ where: { catalogKey: keys[1] }, data: { mediaUrl: null } });
     expect((await (await upload(keys[1], 1)).json()).movementsAdded).toBe(0);

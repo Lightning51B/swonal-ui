@@ -11,7 +11,7 @@ import { z } from 'zod';
 import rules from '../../../../catalog/program-import.json';
 import { isRequestAuthenticated } from './authService';
 import { programLibraryPath } from './programLibrary';
-import { MAX_BYTES, MAX_CLIP, animationKey, mediaDirectory, importCatalog } from './programImport';
+import { MAX_BYTES, MAX_ANIMATIONS, MAX_CLIP, animationKey, mediaDirectory, importCatalog } from './programImport';
 
 const idsSchema = z.array(z.string().min(1).max(128).refine((id) => !id.includes('\0'))).max(5000);
 
@@ -96,7 +96,7 @@ export async function exportCatalog(req: Request, res: Response) {
       if (!existsSync(file)) continue;
       const { size } = await stat(file);
       total += size;
-      if (size < 32 || size > MAX_CLIP || total > MAX_BYTES || clips.size >= 128) throw new Error('Invalid animation');
+      if (size < 32 || size > MAX_CLIP || total > MAX_BYTES || clips.size >= MAX_ANIMATIONS) throw new Error('Invalid animation');
       clips.set(key, file);
     }
     const zip = new ZipFile();

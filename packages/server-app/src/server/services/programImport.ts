@@ -14,6 +14,7 @@ import { stableId } from './programIds';
 import { type CatalogExercise, CATALOG_EXERCISES, reconcileExerciseCatalog } from './exerciseCatalog';
 import { programLibraryPath } from './programLibrary';
 
+export const MAX_ANIMATIONS = 256;
 export const MAX_CLIP = 4 * 1024 * 1024;
 export const animationKey = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export function mediaDirectory() {
@@ -164,7 +165,7 @@ async function catalogSource(upload: string, directory: string, clips: Map<strin
 
   const zip = await openPromise(upload, { autoClose: false, strictFileNames: true });
   try {
-    if (zip.entryCount < 1 || zip.entryCount > 129) throw new Error('Invalid archive');
+    if (zip.entryCount < 1 || zip.entryCount > MAX_ANIMATIONS + 1) throw new Error('Invalid archive');
     let database: string | undefined;
     let total = 0;
     for await (const entry of zip.eachEntry()) {

@@ -510,6 +510,9 @@ export async function reconcileExerciseCatalog(
       // Rows whose (key-linking) rename is set aside: already that entry's for the lookups below.
       const pendingKey = new Map<string, string>();
       for (const entry of entries) {
+        // Match only the bundled category diagram for this key, never a custom SVG.
+        const canUseDemo = (url: string | null) => !url?.trim() ||
+          (url === entry.mediaUrl && url.startsWith('/media/') && url.endsWith('.svg'));
         const target = managedFieldsFromEntry(entry);
         const targetHash = managedHash(target);
         const old = legacyByKey.get(entry.key);
@@ -521,7 +524,8 @@ export async function reconcileExerciseCatalog(
             data: {
               id: entry.id,
               ...contentData(target),
-              mediaUrl: entry.mediaUrl.trim() ? entry.mediaUrl : (options.animation?.(entry.key) ?? entry.mediaUrl),
+              mediaUrl: options.insertOnly && canUseDemo(entry.mediaUrl)
+                ? (options.animation?.(entry.key) ?? entry.mediaUrl) : entry.mediaUrl,
               ...bookkeeping,
               updatedAt: new Date(CATALOG_INSERT_UPDATED_AT_MS),
               catalogAppliedAt: now,
@@ -537,7 +541,7 @@ export async function reconcileExerciseCatalog(
           const existing = byKey(entry.key);
           if (!existing) {
             if (!byId.has(entry.id) && !rows.some((row) => row.name.toLowerCase() === entry.name.toLowerCase())) await insert();
-          } else if (!existing.deletedAt && !existing.mediaUrl?.trim()) {
+          } else if (!existing.deletedAt && canUseDemo(existing.mediaUrl)) {
             const mediaUrl = options.animation?.(entry.key);
             if (mediaUrl) await write(existing, { mediaUrl, ...stamp(existing) });
           }
