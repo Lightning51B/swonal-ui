@@ -40,7 +40,7 @@ it('sizes composite loads for V1 and passes the original working percentage sepa
     auto: true,
     profile: 'eccentric+spotter',
     modifier_pct: 25,
-    weight_lb: 160,
+    weight_lb: 100, // V1 per-cable ceiling. AUTO sends the requested modifier for the trainer to size.
     programLoadPct: 84,
   });
   expect(effectiveModifierPct('eccentric+spotter', 95)).toBe(60);
