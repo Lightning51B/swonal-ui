@@ -77,6 +77,20 @@ import kotlinx.coroutines.withContext
 class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     override val maxDialogWidthDp: Int = 680
+    override val dismissKeyboardOnOutsideTap = true
+
+    private fun searchInput(hint: String, initial: String = "") = makeInput(hint, initial).apply {
+        imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        setOnEditorActionListener { _, action, event ->
+            val enter = event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+            if (enter || action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH ||
+                action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                dismissKeyboard(this)
+                true
+            } else false
+        }
+    }
+
 
     private var showingDay = false
     private var highLoad = emptyList<String>()
@@ -136,6 +150,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private var catalogJob: kotlinx.coroutines.Job? = null
 
     private fun closeCatalog() {
+        (dialog?.currentFocus as? android.widget.EditText)?.let { dismissKeyboard(it) }
         catalogJob?.cancel()
         if (libraryFrame.childCount < 2) return
         libraryFrame.removeViewAt(1)
@@ -551,7 +566,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 "Choose saved routines in training order. Repeat a week or change the workouts as you go."))
             val cards = mutableListOf<Pair<TrainingProgram, LinearLayout>>()
             if (plans.isNotEmpty()) {
-                host.programRow(makeInput("Search name, level or length (e.g. 4 wk)").apply {
+                host.programRow(searchInput("Search name, level or length (e.g. 4 wk)").apply {
                     doAfterTextChanged { text ->
                         val query = text.toString().trim()
                         for ((plan, card) in cards) {
@@ -692,7 +707,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         host.removeAllViews()
         val userId = shelfUser
         host.programRow(makePillButton("Back to programs") { showLibrary(host, plans) })
-        val search = makeInput("Search workout, program, area or level")
+        val search = searchInput("Search workout, program, area or level")
         host.programRow(search)
         host.addView(makeSectionLabel("Only your next scheduled workout counts toward progress"))
         val results = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
@@ -802,12 +817,17 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             if (i != 1) (header.getChildAt(i) as TextView).textSize = 14f
         }
         catalog.programRow(header)
-        val search = makeInput("Search by program, exercise or goal", programQuery).apply {
+        val search = searchInput("Search by program, exercise or goal", programQuery).apply {
             textSize = 19f
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
         }
         val searchRow = LinearLayout(requireContext())
         searchRow.addView(search, LinearLayout.LayoutParams(0, dp(60), 1f))
+        val done = makePillButton("Done") { dismissKeyboard(search) }.apply {
+            visibility = View.GONE
+            textSize = 15f
+        }
+        searchRow.addView(done, LinearLayout.LayoutParams(dp(92), dp(60)).apply { marginStart = dp(8) })
+        search.setOnFocusChangeListener { _, focused -> done.visibility = if (focused) View.VISIBLE else View.GONE }
         val index = makePillButton("A–Z") {}
         searchRow.addView(index, LinearLayout.LayoutParams(dp(96), dp(60)).apply { marginStart = dp(8) })
         val clear = makePillButton("Reset") {}
@@ -1933,7 +1953,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(8) }
         }
-        val searchBox = makeInput("Search movements...", searchQuery).apply {
+        val searchBox = searchInput("Search movements...", searchQuery).apply {
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 dp(42),
