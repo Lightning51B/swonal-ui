@@ -2051,6 +2051,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                       </p>
                     )}
                     {currentStep?.sourceSet && <div className="text-xs opacity-80">{currentStep.sourceSet}</div>}
+                    {currentStep?.note && <div className="text-sm break-words max-h-16 overflow-auto">{currentStep.note}</div>}
                     {!!currentStep?.targetSeconds && <ProgramInterval
                       key={[sessionState.activeSessionId, activeUser?.id, currentStepIdx, currentStep.exerciseId].join(':')}
                       seconds={currentStep.targetSeconds} engaged={telemetry.weight_enabled}
@@ -2899,6 +2900,19 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                     <div className="space-y-2">
                       {block.items.map((item, iIdx) => {
                         const ex = exercises.find((e) => e.id === item.exerciseId);
+                        if (item.setTargets?.length) return (
+                          <div key={iIdx} className="surface-card rounded-xl p-3 space-y-2 text-sm">
+                            <b>{ex?.name ?? 'Exercise'} · {item.sets} sets</b>
+                            {item.setTargets.map((target, n) => (
+                              <div key={n} className="break-words">
+                                {n + 1}. {[
+                                  target.seconds ? `${target.seconds} sec` : `${target.reps ?? item.targetReps} reps`,
+                                  target.programLoadPct && `${target.programLoadPct}%`, target.mode, target.note,
+                                ].filter(Boolean).join(' · ')}
+                              </div>
+                            ))}
+                          </div>
+                        );
                         const shownItemWeight = formatDisplayWeight(
                           item.targetWeightLb,
                           activeUnit

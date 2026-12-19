@@ -86,7 +86,20 @@ export interface Exercise {
   catalogRev?: number | null;
 }
 
+export interface SetTarget {
+  reps?: number | null;
+  seconds?: number | null;
+  mode?: DynamicMode | null;
+  modifierPct?: number | null;
+  programLoadPct?: number | null;
+  restSeconds?: number | null;
+  sourceSet?: string | null;
+  note?: string | null;
+}
+
 export interface WorkoutBlockItem {
+  setTargets?: SetTarget[] | null;
+  note?: string | null;
   targetSeconds?: number | null;
   sourceSet?: string | null;
   programLoadPct?: number | null;
@@ -338,6 +351,7 @@ export interface MusicDevice {
 }
 
 export interface RoutineStep {
+  note?: string | null;
   targetSeconds?: number | null;
   sourceSet?: string | null;
   programLoadPct?: number | null;

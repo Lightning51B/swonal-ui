@@ -192,49 +192,38 @@ export function flattenTemplateBlocks(blocks: WorkoutBlock[]): RoutineStep[] {
   blocks.forEach((block, blockIndex) => {
     if (!block.items || block.items.length === 0) return;
 
+    const append = (item: WorkoutBlock['items'][number], setNumber: number) => {
+      const target = item.setTargets?.length === item.sets ? item.setTargets[setNumber - 1] : undefined;
+      const mode = target?.mode ?? item.mode;
+      steps.push({
+        stepIndex: stepIndex++,
+        blockIndex,
+        blockType: block.blockType,
+        restSeconds: target?.restSeconds ?? block.restSeconds,
+        setNumber,
+        totalSetsInItem: item.sets,
+        sourceSet: target?.sourceSet ?? item.sourceSet,
+        note: target?.note ?? item.note,
+        programLoadPct: target?.programLoadPct ?? item.programLoadPct,
+        targetSeconds: target?.seconds ?? (target?.reps != null ? null : item.targetSeconds),
+        targetReps: target?.reps ?? (target?.seconds != null ? 1 : item.targetReps),
+        targetWeightLb: item.targetWeightLb,
+        mode,
+        modifierPct: target?.modifierPct ?? (mode === item.mode ? item.modifierPct : modeSupportsModifier(mode) ? 25 : 0),
+        exerciseId: item.exerciseId,
+        accessory: item.accessory ?? null,
+        autoWeight: item.autoWeight === true,
+      });
+    };
     if (block.blockType === 'SUPERSET' || block.blockType === 'CIRCUIT') {
       const maxRounds = Math.max(...block.items.map((item) => item.sets));
       for (let round = 1; round <= maxRounds; round += 1) {
-        block.items.forEach((item) => {
-          if (round <= item.sets) {
-            steps.push({
-              stepIndex: stepIndex++,
-              blockIndex,
-              blockType: block.blockType,
-              restSeconds: block.restSeconds,
-              setNumber: round,
-              totalSetsInItem: item.sets,
-              sourceSet:item.sourceSet, programLoadPct: item.programLoadPct, targetSeconds: item.targetSeconds, targetReps: item.targetReps,
-              targetWeightLb: item.targetWeightLb,
-              mode: item.mode,
-              modifierPct: item.modifierPct,
-              exerciseId: item.exerciseId,
-              accessory: item.accessory ?? null,
-              autoWeight: item.autoWeight === true,
-            });
-          }
-        });
+        for (const item of block.items) if (round <= item.sets) append(item, round);
       }
     } else {
-      block.items.forEach((item) => {
-        for (let setNum = 1; setNum <= item.sets; setNum += 1) {
-          steps.push({
-            stepIndex: stepIndex++,
-            blockIndex,
-            blockType: block.blockType,
-            restSeconds: block.restSeconds,
-            setNumber: setNum,
-            totalSetsInItem: item.sets,
-            sourceSet:item.sourceSet, programLoadPct: item.programLoadPct, targetSeconds: item.targetSeconds, targetReps: item.targetReps,
-            targetWeightLb: item.targetWeightLb,
-            mode: item.mode,
-            modifierPct: item.modifierPct,
-            exerciseId: item.exerciseId,
-            accessory: item.accessory ?? null,
-            autoWeight: item.autoWeight === true,
-          });
-        }
-      });
+      for (const item of block.items) {
+        for (let set = 1; set <= item.sets; set += 1) append(item, set);
+      }
     }
   });
 

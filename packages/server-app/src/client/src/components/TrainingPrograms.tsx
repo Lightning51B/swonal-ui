@@ -1323,6 +1323,9 @@ type LibrarySet = {
   reps: number | null;
   seconds: number | null;
   side?: string;
+  repetition?: number;
+  repetitionTotal?: number;
+  note?: string;
   modes?: string;
   warmUp?: number;
   weightPercentage?: number;
@@ -1388,6 +1391,8 @@ function WorkoutSets({ day }: { day: LibraryDay }) {
               )}
               <div className="text-xs opacity-75">
                 {[
+                  s.repetition && s.repetitionTotal ? `Set ${s.repetition} of ${s.repetitionTotal}` : '',
+                  s.note,
                   s.reps ? `${s.reps} reps` : '',
                   s.seconds ? `${s.seconds} sec` : '',
                   s.warmUp ? 'Warm-up' : '',

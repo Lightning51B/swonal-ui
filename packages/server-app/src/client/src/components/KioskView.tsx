@@ -1614,6 +1614,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 <span>{activeExercise?.notes || 'Tap weight gauge or use handle click to engage'}</span>
               )}
             {currentStep?.sourceSet && <div className="text-xs opacity-80">{currentStep.sourceSet}</div>}
+            {currentStep?.note && <div className="text-sm break-words max-h-16 overflow-auto">{currentStep.note}</div>}
                   {!!currentStep?.targetSeconds&&<ProgramInterval key={[sessionState.activeSessionId,activeUser?.id,currentStepIdx,currentStep.exerciseId].join(':')} seconds={currentStep.targetSeconds}
                     engaged={telemetry.weight_enabled} cable={activeExercise?.accessory!=='BODYWEIGHT'} resting={restSecondsRemaining>0}/>}
                 </div>
