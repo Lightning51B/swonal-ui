@@ -1,6 +1,40 @@
 # Training programs on the sync server
 
-## Create through MCP
+## Create a shared library program
+
+Call `create_library_program` on the Swonal MCP server. The program is available to every profile and syncs through the existing V1 catalog exchange with paired trainers. It does not enroll anyone, change active plans, queue a session or set a load. Keep names and descriptions suitable for everyone using the library.
+
+```json
+{
+  "name": "Two weeks of upper body strength",
+  "level": "Intermediate",
+  "goals": ["Build Muscle"],
+  "trainingType": "Strength",
+  "equipment": ["Bench"],
+  "weekdays": [1, 4],
+  "workouts": [
+    {
+      "key": "press",
+      "title": "Press and push",
+      "area": "UPPER BODY",
+      "durationSeconds": 900,
+      "steps": [
+        {"catalogKey": "bench-press", "reps": 8, "warmUp": true, "restSeconds": 30},
+        {"catalogKey": "bench-press", "sets": 3, "reps": 8, "mode": "eccentric+spotter", "restSeconds": 60},
+        {"catalogKey": "push-up", "seconds": 30}
+      ]
+    }
+  ],
+  "weeks": [["press", "press"], ["press", "press"]]
+}
+```
+
+- Supply 1–52 equal-length weeks of 1–7 slots. Use each new workout key at least once. Slots can also use library `workoutId` values from `browse_program_library` with a program ID. Personal template IDs belong to `create_training_program`.
+- Each step uses one `exerciseId` from `list_exercises` with a portable mapping, or a V1 `catalogKey`. Missing built-ins are installed through the catalog importer. For a brand-new movement, [import its compatible setup and demo](PROGRAM_UPLOAD.md) first.
+- Choose reps or seconds. One-side steps expand to both sides. Rest follows each complete set. Cable loads use the lifter’s own settings and weight history. Optional `weightPercentage` ranges from 1 to 100. Use standard, eccentric, chains, smart_flex, spotter, burnout or a supported curve and assist combination.
+- Optional weekdays (Sunday 0 through Saturday 6) set the recommended spacing. Enrollment remains a separate action. Use the returned `libraryId` with `enroll_library_program` only when requested. Repeating an identical request returns the existing ID and `created: false`.
+
+## Create a personal program through MCP
 
 On the optional server, use `list_workout_templates` for the lifter or create missing routines with `create_custom_workout`. Pass the resulting IDs to `create_training_program`. For example, replace the illustrative IDs in this two-week plan with real IDs.
 

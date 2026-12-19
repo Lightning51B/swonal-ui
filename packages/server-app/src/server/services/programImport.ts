@@ -112,6 +112,11 @@ function validate(db: DatabaseSync) {
 }
 
 // Merge into a private sibling file. Readers keep using the previous catalog until publication.
+function catalogVersion(path: string) {
+  const stat = statSync(path, { throwIfNoEntry: false, bigint: true });
+  return stat && [stat.dev, stat.ino, stat.mtimeNs, stat.size].join(':');
+}
+
 export async function mergeCatalog(upload: string, staged: string, authorized: () => boolean, clips = new Map<string, string>()) {
   const source = new DatabaseSync(upload, { readOnly: true });
   try {
@@ -122,7 +127,8 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
     }
   } finally { source.close(); }
   const path = programLibraryPath();
-  const existing = existsSync(path);
+  const version = catalogVersion(path);
+  const existing = !!version;
   if (existing) copyFileSync(path, staged);
   const db = new DatabaseSync(staged);
   let programs: number, workouts: number;
@@ -143,11 +149,20 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
   } finally {
     db.close();
   }
+  const movementsAdded = await publishCatalog(staged, path, version, authorized, clips);
+  return { programs, workouts, movementsAdded };
+}
+
+// The HTTP server and stdio MCP can run in separate processes. Check the original
+// file inside the exercise transaction before replacing it with our staged copy.
+async function publishCatalog(staged: string, path: string, version: string | undefined,
+    authorized: () => boolean, clips: Map<string, string>) {
   if (!authorized()) throw new Error('Authentication expired');
   const created: string[] = [];
   try {
-    const movementsAdded = await addMovements(staged, () => {
+    return await addMovements(staged, () => {
       if (!authorized()) throw new Error('Authentication expired');
+      if (catalogVersion(path) !== version) throw new Error('Catalog changed. Retry the operation.');
       renameSync(staged, path);
     }, (key, protectedUrl) => {
       const clip = clips.get(key);
@@ -165,7 +180,6 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
       }
       return `/media/program-${key}.mp4`;
     });
-    return { programs, workouts, movementsAdded };
   } catch (error) {
     for (const file of created) rmSync(file, { force: true });
     throw error;
@@ -234,6 +248,40 @@ async function catalogSource(upload: string, directory: string, clips: Map<strin
 }
 
 let importing = false;
+export async function appendLibraryProgram(write: (db: DatabaseSync) => boolean) {
+  if (importing) throw new Error('Catalog is busy. Try again.');
+  importing = true;
+  let temp: string | undefined;
+  try {
+    const path = programLibraryPath();
+    const version = catalogVersion(path);
+    await mkdir(dirname(path), { recursive: true });
+    temp = await mkdtemp(join(dirname(path), '.catalog-'));
+    const staged = join(temp, 'created.db');
+    if (version) copyFileSync(path, staged);
+    const db = new DatabaseSync(staged);
+    try {
+      db.exec('PRAGMA trusted_schema=OFF');
+      if (version) validate(db);
+      else {
+        for (const sql of rules.schema) db.exec(sql);
+        db.exec('PRAGMA user_version=3');
+      }
+      db.exec('BEGIN');
+      if (!write(db)) return 0;
+      db.exec('COMMIT');
+      validate(db);
+    } finally {
+      db.close();
+    }
+    if (statSync(staged).size > MAX_BYTES) throw new Error('Program library exceeds the V1 transfer limit.');
+    return await publishCatalog(staged, path, version, () => true, new Map());
+  } finally {
+    importing = false;
+    if (temp) await rm(temp, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function importCatalog(req: Request, res: Response, expectedSha?: string) {
   const size = Number(req.headers['content-length']);
   if (!req.is('application/octet-stream') || req.headers['content-encoding'] ||

@@ -143,6 +143,7 @@ When running the optional `server-app` sync server, the built-in MCP server expo
   - `create_custom_workout` builds a personalized multi-block routine.
   - `browse_program_library` searches the optional offline Tonal catalog and returns days or sets with matched Swonal exercise IDs.
   - `enroll_library_program` prepares a V1 program for a lifter and returns their next position without starting a session.
+  - `create_library_program` [publishes a shared V1 program](docs/SERVER_PROGRAMS.md#create-a-shared-library-program) with new or existing workouts without enrolling a lifter.
   - `create_training_program` [saves ordered weeks](docs/SERVER_PROGRAMS.md) of routine IDs. `list_training_programs` returns the lifter’s plans and progress.
   - `manage_training_program` lets you pause, resume, leave or repeat a run, change training days, skip or add workouts, replace exercises and toggle reminders or favorites.
   - `queue_workout_for_session`: Queue an AI-programmed routine directly onto the Tonal screen (even offline, synced via `/ws/sync` & `/api/sync/pull`).

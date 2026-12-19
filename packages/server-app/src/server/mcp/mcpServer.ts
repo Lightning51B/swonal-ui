@@ -1,3 +1,4 @@
+import { createLibraryProgram, libraryProgramInput } from '../services/createLibraryProgram';
 import { changeSchema } from '../services/programRun';
 import { changeProgram } from '../services/programs';
 import { enrollLibraryProgram, libraryInput } from '../services/libraryEnrollment';
@@ -824,6 +825,17 @@ export function createSwonalMcpServer(options: SwonalMcpServerOptions = {}): Mcp
     const program = await enrollLibraryProgram(args);
     options.onProgramsChanged?.();
     return { content: [{ type: 'text', text: JSON.stringify(program) }] };
+  });
+
+  registerZodTool(server, 'create_library_program', {
+    title: 'Create a shared V1 library program',
+    description: 'Publish a reusable program for all profiles without enrolling anyone or starting a workout. Define workouts with list_exercises IDs or V1 catalog keys. Each step takes reps or seconds, per side for one-side movements. Weeks can also reference workoutId values from browse_program_library. Never include personal loads or private notes. Returns libraryId.',
+    schema: libraryProgramInput,
+  }, async args => {
+    const result = await createLibraryProgram(args);
+    if (result.created) options.onProgramsChanged?.();
+    if (result.movementsAdded) await notifyExercisesChanged();
+    return { content: [{ type: 'text', text: JSON.stringify(result) }] };
   });
 
   registerZodTool(server, 'create_training_program', {
