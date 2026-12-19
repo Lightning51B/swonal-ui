@@ -36,6 +36,8 @@ const sets = z.array(
     matchMethod: z.string().nullable(),
     reps: z.number().int().min(1).max(500).nullable(),
     seconds: z.number().int().min(1).max(3600).nullable(),
+    side: z.string().nullish(),
+    note: z.string().nullish(),
     sourceRound: z.number().nullish(),
     repetition: z.number().nullish(),
     repetitionTotal: z.number().nullish(),
@@ -46,10 +48,23 @@ const sets = z.array(
   }),
 );
 
+type SetTarget = {
+  reps: number;
+  seconds: number | null;
+  mode: string;
+  modifierPct: number;
+  programLoadPct?: number;
+  sourceSet?: string;
+  restSeconds?: number;
+  note?: string;
+};
+
 type Block = {
   blockType: 'WARMUP' | 'STRAIGHT_SET';
   restSeconds: number;
   items: Array<{
+    setTargets?: SetTarget[];
+    note?: string;
     sourceSet?: string;
     exerciseId: string;
     sets: number;
@@ -77,7 +92,13 @@ export function libraryBlocks(input: unknown, accessories: Map<string, string>) 
   return splitTrailingRests(groupedLibraryBlocks(input, accessories));
 }
 
-function groupedLibraryBlocks(input: unknown, accessories: Map<string, string>) {
+function target(item: Block['items'][number]): SetTarget {
+  const { targetReps: reps, targetSeconds: seconds, mode, modifierPct, programLoadPct, sourceSet, note } = item;
+  return { reps, seconds, mode, modifierPct, programLoadPct, sourceSet, note };
+}
+
+function groupedLibraryBlocks(input: unknown, accessories: Map<string, string>, compact = true) {
+  let previous: z.infer<typeof sets>[number] | undefined;
   const rows = sets.parse(input);
   const blocks: Block[] = [];
   let group: number | null = null;
@@ -97,6 +118,7 @@ function groupedLibraryBlocks(input: unknown, accessories: Map<string, string>) 
     const item: Block['items'][number] = {
       exerciseId: row.exerciseId,
       sets: 1,
+      note: row.note ?? undefined,
       targetReps: row.reps ?? 1,
       targetSeconds: row.seconds,
       sourceSet:
@@ -118,9 +140,21 @@ function groupedLibraryBlocks(input: unknown, accessories: Map<string, string>) 
       accessory: ['HANDLES', 'BAR', 'ROPE'].includes(accessory) ? accessory : null,
     };
     const blockType = row.warmUp === 1 ? 'WARMUP' : 'STRAIGHT_SET';
-    if (last && last.restSeconds === 0 && group === row.block && last.blockType === blockType)
+    const prior = last?.items[last.items.length - 1];
+    const sameBlock = group === row.block && last?.blockType === blockType;
+    if (compact && sameBlock && prior && prior.exerciseId === item.exerciseId && prior.sets < 100 &&
+        previous?.side === row.side && previous?.sourceRound === row.sourceRound &&
+        previous?.movement === row.movement && (prior.targetSeconds == null) === (item.targetSeconds == null)) {
+      const targets = prior.setTargets ??= [target(prior)];
+      targets[targets.length - 1].restSeconds = last.restSeconds;
+      targets.push(target(item));
+      prior.sets = targets.length;
+      delete prior.note;
+      last.restSeconds = 0;
+    } else if (last && last.restSeconds === 0 && sameBlock)
       last.items.push(item);
     else blocks.push({ blockType, restSeconds: 0, items: [item] });
+    previous = row;
     group = row.block;
   }
   if (!blocks.length) throw new InvalidProgram('Workout sets are unavailable.');
@@ -237,12 +271,12 @@ export async function upgradeLibrarySlots() {
       // Android serializes absent optional fields as null. Compare equivalent
       // prescriptions without changing the stored value used by the write guard.
       const saved: Block[] = JSON.parse(old.blocksJson, (key, value) =>
-        value === null && (key === 'sourceSet' || key === 'programLoadPct') ? undefined : value,
+        value === null && (['sourceSet','programLoadPct','setTargets','note'].includes(key)) ? undefined : value,
       );
-      if (saved.some((b) => b.items.some((item) => item.sourceSet)) &&
-          !saved.some((b) => b.restSeconds && b.items.length > 1)) continue;
-      const grouped = groupedLibraryBlocks(await readProgramLibrary(undefined, day.workoutId), gear);
-      const blocks = splitTrailingRests(grouped);
+      if (saved.some((b) => b.items.some((item) => item.setTargets))) continue;
+      const rows = await readProgramLibrary(undefined, day.workoutId);
+      const grouped = groupedLibraryBlocks(rows, gear, false);
+      const blocks = libraryBlocks(rows, gear);
       if (isDeepStrictEqual(saved, JSON.parse(JSON.stringify(blocks)))) continue;
       const legacy = grouped.map((b) => ({
         ...b,
@@ -260,10 +294,11 @@ export async function upgradeLibrarySlots() {
         JSON.stringify(grouped, (key, value) => (key === 'sourceSet' ? undefined : value)),
       );
       if (
+        !isDeepStrictEqual(saved, JSON.parse(JSON.stringify(splitTrailingRests(grouped)))) &&
         !isDeepStrictEqual(saved, JSON.parse(JSON.stringify(grouped))) &&
         !isDeepStrictEqual(saved, prior) &&
-        !isDeepStrictEqual(saved, legacy) &&
-        !isDeepStrictEqual(saved, androidLegacy)
+        !isDeepStrictEqual(saved, JSON.parse(JSON.stringify(legacy))) &&
+        !isDeepStrictEqual(saved, JSON.parse(JSON.stringify(androidLegacy)))
       )
         continue;
       await prisma.workoutTemplate.updateMany({

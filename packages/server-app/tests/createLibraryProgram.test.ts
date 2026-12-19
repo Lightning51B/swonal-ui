@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { upgradeLibrarySlots } from '../src/server/services/libraryEnrollment';
 import { prisma } from '../src/server/db';
 import { createSwonalServer } from '../src/server/index';
 
@@ -40,6 +41,7 @@ it('publishes through MCP, syncs and only enrolls when separately requested', as
             exerciseId: bench.id,
             reps: 8,
             sets: 2,
+            setTargets: [{ reps: 8 }, { reps: 6, programLoadPct: 95, note: 'Pause', mode: 'chains' }],
             mode: 'eccentric+spotter',
             weightPercentage: 80,
             restSeconds: 45,
@@ -90,6 +92,7 @@ it('publishes through MCP, syncs and only enrolls when separately requested', as
       { name: 'Unavailable', weeks: [['missing']] },
       ...[
         { catalogKey: 'unknown', reps: 2 },
+        { catalogKey: 'bench-press', sets: 2, setTargets: [{ reps: 10 }] },
         { catalogKey: 'bench-press', reps: 1, seconds: 3 },
         { catalogKey: 'push-up', mode: 'chains', reps: 2 },
         { catalogKey: 'bench-press', reps: 10, targetWeightLb: 85 },
@@ -118,8 +121,55 @@ it('publishes through MCP, syncs and only enrolls when separately requested', as
     const template = await prisma.workoutTemplate.findUniqueOrThrow({ where: { id: plan.weeks[0][0] } });
     expect(JSON.parse(template.blocksJson)[0]).toMatchObject({
       restSeconds: 45,
-      items: [{ mode: 'eccentric+spotter', autoWeight: true, programLoadPct: 80 }],
+      items: [
+        {
+          sets: 2,
+          mode: 'eccentric+spotter',
+          autoWeight: true,
+          programLoadPct: 80,
+          setTargets: [
+            { reps: 8, programLoadPct: 80, restSeconds: 45 },
+            { reps: 6, programLoadPct: 95, mode: 'chains', note: 'Pause' },
+          ],
+        },
+      ],
     });
+    // Recreate two pre-grouping slots, including a user-edited copy.
+    const [block, ...tail] = JSON.parse(template.blocksJson);
+    const { setTargets, ...baseItem } = block.items[0];
+    const original = [
+      { ...block, items: [{ ...baseItem, sets: 1 }] },
+      {
+        ...block,
+        items: [
+          {
+            ...baseItem,
+            sets: 1,
+            targetReps: 6,
+            programLoadPct: 95,
+            note: 'Pause',
+            mode: 'chains',
+            sourceSet: setTargets[1].sourceSet,
+          },
+        ],
+      },
+      ...tail,
+    ];
+    const [first, edited] = plan.weeks[0];
+    const save = (id: string) =>
+      prisma.workoutTemplate.update({
+        where: { id },
+        data: { blocksJson: JSON.stringify(original) },
+      });
+    await save(first);
+    original[0].items[0].targetReps = 15;
+    await save(edited);
+    await upgradeLibrarySlots();
+    await upgradeLibrarySlots();
+    const read = async (id: string) =>
+      JSON.parse((await prisma.workoutTemplate.findUniqueOrThrow({ where: { id } })).blocksJson);
+    expect(await read(first)).toEqual(JSON.parse(template.blocksJson));
+    expect(await read(edited)).toEqual(original);
   } finally {
     await client.close();
     await server.close();

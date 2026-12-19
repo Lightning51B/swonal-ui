@@ -24,7 +24,11 @@ it('keeps source order, time and rest, refuses missing exercises and preserves p
   const grouped = libraryBlocks([
     lift, { ...lift, position: 2 }, { ...rows[1], position: 3 }, { ...rows[2], position: 4 },
   ], gear);
-  expect(grouped.flatMap((block) => block.items.map(() => block.restSeconds))).toEqual([0, 30, 0]);
+  expect(grouped[0]).toMatchObject({
+    restSeconds: 30,
+    items: [{ sets: 2, setTargets: [{ reps: 8, restSeconds: 0 }, { reps: 8 }] }],
+  });
+  expect(grouped[1].restSeconds).toBe(0);
   const blocks = libraryBlocks(rows, gear);
   expect(blocks.map((b) => b.restSeconds)).toEqual([30, 0]);
   expect(blocks[0].items[0]).toMatchObject({
@@ -58,7 +62,7 @@ it('maps the V1 curve and assist independently and resets on a standard set', ()
     warmUp: 0,
     modes,
   }));
-  const items = libraryBlocks(rows, new Map([['x', 'HANDLES']]))[0].items;
+  const items = libraryBlocks(rows, new Map([['x', 'HANDLES']]))[0].items[0].setTargets!;
   expect(items.map((i) => i.mode)).toEqual([
     'eccentric+spotter',
     'smart_flex+burnout',

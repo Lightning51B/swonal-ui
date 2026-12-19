@@ -30,7 +30,9 @@ export async function readProgramLibrary(id?: string, workoutId?: string, moveme
       const rows = db
         .prepare(
           `
-        SELECT d.*,w.round AS sourceRound,w.repetition,w.repetition_total AS repetitionTotal,w.practice
+        SELECT d.*,w.round AS sourceRound,w.repetition,w.repetition_total AS repetitionTotal,w.practice,
+          CASE WHEN json_valid(w.prescription_json) THEN CASE WHEN json_type(w.prescription_json,'$.note')='text'
+            THEN substr(json_extract(w.prescription_json,'$.note'),1,500) END END AS note
         FROM set_details d JOIN workout_sets w ON w.workout_id=d.workoutId AND w.position=d.position
         WHERE d.workoutId=? ORDER BY d.position
       `,

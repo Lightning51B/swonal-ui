@@ -20,7 +20,12 @@ Call `create_library_program` on the Swonal MCP server. The program is available
       "durationSeconds": 900,
       "steps": [
         {"catalogKey": "bench-press", "reps": 8, "warmUp": true, "restSeconds": 30},
-        {"catalogKey": "bench-press", "sets": 3, "reps": 8, "mode": "eccentric+spotter", "restSeconds": 60},
+        {"catalogKey": "bench-press", "sets": 3, "restSeconds": 60,
+          "setTargets": [
+            {"reps": 12, "programLoadPct": 60, "note": "Pause at the bottom"},
+            {"reps": 10, "programLoadPct": 80, "mode": "eccentric"},
+            {"reps": 8, "programLoadPct": 100, "mode": "eccentric+spotter"}
+          ]},
         {"catalogKey": "push-up", "seconds": 30}
       ]
     }
@@ -31,6 +36,7 @@ Call `create_library_program` on the Swonal MCP server. The program is available
 
 - Supply 1–52 equal-length weeks of 1–7 slots. Use each new workout key at least once. Slots can also use library `workoutId` values from `browse_program_library` with a program ID. Personal template IDs belong to `create_training_program`.
 - Each step uses one `exerciseId` from `list_exercises` with a portable mapping, or a V1 `catalogKey`. Missing built-ins are installed through the catalog importer. For a brand-new movement, [import its compatible setup and demo](PROGRAM_UPLOAD.md) first.
+- Optional `setTargets` must contain exactly one entry per set. Each entry may override reps or seconds, `programLoadPct` (the step default is `weightPercentage`), mode and rest, and include a `note` of up to 500 characters. Without this array, the step repeats as before.
 - Choose reps or seconds. One-side steps expand to both sides. Rest follows each complete set. Cable loads use the lifter’s own settings and weight history. Optional `weightPercentage` ranges from 1 to 100. Use standard, eccentric, chains, smart_flex, spotter, burnout or a supported curve and assist combination.
 - Optional weekdays (Sunday 0 through Saturday 6) set the recommended spacing. Enrollment remains a separate action. Use the returned `libraryId` with `enroll_library_program` only when requested. Repeating an identical request returns the existing ID and `created: false`.
 

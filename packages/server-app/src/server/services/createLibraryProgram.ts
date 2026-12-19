@@ -15,7 +15,23 @@ const key = z
   .min(1)
   .max(128)
   .regex(/^[^\0]+$/);
+const setTarget = z.strictObject({
+  reps: z.number().int().min(1).max(500).optional(),
+  seconds: z.number().int().min(1).max(3600).optional(),
+  programLoadPct: z.number().min(1).max(100).optional(),
+  mode: z.enum([...WEIGHT_MODES, ...ASSISTS, ...COMPOSITE_MODES]).optional(),
+  restSeconds: z.number().int().min(0).max(600).optional(),
+  note: z.string().trim().max(500).optional(),
+});
 const step = z.strictObject({
+  setTargets: z
+    .array(setTarget)
+    .min(1)
+    .max(100)
+    .optional()
+    .describe(
+      'One target per set. Use reps or seconds and optional programLoadPct, mode, restSeconds and note.',
+    ),
   exerciseId: key.optional().describe('ID from list_exercises. Use this or catalogKey.'),
   catalogKey: z.string().min(1).max(265).optional().describe('Portable V1 movement key, e.g. bench-press.'),
   sets: z.number().int().min(1).max(100).default(1),
@@ -145,23 +161,31 @@ function writeWorkout(db: DatabaseSync, index: Index, w: Workout, id: string, le
   );
   const insert =
     db.prepare(`INSERT INTO workout_sets(workout_id,position,movement_id,block_number,repetition,repetition_total,
-    side,reps,seconds,weight_percentage,warm_up,prescription_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,'{}')`);
+    side,reps,seconds,weight_percentage,warm_up,prescription_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
   const flag = db.prepare('INSERT INTO set_modes VALUES(?,?,?)');
   const rest = stableId('swonal:library:rest');
   let position = 0;
   for (const [block, item] of w.steps.entries()) {
-    if ((item.reps == null) === (item.seconds == null)) throw Error('Give each step either reps or seconds.');
+    if (item.setTargets && item.setTargets.length !== item.sets) throw Error('Provide one target per set.');
+    if (item.reps != null && item.seconds != null) throw Error('Choose reps or seconds.');
     const move = resolveMovement(db, index, item);
-    if (move.accessory === 'BODYWEIGHT' && (item.mode !== 'standard' || item.weightPercentage != null))
-      throw Error('Bodyweight movements cannot use resistance modes or load percentages.');
-    const sides = move.single ? ['left', 'right'] : [null];
-    if (position + item.sets * (sides.length + Number(item.restSeconds > 0)) > 1000)
-      throw Error('Too many steps in ' + w.title);
-    if (item.restSeconds) {
-      db.prepare("INSERT OR IGNORE INTO movements(id,name) VALUES(?,'Rest')").run(rest);
-      db.prepare("INSERT OR IGNORE INTO movement_matches VALUES(?,NULL,'Rest','rest')").run(rest);
-    }
     for (let n = 1; n <= item.sets; n++) {
+      const override = item.setTargets?.[n - 1];
+      const reps = override?.reps ?? (override?.seconds == null ? item.reps : undefined);
+      const seconds = override?.seconds ?? (override?.reps == null ? item.seconds : undefined);
+      if ((reps == null) === (seconds == null)) throw Error('Give each set either reps or seconds.');
+      const mode = override?.mode ?? item.mode;
+      const weightPercentage = override?.programLoadPct ?? item.weightPercentage;
+      const restSeconds = override?.restSeconds ?? item.restSeconds;
+      if (move.accessory === 'BODYWEIGHT' && (mode !== 'standard' || weightPercentage != null))
+        throw Error('Bodyweight movements cannot use resistance modes or load percentages.');
+      const sides = move.single ? ['left', 'right'] : [null];
+      if (position + sides.length + Number(restSeconds > 0) > 1000)
+        throw Error('Too many steps in ' + w.title);
+      if (restSeconds) {
+        db.prepare("INSERT OR IGNORE INTO movements(id,name) VALUES(?,'Rest')").run(rest);
+        db.prepare("INSERT OR IGNORE INTO movement_matches VALUES(?,NULL,'Rest','rest')").run(rest);
+      }
       for (const side of sides) {
         insert.run(
           id,
@@ -171,17 +195,17 @@ function writeWorkout(db: DatabaseSync, index: Index, w: Workout, id: string, le
           n,
           item.sets,
           side,
-          item.reps ?? null,
-          item.seconds ?? null,
-          item.weightPercentage ?? null,
+          reps ?? null,
+          seconds ?? null,
+          weightPercentage ?? null,
           Number(item.warmUp),
+          JSON.stringify({ note: override?.note }),
         );
-        if (item.mode !== 'standard')
-          for (const mode of item.mode.split('+'))
-            flag.run(id, position, mode === 'smart_flex' ? 'flex' : mode);
+        if (mode !== 'standard')
+          for (const part of mode.split('+')) flag.run(id, position, part === 'smart_flex' ? 'flex' : part);
       }
-      if (item.restSeconds)
-        insert.run(id, ++position, rest, block + 1, null, null, null, null, item.restSeconds, null, 0);
+      if (restSeconds)
+        insert.run(id, ++position, rest, block + 1, null, null, null, null, restSeconds, null, 0, '{}');
     }
   }
 }
