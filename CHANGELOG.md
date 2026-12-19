@@ -2,6 +2,58 @@
 
 Short, human-readable release notes for Swonal UI. Each version section below is automatically published to GitHub Releases and displayed inside the Android Kiosk **App Update** dialog.
 
+## [2.41.7](https://github.com/brombomb/swonal-ui/compare/v2.41.6...v2.41.7) (2026-12-19)
+
+
+### Bug Fixes
+
+* cap the weight per cable at the Tonal model's own limit (100 lb Tonal 1, 125 lb Tonal 2) and say when a load is lowered ([#388](https://github.com/brombomb/swonal-ui/issues/388)) ([22aa4cb](https://github.com/brombomb/swonal-ui/commit/22aa4cb8af5e94a8c20fc0a23f871823d697e5a1))
+
+## [2.41.6](https://github.com/brombomb/swonal-ui/compare/v2.41.5...v2.41.6) (2026-12-19)
+
+
+### Bug Fixes
+
+* **daemon:** answer every handle press during a mode switch, and write the minimum profile at the switch's start ([#390](https://github.com/brombomb/swonal-ui/issues/390)) ([d45d5ef](https://github.com/brombomb/swonal-ui/commit/d45d5ef155ce172c8fd3f68793d8f333d6ed707e))
+
+## [2.41.5](https://github.com/brombomb/swonal-ui/compare/v2.41.4...v2.41.5) (2026-12-19)
+
+
+### Bug Fixes
+
+* **daemon:** mode-switch follow-ups to [#315](https://github.com/brombomb/swonal-ui/issues/315): confirmed Stock handoff, verdict kept through the commit, Recover Motor hold ([#385](https://github.com/brombomb/swonal-ui/issues/385)) ([559b4f4](https://github.com/brombomb/swonal-ui/commit/559b4f4d1ca2d39e23eeef198637130be10560a5))
+
+## [2.41.4](https://github.com/brombomb/swonal-ui/compare/v2.41.3...v2.41.4) (2026-12-18)
+
+
+### Bug Fixes
+
+* **kiosk:** hold handle-button engages while the kiosk still owes the shown step's weight ([#376](https://github.com/brombomb/swonal-ui/issues/376)) ([83c43e8](https://github.com/brombomb/swonal-ui/commit/83c43e890ebed30374c6f132c7bbcd2d9c86624f))
+* **kiosk:** pills, modifier and keypad go from the last weight sent; a tap during a lifter switch is dropped ([#378](https://github.com/brombomb/swonal-ui/issues/378)) ([a210fff](https://github.com/brombomb/swonal-ui/commit/a210fff5be2a2cb7d596dd949b9bb4e1b0e72c0b))
+
+## [2.41.3](https://github.com/brombomb/swonal-ui/compare/v2.41.2...v2.41.3) (2026-12-18)
+
+
+### Bug Fixes
+
+* **daemon:** turn the weight off and hold engages for the whole mode switch ([#315](https://github.com/brombomb/swonal-ui/issues/315)) ([792967d](https://github.com/brombomb/swonal-ui/commit/792967d4806633982908f432483b48b9ca9ff073))
+* **kiosk:** weight taps step from the last weight sent and say when nothing went out ([#375](https://github.com/brombomb/swonal-ui/issues/375)) ([5083468](https://github.com/brombomb/swonal-ui/commit/5083468648a13c21919def67245c921022004fe4))
+
+## [2.41.2](https://github.com/brombomb/swonal-ui/compare/v2.41.1...v2.41.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **daemon,kiosk:** motor FAULT recovery, SerialException safety, and startup disengage retry ([#327](https://github.com/brombomb/swonal-ui/issues/327)) ([c454692](https://github.com/brombomb/swonal-ui/commit/c45469214644d6c80e129d8b90396aa167f89ec7))
+* **daemon:** compare the board's profile echo with the weight sent ([#372](https://github.com/brombomb/swonal-ui/issues/372)) ([d5ac780](https://github.com/brombomb/swonal-ui/commit/d5ac7800baa9290047fd92cce585c4bbc865a3ba))
+
+## [2.41.1](https://github.com/brombomb/swonal-ui/compare/v2.41.0...v2.41.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **server-app:** keep SWONAL_API_TOKEN as the API token after login ([#365](https://github.com/brombomb/swonal-ui/issues/365)) ([830e411](https://github.com/brombomb/swonal-ui/commit/830e41146ecca91b37b8c378dac52bbddf6b78bc))
+
 ## [2.41.0](https://github.com/brombomb/swonal-ui/compare/v2.40.0...v2.41.0) (2026-12-17)
 
 
