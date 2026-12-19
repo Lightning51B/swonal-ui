@@ -19,7 +19,7 @@ it('imports video ZIPs by catalog key, updates imported media and preserves cust
   const stock = await exercise(entry.key);
   const other = await exercise(custom.key);
   const clip = (marker: number) => Buffer.concat([Buffer.from([0, 0, 0, 32]), Buffer.from('ftypisom'), Buffer.alloc(32, marker)]);
-  const upload = (files: Record<string, Uint8Array>) => fetch(`${url}/api/exercises/videos/import`, {
+  const upload = (files: Record<string, Uint8Array>, overwrite = false) => fetch(`${url}/api/exercises/videos/import${overwrite ? '?overwrite=true' : ''}`, {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: Buffer.from(zipSync(files)),
   });
   try {
@@ -39,6 +39,11 @@ it('imports video ZIPs by catalog key, updates imported media and preserves cust
     expect(await (await upload({ [`animations/${entry.key}.mp4`]: clip(2) })).json()).toEqual({ imported: 1, skipped: [] });
     expect((await exercise(entry.key)).mediaUrl).not.toBe(first);
     expect(readdirSync(media)).toHaveLength(2);
+    expect(await (await upload(files, true)).json()).toEqual({ imported: 2, skipped: ['unknown'] });
+    const overwritten = (await exercise(custom.key)).mediaUrl!;
+    expect(overwritten).not.toBe('/media/custom.mp4');
+    expect(readFileSync(join(media, overwritten.split('/').at(-1)!))).toEqual(clip(1));
+    expect(readdirSync(media)).toHaveLength(3);
   } finally {
     await prisma.exercise.update({ where: { id: stock.id }, data: { mediaUrl: stock.mediaUrl } });
     await prisma.exercise.update({ where: { id: other.id }, data: { mediaUrl: other.mediaUrl } });

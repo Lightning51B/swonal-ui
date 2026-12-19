@@ -50,11 +50,11 @@ Review the resulting clip before distribution. Show the correct setup, one compl
 ## Install and update
 
 1. Open the trainer's companion or the server web interface, sign in if required, and open **Settings → Exercises → Import exercise videos**.
-2. Select the ZIP, then select **Import videos**. Keep the page open until the result appears.
-3. Review the available and skipped exercise keys. A pack may omit exercises. Unmatched, ambiguous or deleted exercise keys are skipped, as are exercises with custom media.
+2. Select the ZIP. To replace custom videos or images already assigned to matching exercises, enable **Overwrite existing media**. Select **Import videos** and keep the page open until the result appears.
+3. Review the available and skipped exercise keys. A pack may omit exercises. Unmatched, ambiguous or deleted exercise keys are skipped, as are exercises with custom media when overwrite is disabled.
 4. Open a workout using an imported exercise and check the form demo card. The profile's existing form demo visibility setting still applies.
 
-Blank media slots and exact stock category diagrams are eligible for replacement. Re-importing a pack can replace previously imported demonstrations, including a program-provided `program-<key>.mp4` clip. Custom URLs and custom images are preserved. Existing exercise definitions, workouts and programs are not created by a video import. If a movement is missing, import its program or create its catalog entry first.
+Blank media slots and exact stock category diagrams are eligible for replacement. Re-importing a pack can replace previously imported demonstrations, including a program-provided `program-<key>.mp4` clip. By default, custom URLs and custom images are preserved. Enabling overwrite replaces the active media assignment for any matching exercise, including custom URLs and images. Media for exercises omitted from the ZIP is unaffected. Existing exercise definitions, workouts and programs are not created by a video import. If a movement is missing, import its program or create its catalog entry first.
 
 The importer gives each video a content-addressed filename under `/media/`. Re-importing the same bytes is idempotent. Updated videos receive a new file so an in-progress playback or cached URL can finish using the old content. The database stores the selected media URL. Old files are retained so previously synced links continue to resolve. A partial or invalid archive is rejected before any exercise is changed.
 
@@ -62,7 +62,7 @@ Exercise media URLs follow the existing exercise synchronization mechanism. Impo
 
 ## API
 
-Authenticated clients may send a raw ZIP as `POST /api/exercises/videos/import` with `Content-Type: application/octet-stream`, a fixed `Content-Length`, and the usual authentication credentials. A successful response contains the number of matching clips made available and the skipped keys:
+Authenticated clients may send a raw ZIP as `POST /api/exercises/videos/import` with `Content-Type: application/octet-stream`, a fixed `Content-Length`, and the usual authentication credentials. To explicitly replace custom media, append `?overwrite=true`. Omitting this query parameter preserves custom media. A successful response contains the number of matching clips made available and the skipped keys:
 
 ```json
 {"imported": 2, "skipped": ["unknown-exercise"]}

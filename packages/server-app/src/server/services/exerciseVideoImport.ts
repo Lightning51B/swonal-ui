@@ -53,7 +53,7 @@ async function unpackVideos(archive: string, staging: string): Promise<Map<strin
   }
 }
 
-export async function installExerciseVideos(archive: string, mediaDir: string, staging: string, authorized: () => boolean) {
+export async function installExerciseVideos(archive: string, mediaDir: string, staging: string, authorized: () => boolean, overwriteExistingMedia = false) {
   const clips = await unpackVideos(archive, staging);
   const stock = new Map(CATALOG_EXERCISES.map(exercise => [exercise.key, exercise.mediaUrl]));
   const created: string[] = [];
@@ -67,7 +67,7 @@ export async function installExerciseVideos(archive: string, mediaDir: string, s
       for (const [key, clip] of clips) {
         const matches = rows.filter(row => row.catalogKey === key);
         const match = matches.length === 1 ? matches[0] : undefined;
-        if (!match || !canImportVideo(key, match.mediaUrl, stock.get(key))) {
+        if (!match || (!overwriteExistingMedia && !canImportVideo(key, match.mediaUrl, stock.get(key)))) {
           skipped.push(key);
           continue;
         }
@@ -119,7 +119,7 @@ export async function importExerciseVideos(req: Request, res: Response, mediaDir
       }
     }, createWriteStream(archive, { flags: 'wx', mode: 0o600 }));
     if (count !== size) throw new Error('Incomplete upload');
-    result = await installExerciseVideos(archive, mediaDir, staging, () => isRequestAuthenticated(req));
+    result = await installExerciseVideos(archive, mediaDir, staging, () => isRequestAuthenticated(req), req.query.overwrite === 'true');
   } catch {
     // Validation failures leave the previous media intact. Reply after releasing the import lock.
   } finally {

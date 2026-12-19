@@ -32,10 +32,10 @@ class ExerciseVideoImportTest {
         SwonalDatabase(File(temp, "test.db").path).use { db ->
             db.seedIfEmpty("{}", false, catalog)
             db.updateExercise(custom.id, mediaUrl = "/media/custom.mp4", updateMediaUrl = true)
-            suspend fun install(marker: Int): ExerciseVideoImportResult {
+            suspend fun install(marker: Int, overwrite: Boolean = false): ExerciseVideoImportResult {
                 val archive = pack("animations/${entry.key}.mp4" to marker, "animations/${custom.key}.mp4" to marker,
                     "animations/unknown.mp4" to marker)
-                return archive.inputStream().use { db.importExerciseVideos(it, archive.length(), mediaDir, catalog, { true }) { true } }
+                return archive.inputStream().use { db.importExerciseVideos(it, archive.length(), mediaDir, catalog, { true }, overwrite) { true } }
             }
             assertEquals(ExerciseVideoImportResult(1, listOf(custom.key, "unknown")), install(1))
             val first = db.getExerciseById(entry.id)!!.mediaUrl!!
@@ -46,6 +46,11 @@ class ExerciseVideoImportTest {
             install(2)
             assertNotEquals(first, db.getExerciseById(entry.id)!!.mediaUrl)
             assertEquals(2, mediaDir.listFiles()!!.size)
+            assertEquals(ExerciseVideoImportResult(2, listOf("unknown")), install(2, overwrite = true))
+            val overwritten = db.getExerciseById(custom.id)!!.mediaUrl!!
+            assertNotEquals("/media/custom.mp4", overwritten)
+            assertTrue(File(mediaDir, overwritten.substringAfterLast('/')).isFile)
+            assertEquals(3, mediaDir.listFiles()!!.size)
         }
     }
 

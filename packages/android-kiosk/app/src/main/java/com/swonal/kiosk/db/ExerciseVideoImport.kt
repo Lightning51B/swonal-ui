@@ -68,7 +68,7 @@ internal fun readVideoPack(archive: File, staging: File): Map<String, File> = Zi
 
 internal suspend fun SwonalDatabase.importExerciseVideos(
     input: InputStream, size: Long, mediaDir: File, catalog: BuiltInExerciseCatalog?,
-    unlocked: () -> Boolean, authorized: suspend () -> Boolean
+    unlocked: () -> Boolean, overwriteExistingMedia: Boolean = false, authorized: suspend () -> Boolean
 ): ExerciseVideoImportResult = withContext(Dispatchers.IO) {
     require(size in 1..MAX_VIDEO_PACK_BYTES)
     val staging = File.createTempFile("video-import-", ".tmp", mediaDir.parentFile).apply {
@@ -103,7 +103,7 @@ internal suspend fun SwonalDatabase.importExerciseVideos(
                     }
                 }
                 val match = candidates.singleOrNull()
-                if (match == null || !canImportVideo(key, match.second, stock[key])) {
+                if (match == null || (!overwriteExistingMedia && !canImportVideo(key, match.second, stock[key]))) {
                     skipped.add(key)
                     continue
                 }

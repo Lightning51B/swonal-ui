@@ -476,7 +476,8 @@ class EmbeddedApiRouter(
             try {
                 val result = engine.db.importExerciseVideos(
                     session.inputStream, size, server.mediaDir, repo.builtInExerciseCatalog(),
-                    unlocked = { !repo.uiStateFlow.value.authRequired }
+                    unlocked = { !repo.uiStateFlow.value.authRequired },
+                    overwriteExistingMedia = queryParam(session, "overwrite") == "true"
                 ) { !repo.uiStateFlow.value.authRequired && server.checkRequestAuth(session).authenticated }
                 repo.refreshAppState()
                 repo.notifyDirtySync()
