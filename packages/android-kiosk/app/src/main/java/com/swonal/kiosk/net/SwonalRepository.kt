@@ -3,6 +3,7 @@ package com.swonal.kiosk.net
 import android.os.SystemClock
 import com.swonal.kiosk.audio.SwonalSoundEngine
 import com.swonal.kiosk.db.ExerciseCatalog
+import com.swonal.kiosk.db.BuiltInExerciseCatalog
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.countDirtySyncRows
 import com.swonal.kiosk.db.history.prEventsForSession
@@ -2175,6 +2176,10 @@ class SwonalRepository(
             newApiToken = newApiToken,
             clearToken = clearToken
         )
+    }
+
+    internal fun builtInExerciseCatalog(): BuiltInExerciseCatalog? = exerciseCatalogJson?.let {
+        ExerciseCatalog.load(it, exerciseLegacySeedJson)
     }
 
     private suspend fun ensureLocalDatabaseReady() {

@@ -35,6 +35,7 @@ import { createSwonalMcpServer, clearPendingQueuedWorkout, getPendingQueuedWorko
 import { UnknownExerciseError, unknownExerciseErrorBody } from './services/exerciseValidation';
 import { musicRegistry } from './music/Registry';
 import { createApiRouter } from './routes/apiRoutes';
+import { importExerciseVideos } from './services/exerciseVideoImport';
 import { createDaemonRouter } from './routes/daemonRoutes';
 import { createMusicRouter } from './routes/musicRoutes';
 import { createSpotifyRouter } from './routes/spotify';
@@ -1182,6 +1183,10 @@ export async function createSwonalServer(
       return;
     }
     next();
+  });
+
+  app.post('/api/exercises/videos/import', (req, res) => {
+    void importExerciseVideos(req, res, resolvedMediaDir, () => broadcastToClients({ type: 'exercises_updated' }));
   });
 
   app.use(

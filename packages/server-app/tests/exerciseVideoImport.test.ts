@@ -1,0 +1,49 @@
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { zipSync } from 'fflate';
+import { expect, it, vi } from 'vitest';
+import { prisma } from '../src/server/db';
+import { createSwonalServer } from '../src/server/index';
+import { CATALOG_EXERCISES } from '../src/server/services/exerciseCatalog';
+
+it('imports video ZIPs by catalog key, updates imported media and preserves custom URLs', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exercise-video-'));
+  const media = join(dir, 'media');
+  vi.stubEnv('MEDIA_DIR', media);
+  const entry = CATALOG_EXERCISES.find(e => e.key === 'barbell-bicep-curl')!;
+  const custom = CATALOG_EXERCISES.find(e => e.key === 'bench-press')!;
+  const server = await createSwonalServer({ port: 0, connectDaemonWs: false });
+  const url = `http://127.0.0.1:${server.port}`;
+  const exercise = async (key: string) => prisma.exercise.findFirstOrThrow({ where: { catalogKey: key, deletedAt: null } });
+  const stock = await exercise(entry.key);
+  const other = await exercise(custom.key);
+  const clip = (marker: number) => Buffer.concat([Buffer.from([0, 0, 0, 32]), Buffer.from('ftypisom'), Buffer.alloc(32, marker)]);
+  const upload = (files: Record<string, Uint8Array>) => fetch(`${url}/api/exercises/videos/import`, {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: Buffer.from(zipSync(files)),
+  });
+  try {
+    await prisma.exercise.update({ where: { id: stock.id }, data: { mediaUrl: entry.mediaUrl } });
+    await prisma.exercise.update({ where: { id: other.id }, data: { mediaUrl: '/media/custom.mp4' } });
+    expect((await upload({ [`animations/${entry.key}.mp4`]: clip(1), 'bad.mp4': clip(1) })).status).toBe(400);
+    expect((await exercise(entry.key)).mediaUrl).toBe(entry.mediaUrl);
+    expect(readdirSync(media)).toEqual([]);
+    const files = { [`animations/${entry.key}.mp4`]: clip(1), [`animations/${custom.key}.mp4`]: clip(1), 'animations/unknown.mp4': clip(1) };
+    expect(await (await upload(files)).json()).toEqual({ imported: 1, skipped: [custom.key, 'unknown'] });
+    const first = (await exercise(entry.key)).mediaUrl!;
+    expect(readFileSync(join(media, first.split('/').at(-1)!))).toEqual(clip(1));
+    expect((await fetch(url + first)).status).toBe(200);
+    expect((await exercise(custom.key)).mediaUrl).toBe('/media/custom.mp4');
+    expect(await (await upload(files)).json()).toEqual({ imported: 1, skipped: [custom.key, 'unknown'] });
+    expect(readdirSync(media)).toHaveLength(1);
+    expect(await (await upload({ [`animations/${entry.key}.mp4`]: clip(2) })).json()).toEqual({ imported: 1, skipped: [] });
+    expect((await exercise(entry.key)).mediaUrl).not.toBe(first);
+    expect(readdirSync(media)).toHaveLength(2);
+  } finally {
+    await prisma.exercise.update({ where: { id: stock.id }, data: { mediaUrl: stock.mediaUrl } });
+    await prisma.exercise.update({ where: { id: other.id }, data: { mediaUrl: other.mediaUrl } });
+    await server.close();
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

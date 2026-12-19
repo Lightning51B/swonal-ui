@@ -31,6 +31,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useSwonalState } from '../hooks/useSwonalState';
+import { ExerciseVideoImport } from './ExerciseVideoImport';
 import { RoutineListControls, useRoutineSort } from './RoutineListControls';
 import { isArchived, setRoutineArchived, visibleRoutines } from '../utils/routineList';
 import {
@@ -2569,6 +2570,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                 ))}
               </select>
             </div>
+
+            <ExerciseVideoImport onImported={() => { setMediaDraftById({}); void refreshBootstrap(); }} />
 
             {mediaSaveMsg && <p className="text-xs font-bold text-emerald-400">{mediaSaveMsg}</p>}
 
