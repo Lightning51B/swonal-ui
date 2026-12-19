@@ -54,6 +54,8 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
         /** HANDLES / BAR / ROPE, or null to follow the lifter's default (then the exercise's own). */
         var accessory: String? = null,
         var autoWeight: Boolean = false,
+        val setTargets: List<com.swonal.kiosk.model.SetTarget>? = null,
+        val note: String? = null,
         val sourceSet: String? = null,
         val programLoadPct: Double? = null,
         val targetSeconds: Int? = null
@@ -125,6 +127,7 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
                             modifierPct = Units.effectiveModifierPct(item.mode, item.modifierPct),
                             accessory = Accessories.normalize(item.accessory),
                             autoWeight = item.autoWeight,
+                            setTargets = item.setTargets, note = item.note,
                             sourceSet = item.sourceSet,
                             programLoadPct = item.programLoadPct,
                             targetSeconds = item.targetSeconds
@@ -379,7 +382,7 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
             }
             card.addView(topRow)
 
-            blk.items.forEachIndexed { iIdx, item ->
+            blk.items.forEachIndexed itemLoop@ { iIdx, item ->
                 val exName = exMap[item.exerciseId]?.name ?: "Pick Exercise"
                 val itemRow = LinearLayout(requireContext()).apply {
                     orientation = LinearLayout.VERTICAL
@@ -389,6 +392,17 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
                     }
                 }
 
+                // A single reps/mode picker would silently overwrite a variable prescription.
+                if (item.setTargets != null) {
+                    itemRow.addView(makeSectionLabel("$exName · ${item.sets} sets"))
+                    item.setTargets.forEachIndexed { n, target ->
+                        val details = listOfNotNull(target.seconds?.let { "$it sec" } ?: "${target.reps ?: item.targetReps} reps",
+                            target.programLoadPct?.let { "$it%" }, target.mode, target.note)
+                        itemRow.addView(makeSectionLabel("${n+1}. " + details.joinToString(" · ")))
+                    }
+                    card.addView(itemRow)
+                    return@itemLoop
+                }
                 val nameRow = LinearLayout(requireContext()).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -717,7 +731,8 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
             val validItems = blk.items.filter { it.exerciseId.isNotBlank() }.map { item ->
                 WorkoutBlockItem(
                     exerciseId = item.exerciseId,
-                    sets = item.sets.coerceIn(1, 20),
+                    sets = item.setTargets?.size ?: item.sets.coerceIn(1, 20),
+                    setTargets = item.setTargets, note = item.note,
                     targetReps = item.targetReps.coerceIn(1, 200),
                     mode = item.mode,
                     modifierPct = Units.routineItemModifierPct(item.mode, item.modifierPct),

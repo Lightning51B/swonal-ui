@@ -309,50 +309,29 @@ object Units {
     fun flattenTemplateBlocks(blocks: List<WorkoutBlock>): List<RoutineStep> {
         val result = mutableListOf<RoutineStep>()
         blocks.forEachIndexed { bIdx, block ->
-            val maxSets = block.items.maxOfOrNull { it.sets } ?: 0
-            val interleaved = block.blockType == "SUPERSET" || block.blockType == "CIRCUIT"
-            if (interleaved) {
-                for (s in 1..maxSets) {
-                    block.items.forEachIndexed { iIdx, item ->
-                        if (s <= item.sets) {
-                            result += RoutineStep(
-                                blockIndex = bIdx,
-                                blockType = block.blockType,
-                                itemIndex = iIdx,
-                                exerciseId = item.exerciseId,
-                                setNumber = s,
-                                totalSetsInItem = item.sets,
-                                targetSeconds = item.targetSeconds, targetReps = item.targetReps,
-                                targetWeightLb = item.targetWeightLb,
-                                mode = item.mode,
-                                modifierPct = item.modifierPct,
-                                restSeconds = block.restSeconds,
-                                accessory = item.accessory,
-                                autoWeight = item.autoWeight, sourceSet = item.sourceSet, programLoadPct = item.programLoadPct
-                            )
-                        }
-                    }
+            fun append(iIdx: Int, item: WorkoutBlockItem, s: Int) {
+                val target = item.setTargets?.takeIf { it.size == item.sets }?.get(s - 1)
+                val mode = target?.mode ?: item.mode
+                result += RoutineStep(
+                    blockIndex = bIdx, blockType = block.blockType, itemIndex = iIdx,
+                    exerciseId = item.exerciseId, setNumber = s, totalSetsInItem = item.sets,
+                    targetSeconds = target?.seconds ?: item.targetSeconds.takeIf { target?.reps == null },
+                    targetReps = target?.reps ?: if (target?.seconds != null) 1 else item.targetReps,
+                    targetWeightLb = item.targetWeightLb, mode = mode,
+                    modifierPct = target?.modifierPct ?: if (mode == item.mode) item.modifierPct else dynamicModeDefaultPct(mode),
+                    restSeconds = target?.restSeconds ?: block.restSeconds,
+                    accessory = item.accessory, autoWeight = item.autoWeight,
+                    sourceSet = target?.sourceSet ?: item.sourceSet,
+                    programLoadPct = target?.programLoadPct ?: item.programLoadPct,
+                    note = target?.note ?: item.note
+                )
+            }
+            if (block.blockType == "SUPERSET" || block.blockType == "CIRCUIT") {
+                for (s in 1..(block.items.maxOfOrNull { it.sets } ?: 0)) {
+                    block.items.forEachIndexed { i, item -> if (s <= item.sets) append(i, item, s) }
                 }
             } else {
-                block.items.forEachIndexed { iIdx, item ->
-                    for (s in 1..item.sets) {
-                        result += RoutineStep(
-                            blockIndex = bIdx,
-                            blockType = block.blockType,
-                            itemIndex = iIdx,
-                            exerciseId = item.exerciseId,
-                            setNumber = s,
-                            totalSetsInItem = item.sets,
-                            targetSeconds = item.targetSeconds, targetReps = item.targetReps,
-                            targetWeightLb = item.targetWeightLb,
-                            mode = item.mode,
-                            modifierPct = item.modifierPct,
-                            restSeconds = block.restSeconds,
-                            accessory = item.accessory,
-                            autoWeight = item.autoWeight, sourceSet = item.sourceSet, programLoadPct = item.programLoadPct
-                        )
-                    }
-                }
+                block.items.forEachIndexed { i, item -> for (s in 1..item.sets) append(i, item, s) }
             }
         }
         return result

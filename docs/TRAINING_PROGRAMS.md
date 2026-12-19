@@ -84,3 +84,9 @@ Each side verifies the archive checksum before importing. Existing IDs keep thei
 `GET /api/program-library/shelf?userId=…` returns the profile's starred program IDs, 20 most recent distinct program IDs, saved filters and revision time. POST to the same endpoint with `action` set to `favorite` (id and enabled), `view` (id), `filter` (changed filters only), `reset` (all filters) or `merge` (legacy browser preferences). Clearing one filter uses an empty string. An enrolled run's favorite flag stays separate.
 
 Home Server sync and restore bundles carry optional `programShelves` records. Newer profile preferences win by `updatedAtMs` when offline edits conflict. Older peers can omit this field.
+
+## Individual set targets
+
+Enrollment stores consecutive sets of the same exercise as one routine item with an ordered `setTargets` array. Each entry can supply reps, seconds, a percentage of the lifter's working weight, a mode and modifier, rest, and a short note. The item’s `sets` count matches the array length. Older items without an array repeat their original values. The routine builder displays variable prescriptions as a read-only list.
+
+On startup the trainer can regroup an archived program workout when its original catalog is present and the saved blocks still match the old generator. This keeps the existing template ID, workout history and schedule. No replacement ZIP is needed.

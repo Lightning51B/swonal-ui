@@ -537,13 +537,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (slot == date) {
                         val done = focus.history.getOrNull(index)
                         val template = templates[ids[index]]
-                        val steps = done?.exercises ?: template?.blocks.orEmpty().flatMap { block ->
-                            block.items.map { item ->
+                        val steps = done?.exercises ?: Units.flattenTemplateBlocks(template?.blocks.orEmpty()).map { item ->
                                 val target = item.targetSeconds?.let { "$it sec" } ?: "${item.targetReps} reps"
-                                listOfNotNull(item.sourceSet,names[item.exerciseId] ?: "Unavailable",target,
+                                listOfNotNull(item.sourceSet, item.note, names[item.exerciseId] ?: "Unavailable",target,
                                     item.accessory ?: r.uiStateFlow.value.exercises.find { it.id==item.exerciseId }?.accessory,item.mode).joinToString(" · ")
                             }
-                        }
                         host.addView(makeCardHeading(if (done == null) "Workout ${index + 1}" else if(done.skipped) "Skipped" else "✓ Completed", template?.name))
                         steps.forEachIndexed { i, step -> host.addView(makeSectionLabel("${i + 1}. $step")) }
                     }
@@ -1258,7 +1256,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                                                 else -> "Swonal · ${step.swonalName}"
                                             },
                                             step.reps?.let { "$it reps" }, step.seconds?.let { "$it sec" },
-                                            if (step.warmUp == 1) "Warm-up" else null, step.modes,
+                                            if (step.warmUp == 1) "Warm-up" else null, step.modes, step.note,
+                                            step.repetition?.let { "Set $it of ${step.repetitionTotal ?: it}" },
                                             step.weightPercentage?.let { "${it.toFloat()}%" }).joinToString(" · ")
                                     }))
                                 }

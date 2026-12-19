@@ -250,6 +250,18 @@ object ExerciseFields {
 }
 
 @Serializable
+data class SetTarget(
+    val reps: Int? = null,
+    val seconds: Int? = null,
+    val programLoadPct: Double? = null,
+    val mode: String? = null,
+    val modifierPct: Int? = null,
+    val restSeconds: Int? = null,
+    val sourceSet: String? = null,
+    val note: String? = null
+)
+
+@Serializable
 data class WorkoutBlockItem(
     val exerciseId: String,
     val sets: Int = 3,
@@ -266,9 +278,11 @@ data class WorkoutBlockItem(
     /** "Auto": Swonal picks the first-time starting weight for lifters with Auto-Adjust Weights ON. */
     val autoWeight: Boolean = false,
     val targetSeconds: Int? = null,
-    /** Imported percentage of this lifter's working weight, independent of the curve modifier. */
     val sourceSet: String? = null,
-    val programLoadPct: Double? = null
+    /** Imported percentage of this lifter's working weight, independent of the curve modifier. */
+    val programLoadPct: Double? = null,
+    val setTargets: List<SetTarget>? = null,
+    val note: String? = null
 )
 
 @Serializable
@@ -311,9 +325,10 @@ data class RoutineStep(
     val accessory: String? = null,
     val autoWeight: Boolean = false,
     val targetSeconds: Int? = null,
-    /** Imported percentage of this lifter's working weight, independent of the curve modifier. */
     val sourceSet: String? = null,
-    val programLoadPct: Double? = null
+    /** Imported percentage of this lifter's working weight, independent of the curve modifier. */
+    val programLoadPct: Double? = null,
+    val note: String? = null
 ) {
     // Reduced and timed steps still load personalized weights, but don't train the saved
     // rep-goal weight or use up this exercise's First Set Only allowance.

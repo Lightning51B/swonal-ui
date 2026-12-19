@@ -55,6 +55,8 @@ For an executable data example, apply [the schedule fixture](../packages/catalog
 
 Use consecutive `workout_sets.position` values starting at 1. Each work row represents a single executable step. Supply the source movement ID, block number, repetition index and total, and `prescription_json` (use `{}` if empty). Do not rely on the total to generate additional sets.
 
+Version 3 packages stay compatible. To supply a cue for a set, store e.g. `{"note":"Pause briefly"}` in that row’s `prescription_json` (up to 500 characters). Keep rest rows in order. Enrollment groups consecutive sets of one exercise within a block, side, round and warm-up or working phase. A rest between two such sets belongs to the preceding target. The trainer and server preserve the original execution order and leave edited routines alone.
+
 - Provide reps (1–500) or a timed interval (1–3,600 seconds). For separate sides, write left and right steps with per-side reps, then rest. For alternating reps, use a single step with the combined count.
 - For rest, create a movement named `Rest` with a null key and method `rest`. Place its interval (1–600 seconds) after the work it follows.
 - Omit `set_modes` rows for standard resistance. V1 supports one curve (`eccentric`, `chains` or `flex`) and one assist (`spotter` or `burnout`). The importer maps `dropSet` to Burnout. Do not request conflicting modes or V2 hardware.

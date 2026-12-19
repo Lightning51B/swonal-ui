@@ -99,6 +99,27 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun consecutiveSetsRetainTargetsAndBoundaries() {
+        val ex = Exercise("x", "Press", "Chest", accessory = "BAR")
+        val first = LibrarySet(1,1,"Press",12,null,null,null,60.0,0,"press","name",ex.id,ex.name)
+        val rows = listOf(first, first.copy(position=2, matchMethod="rest", reps=null, seconds=40),
+            first.copy(position=3, reps=8, weightPercentage=100.0, modes="eccentric", note="Pause"),
+            first.copy(position=4, side="left"), first.copy(position=5, side="right"),
+            first.copy(position=6, warmUp=1), first.copy(position=7, warmUp=1, sourceRound=2))
+        val blocks = libraryBlocks(rows, mapOf("x" to ex))
+        assertEquals(listOf(2,1,1,1,1), blocks.flatMap { it.items }.map { it.sets })
+        val steps = Units.flattenTemplateBlocks(blocks)
+        assertEquals(listOf(1,2,1,1,1,1), steps.map { it.setNumber })
+        assertEquals(40, steps.first().restSeconds)
+        assertEquals(2, steps[1].totalSetsInItem)
+        assertEquals("Pause", steps[1].note)
+        assertEquals("eccentric", steps[1].mode)
+        assertEquals(8, steps[1].targetReps)
+        assertEquals(100.0, steps[1].programLoadPct)
+        assertEquals(0, steps[1].restSeconds)
+    }
+
+    @Test
     fun timedIntervalsAndRestStayInOrder() {
         val ex = Exercise("x", "Press", "Chest", accessory = "BAR")
         val step = LibrarySet(1,1,"Press",8,null,null,"chains",90.0,0,"press","name",ex.id,ex.name)

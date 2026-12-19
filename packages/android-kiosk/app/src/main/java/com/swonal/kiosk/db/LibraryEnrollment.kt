@@ -4,6 +4,7 @@ import com.swonal.kiosk.model.Accessories
 import com.swonal.kiosk.model.Exercise
 import com.swonal.kiosk.model.ModeCombos
 import com.swonal.kiosk.model.Units
+import com.swonal.kiosk.model.SetTarget
 import com.swonal.kiosk.model.SwonalJson
 import com.swonal.kiosk.model.WorkoutBlock
 import com.swonal.kiosk.model.WorkoutBlockItem
@@ -39,10 +40,14 @@ private fun List<WorkoutBlock>.splitTrailingRests() = flatMap { block ->
 internal fun libraryBlocks(rows: List<LibrarySet>, exercises: Map<String, Exercise>): List<WorkoutBlock> =
     groupedLibraryBlocks(rows, exercises).splitTrailingRests()
 
-private fun groupedLibraryBlocks(rows: List<LibrarySet>, exercises: Map<String, Exercise>): List<WorkoutBlock> {
+private fun WorkoutBlockItem.target(rest: Int? = null) = SetTarget(
+    targetReps, targetSeconds, programLoadPct, mode, modifierPct, rest, sourceSet, note
+)
+
+private fun groupedLibraryBlocks(rows: List<LibrarySet>, exercises: Map<String, Exercise>, compact: Boolean = true): List<WorkoutBlock> {
     require(rows.isNotEmpty()) { "Workout sets are unavailable." }
     val blocks = mutableListOf<WorkoutBlock>()
-    var group: Int? = null
+    var previous: LibrarySet? = null
     for ((i, row) in rows.withIndex()) {
         require(row.position == i + 1) { "Incomplete workout." }
         if (row.matchMethod == "rest") {
@@ -67,15 +72,28 @@ private fun groupedLibraryBlocks(rows: List<LibrarySet>, exercises: Map<String, 
                 row.repetition?.let { "Set $it/${row.repetitionTotal ?: it}" },
                 "Practice".takeIf { row.practice==1 },
                 "Drop Set (V1 Burnout)".takeIf { row.modes?.contains("dropSet")==true }).joinToString(" · ").ifEmpty { null },
-            autoWeight = cable, programLoadPct = percent.takeIf { cable },
+            note = row.note, autoWeight = cable, programLoadPct = percent.takeIf { cable },
             targetWeightLb = Units.MIN_WEIGHT_LB, accessory = Accessories.normalize(ex.accessory)
         )
         val type = if (row.warmUp == 1) "WARMUP" else "STRAIGHT_SET"
         val last = blocks.lastOrNull()
-        if (last != null && last.restSeconds == 0 && group == row.block && last.blockType == type) {
+        val prior = last?.items?.lastOrNull()
+        val sameBlock = previous?.block == row.block && last?.blockType == type
+        // The break belongs to the preceding set, even when it separates two different loads.
+        if (compact && sameBlock && prior != null && prior.exerciseId == ex.id &&
+            previous?.side == row.side && previous?.sourceRound == row.sourceRound &&
+            previous?.movement == row.movement && prior.sets < 100 &&
+            (prior.targetSeconds == null) == (row.seconds == null)) {
+            val targets = prior.setTargets.orEmpty().toMutableList()
+            if (targets.isEmpty()) targets.add(prior.target(last.restSeconds))
+            else targets[targets.lastIndex] = targets.last().copy(restSeconds = last.restSeconds)
+            targets.add(item.target())
+            val merged = prior.copy(sets = targets.size, setTargets = targets, note = null)
+            blocks[blocks.lastIndex] = last.copy(restSeconds = 0, items = last.items.dropLast(1) + merged)
+        } else if (last != null && last.restSeconds == 0 && sameBlock) {
             blocks[blocks.lastIndex] = last.copy(items = last.items + item)
         } else blocks.add(WorkoutBlock(type, 0, listOf(item)))
-        group = row.block
+        previous = row
     }
     require(blocks.isNotEmpty())
     return blocks
@@ -128,7 +146,7 @@ internal suspend fun SwonalDatabase.upgradeLibrarySlots(templates: List<com.swon
     val candidates = templates.filter { t ->
         t.archivedAt != null && t.name.startsWith("W") && t.blocks.isNotEmpty() &&
             (t.blocks.any { it.restSeconds > 0 && it.items.size > 1 } ||
-                t.blocks.all { b -> b.items.all { it.sourceSet == null && it.targetWeightLb == 5.0 } })
+                t.blocks.all { b -> b.items.all { it.setTargets == null && it.targetWeightLb == 5.0 } })
     }.associateBy { it.id }
     if (candidates.isEmpty()) return
     try {
@@ -144,13 +162,14 @@ internal suspend fun SwonalDatabase.upgradeLibrarySlots(templates: List<com.swon
                 val id = UUID.nameUUIDFromBytes("${plan.id}:${day.number}".toByteArray()).toString()
                 val old = candidates[id] ?: continue
                 if (id !in slots || old.userId != plan.userId) continue
-                val grouped = groupedLibraryBlocks(programLibrary.sets(day.workoutId, exercises), byId)
-                val blocks = grouped.splitTrailingRests()
+                val rows = programLibrary.sets(day.workoutId, exercises)
+                val blocks = libraryBlocks(rows, byId)
+                val grouped = groupedLibraryBlocks(rows, byId, compact = false)
                 if (old.blocks == blocks) continue
                 val legacy = grouped.map { b -> b.copy(items = b.items.map {
                     it.copy(sourceSet=null,autoWeight = false, programLoadPct = null, mode = "standard", modifierPct = 0)
                 }) }
-                if (old.blocks != grouped && old.blocks != legacy && old.blocks != grouped.map { b -> b.copy(items=b.items.map { it.copy(sourceSet=null) }) }) continue
+                if (old.blocks != grouped.splitTrailingRests() && old.blocks != grouped && old.blocks != legacy && old.blocks != grouped.map { b -> b.copy(items=b.items.map { it.copy(sourceSet=null) }) }) continue
                 withTx { c ->
                     c.prepare("""
                         UPDATE workout_templates SET blocks_json=?, updated_at=?, updated_at_ms=?, dirty_sync=1

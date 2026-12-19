@@ -26,7 +26,7 @@ data class LibraryDay(
 data class LibrarySet(
     val position: Int, val block: Int?, val movement: String, val reps: Int?, val seconds: Int?,
     val side: String?, val modes: String?, val weightPercentage: Double?, val warmUp: Int?,
-    val catalogKey: String?, val matchMethod: String?, val exerciseId: String?, val swonalName: String?, val sourceRound: Int? = null, val repetition: Int? = null, val repetitionTotal: Int? = null, val practice: Int? = null
+    val catalogKey: String?, val matchMethod: String?, val exerciseId: String?, val swonalName: String?, val sourceRound: Int? = null, val repetition: Int? = null, val repetitionTotal: Int? = null, val practice: Int? = null, val note: String? = null
 )
 
 /** Optional, user-provided catalog beside the workout database. Source IDs never drive a routine. */
@@ -80,9 +80,11 @@ class ProgramLibrary(internal val file: File?) {
                 if (version != 3) return@withContext emptyList()
                 val query = if (sql.contains("/*rounds*/") &&
                     c.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workout_sets'").useStmt { it.step() })
-                    sql.replace("/*rounds*/",", w.round,w.repetition,w.repetition_total,w.practice")
+                    sql.replace("/*rounds*/",", w.round,w.repetition,w.repetition_total,w.practice, " +
+                        "CASE WHEN json_valid(w.prescription_json) THEN CASE WHEN json_type(w.prescription_json,'$.note')='text' " +
+                        "THEN substr(json_extract(w.prescription_json,'$.note'),1,500) END END")
                         .replace("/*join*/","JOIN workout_sets w ON w.workout_id=d.workoutId AND w.position=d.position")
-                else sql.replace("/*rounds*/",", NULL,NULL,NULL,NULL")
+                else sql.replace("/*rounds*/",", NULL,NULL,NULL,NULL,NULL")
                 c.prepare(query).useStmt { s ->
                     if (id != null) s.bindText(1, id)
                     buildList { while (s.step()) add(row(s)) }
@@ -103,7 +105,7 @@ class ProgramLibrary(internal val file: File?) {
             val key = text(9)
             val exercise = key?.let { local[it]?.singleOrNull() }
             LibrarySet(s.getInt(0), number(1), s.getText(2), number(3), number(4), text(5), text(6),
-                if (s.isNull(7)) null else s.getDouble(7), number(8), key, text(10), exercise?.id, exercise?.name,number(11),number(12),number(13),number(14))
+                if (s.isNull(7)) null else s.getDouble(7), number(8), key, text(10), exercise?.id, exercise?.name,number(11),number(12),number(13),number(14),text(15))
         }
     }
 
