@@ -118,8 +118,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityKioskBinding
     private val programStrip by lazy { ProgramStrip(binding.programStrip, app.repository, { currentPalette },
-        open = { id, date -> showProgram(id, date) },
-        choose = { showProgram(null, null, browse = true) }) }
+        open = ::showProgram) }
     private lateinit var app: SwonalApp
 
     private var currentPalette: SwonalPalette = SwonalThemeTokens.resolve("dark", "#00F0FF")
@@ -2808,13 +2807,12 @@ class MainActivity : AppCompatActivity() {
         binding.btnCalendar.setTextColor(currentPalette.textPrimary)
     }
 
-    private fun showProgram(planId: String?, date: Long?, browse: Boolean = false) {
+    private fun showProgram(planId: String?, date: Long?) {
         val r = app.repository
         if (r.isWeightCurrentlyEngaged() || r.uiStateFlow.value.authRequired) return
         showDialogOnce("library") { WorkoutLibraryDialog().apply {
             arguments = android.os.Bundle().apply {
                 putBoolean("calendar", true)
-                putBoolean("browsePrograms", browse)
                 putString("planId", planId)
                 if (date != null) putLong("date", date)
             }

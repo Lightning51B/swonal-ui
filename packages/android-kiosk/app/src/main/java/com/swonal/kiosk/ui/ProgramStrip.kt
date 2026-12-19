@@ -27,8 +27,7 @@ internal class ProgramStrip(
     private val host: LinearLayout,
     private val repo: SwonalRepository,
     private val palette: () -> SwonalPalette,
-    private val open: (String, Long?) -> Unit,
-    private val choose: () -> Unit
+    private val open: (String, Long?) -> Unit
 ) {
     private val context = host.context
     private val scale = context.resources.displayMetrics.density
@@ -37,7 +36,7 @@ internal class ProgramStrip(
     fun invalidate() { refresh.value++ }
 
     private data class State(val user: String?, val active: Boolean, val theme: String, val accent: String)
-    private data class Model(val state: State, val plan: TrainingProgram? = null, val minutes: Int? = null,
+    private data class Model(val state: State, val plan: TrainingProgram, val minutes: Int? = null,
                              val dates: List<Long> = emptyList(), val today: Long = 0L)
     private var current: Model? = null
     private var deferred: Model? = null
@@ -77,7 +76,7 @@ internal class ProgramStrip(
         val user = state.user ?: return null
         val db = repo.localEngine.db
         val plan = db.listPrograms(user).firstOrNull { it.nextActiveTemplateId() != null }
-            ?: return if (state.active) null else Model(state)
+            ?: return null
         val now = System.currentTimeMillis()
         val today = localDay(now)
         val minutes = if (state.active) null else try {
@@ -107,19 +106,6 @@ internal class ProgramStrip(
     private fun draw(m: Model) {
         val p = palette()
         val plan = m.plan
-        if (plan == null) {
-            host.addView(TextView(context).apply {
-                text = context.getString(R.string.choose_program)
-                textSize = 18f
-                gravity = Gravity.CENTER
-                typeface = SwonalFonts.interExtraBold(context)
-                background = p.accentPillDrawable(scale)
-                setTextColor(p.accentTextColor)
-                isFocusable = true
-                setOnClickListener { if (ready(m)) choose() }
-            }, LinearLayout.LayoutParams(-1, dp(54)))
-            return
-        }
         if (m.state.active) {
             val week = plan.weeks.runningFold(0) { n, w -> n + w.size }.indexOfFirst { it > plan.completed }
             host.addView(TextView(context).apply {
@@ -140,7 +126,6 @@ internal class ProgramStrip(
         host.addView(ProgramWeekView(context, p, plan, m.dates, m.today, templates,
             ui.exercises.associate { it.id to it.muscleGroup }, minutes = m.minutes,
             openProgram = { if (ready(m)) open(plan.id, null) },
-            changeProgram = { if (ready(m)) choose() },
             startWorkout = {
                 val live = repo.uiStateFlow.value
                 if (ready(m) && live.sessionState.activeSessionId == null && live.routineSteps.isEmpty()) {
