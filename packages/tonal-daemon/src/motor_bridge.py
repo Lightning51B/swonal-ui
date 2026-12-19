@@ -2008,6 +2008,9 @@ class MotorBridge:
         # only that confirmation clears weight_enabled, not a WEIGHT OFF sent past the lock.
         self._held_press_confirming = False
         self._switch_confirming_ctrl: Any = None
+        # Meanwhile, True while that switch's FAULT is only provisional (it began outside FAULT),
+        # as _held_press_fault_provisional below.
+        self._switch_fault_provisional = False
         # Meanwhile, True while that press's FAULT is only provisional (it began outside FAULT):
         # the telemetry-loop fail-safe's own FAULT then still counts as a fault event (see
         # _telemetry_loop_failsafe()).
@@ -4241,16 +4244,16 @@ class MotorBridge:
             # _cmd_lock too.
             if self.state == "FAULT":
                 raise RuntimeError("Cannot enable resistance: Motor controller in FAULT state")
+            # A mode switch's hold can begin while that write runs (it doesn't need _cmd_lock to
+            # begin): check it again, so an enable that passed the first check isn't sent into a
+            # switch.
+            self._check_engage_block()
             if self._profile_echo.state == PROFILE_ECHO_MISMATCH:
                 # Report only (see _ProfileEchoTracker): the engage goes ahead.
                 logger.warning(
                     "Engaging while the motor board's last profile echo (0x1023) does not match "
                     "the profile sent (see /health profile_echo)"
                 )
-            # A mode switch's hold can begin while that write runs (it doesn't need _cmd_lock to
-            # begin): check it again, so an enable that passed the first check isn't sent into a
-            # switch.
-            self._check_engage_block()
             try:
                 if hasattr(self._controller, "enable_resistance") and callable(
                     self._controller.enable_resistance
@@ -5576,7 +5579,10 @@ class MotorBridge:
         Returns True once the board confirmed it, or at once when there is no board link to ask
         (mock mode, or the port is released for Stock). Returns False if it didn't confirm in
         time, with the bridge in FAULT and weight_enabled True ("possibly on"); the caller decides
-        what to do (a switch to Custom then disengages again in its bring-up). A failed disengage
+        what to do (a switch to Custom then disengages again in its bring-up). The same if a
+        telemetry-loop fail-safe FAULT, or a newer disengage write the board hasn't confirmed,
+        comes before the commit. Until the commit, a WEIGHT OFF meanwhile still goes out but
+        leaves weight_enabled True (only this confirmation clears it). A failed disengage
         raises, as disable_resistance() does (weight_enabled stays True, state FAULT).
         ``timeout`` is ignored (kept for callers): the reconnect's deadline,
         LINK_DISENGAGE_CONFIRM_SEC, applies.
@@ -5587,53 +5593,77 @@ class MotorBridge:
                 await self._disable_resistance_unlocked()
                 return True
             was_fault = self.state == "FAULT"
+            fault_events_before_write = self._fault_events
             await self._disable_resistance_unlocked(hold_on=True)
+            if self._fault_events != fault_events_before_write:
+                # A FAULT that began while the write ran (the telemetry-loop fail-safe enters it
+                # without _cmd_lock) is not this switch's: kept, as if the switch began in FAULT.
+                was_fault = True
             self.state = "FAULT"
             self.weight_enabled = True
-            self._switch_confirming_ctrl = ctrl
             fault_events = self._fault_events
             tap = self._latch_tap_for(ctrl)
             # Only samples received after the write say anything about it.
             after_write = _rx_mark(ctrl)
             if tap is not None:
                 tap.start()
+            # Set last (no await since the write), so nothing above that raises can leave them
+            # set without the finally below that clears them.
+            # Until the commit below (lock reacquisition included): a WEIGHT OFF meanwhile, even
+            # one queued for the lock ahead of the commit, leaves weight_enabled to it.
+            self._switch_confirming_ctrl = ctrl
+            # A FAULT begun here is provisional: the telemetry-loop fail-safe's own still counts
+            # as a fault event (see _telemetry_loop_failsafe()).
+            self._switch_fault_provisional = not was_fault
         try:
-            await self._wait_for_board_resistance_off(ctrl, after_write, tap)
+            try:
+                await self._wait_for_board_resistance_off(ctrl, after_write, tap)
+            except RuntimeError:
+                # The write returned but the board didn't confirm: don't report the weight off. As
+                # in a bring-up that can't confirm it, FAULT with the weight counted as possibly on,
+                # so /health and the uncommanded-engage guard don't take it for idle while the
+                # switch runs (the guard keeps retrying the disengage); the switch's bring-up
+                # disengages again.
+                logger.critical(
+                    "Mode switch: the board did not confirm resistance off after the disengage; "
+                    "FAULT with the weight counted as possibly on until the board confirms it off "
+                    "(Switch to Custom re-checks it)."
+                )
+                if self._controller is ctrl:
+                    self.state = "FAULT"
+                    self.weight_enabled = True
+                return False
+            finally:
+                if tap is not None:
+                    tap.stop()
+            async with self._cmd_lock:
+                # Not while the link is declared lost (the telemetry loop, or a handler's serial
+                # error, does that without _cmd_lock): the reconnect owns it now, and disengages
+                # first.
+                if (
+                    self._controller is ctrl
+                    and not self._link_lost
+                    and self._fault_events == fault_events
+                    and self._latest_disengage_write_confirmed()
+                ):
+                    self.weight_enabled = False
+                    if not was_fault and self.state not in ("STOCK_MODE", "DISCONNECTED"):
+                        self.state = "IDLE_WEIGHT_OFF"
+                    return True
+                if self._controller is ctrl:
+                    self.state = "FAULT"
+                    self.weight_enabled = True
+                return False
         except asyncio.CancelledError:
+            # Also while it waits to reacquire the lock for the commit.
             if self._controller is ctrl:
                 self.state = "FAULT"
                 self.weight_enabled = True
             raise
-        except RuntimeError:
-            # The write returned but the board didn't confirm: don't report the weight off. As in a
-            # bring-up that can't confirm it, FAULT with the weight counted as possibly on, so
-            # /health and the uncommanded-engage guard don't take it for idle while the switch runs
-            # (the guard keeps retrying the disengage); the switch's bring-up disengages again.
-            logger.critical(
-                "Mode switch: the board did not confirm resistance off after the disengage; "
-                "FAULT with the weight counted as possibly on until the board confirms it off "
-                "(Switch to Custom re-checks it)."
-            )
-            if self._controller is ctrl:
-                self.state = "FAULT"
-                self.weight_enabled = True
-            return False
         finally:
             if self._switch_confirming_ctrl is ctrl:
                 self._switch_confirming_ctrl = None
-            if tap is not None:
-                tap.stop()
-        async with self._cmd_lock:
-            if (
-                self._controller is ctrl
-                and self._fault_events == fault_events
-                and self._latest_disengage_write_confirmed()
-            ):
-                self.weight_enabled = False
-                if not was_fault and self.state not in ("STOCK_MODE", "DISCONNECTED"):
-                    self.state = "IDLE_WEIGHT_OFF"
-                return True
-            return False
+                self._switch_fault_provisional = False
 
     async def set_expected_accessory(
         self, accessory: Optional[str], owner: Optional[str] = None
@@ -6943,6 +6973,13 @@ class MotorBridge:
             # closes the WEIGHT OFF bypass before the press commits), or not be sent on this
             # tick. As above, not a retry.
             self._held_press_fault_provisional = False
+            self._fault_events += 1
+            self._loop_fault_disengage_at = None
+        elif self._switch_fault_provisional and self._switch_confirming_ctrl is self._controller:
+            # The same for a mode switch's provisional FAULT (disengage_and_confirm()): counted
+            # here whether or not this tick dispatches a stop (the retry interval or a stop in
+            # flight may hold it back), so the switch doesn't clear the fail-safe's FAULT.
+            self._switch_fault_provisional = False
             self._fault_events += 1
             self._loop_fault_disengage_at = None
         if self._bring_up_active and self._bring_up_sends_disengage:
