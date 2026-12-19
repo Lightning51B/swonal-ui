@@ -4,6 +4,7 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import com.swonal.kiosk.model.SwonalJson
+import com.swonal.kiosk.util.CryptoCompat
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
@@ -16,6 +17,7 @@ import kotlinx.serialization.encodeToString
 
 @Serializable
 internal data class ProgramImport(
+    val demoUpgrades: Map<String, DemoUpgrade>,
     val programKeys: Set<String>, val schema: List<String>, val merge: List<String>,
     val validate: String, val keys: String, val workouts: String, val animationKeys: String
 ) {
@@ -47,7 +49,7 @@ private fun SQLiteConnection.validatePackage() {
     }
 }
 
-internal suspend fun SwonalDatabase.addProgramMovements(entries: List<CatalogExercise>, dirty: Boolean, animation: (String) -> String? = { null }, publish: () -> Unit = {}): Int {
+internal suspend fun SwonalDatabase.addProgramMovements(entries: List<CatalogExercise>, dirty: Boolean, animation: (String, String?) -> String? = { _, _ -> null }, publish: () -> Unit = {}): Int {
     if (entries.isEmpty()) {
         publish()
         return 0
@@ -105,6 +107,19 @@ private fun unpackCatalog(archive: File, output: File, clips: MutableMap<String,
             }
         }
         require(database)
+    }
+}
+
+@Serializable
+internal data class DemoUpgrade(val legacy: String, val approved: String) {
+    fun matches(key: String, url: String, dir: File, clip: File): Boolean {
+        if (url != "/media/swonal-form-20261213/$key.mp4") return false
+        val old = File(dir, "swonal-form-20261213/$key.mp4")
+        val destination = File(dir, "program-$key.mp4")
+        fun matchesFile(file: File, expected: String) = file.isFile && file.length() in 32..MAX_CLIP &&
+            CryptoCompat.sha256Hex(file.readBytes()) == expected
+        return matchesFile(old, legacy) && matchesFile(clip, approved) &&
+            (!destination.exists() || matchesFile(destination, approved))
     }
 }
 
@@ -172,9 +187,12 @@ internal suspend fun SwonalDatabase.importPrograms(
         val entries = ProgramLibrary(dest).movementEntries(programLibrary.definitions)
         require(authorized())
         // Roll back movement inserts if the kiosk locks or publication fails.
-        fun installClip(key: String): String? {
+        fun installClip(key: String, protectedUrl: String?): String? {
             val clip = clips[key] ?: return null
             val dir = requireNotNull(programLibrary.mediaDir)
+            if (protectedUrl != null &&
+                ProgramImport.rules.demoUpgrades[key]?.matches(key, protectedUrl, dir, clip) != true
+            ) return null
             dir.mkdirs()
             val file = File(dir, "program-$key.mp4")
             if (!file.exists()) {

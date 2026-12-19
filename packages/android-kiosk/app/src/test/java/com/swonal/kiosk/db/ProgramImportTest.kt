@@ -20,6 +20,33 @@ import org.junit.jupiter.api.Test
 
 class ProgramImportTest {
     @Test
+    fun onlyVerifiedDemosCanUpgradeLegacyFiles() {
+        val dir = Files.createTempDirectory("demo-upgrade").toFile()
+        try {
+            val old = File(dir, "swonal-form-20261213/bench-press.mp4")
+            old.parentFile!!.mkdirs()
+            old.writeBytes(ByteArray(64) { 1 })
+            val clip = File(dir, "candidate.mp4")
+            clip.writeBytes(ByteArray(64) { 2 })
+            val pair = DemoUpgrade(CryptoCompat.sha256Hex(old.readBytes()), CryptoCompat.sha256Hex(clip.readBytes()))
+            val url = "/media/swonal-form-20261213/bench-press.mp4"
+            assertTrue(pair.matches("bench-press", url, dir, clip))
+            assertFalse(pair.matches("bench-press", "/media/own.mp4", dir, clip))
+            assertFalse(pair.matches("bench-press", url, dir, old))
+            assertFalse(ProgramImport.rules.demoUpgrades.getValue("bench-press").matches("bench-press", url, dir, clip))
+            val dest = File(dir, "program-bench-press.mp4")
+            old.copyTo(dest)
+            assertFalse(pair.matches("bench-press", url, dir, clip))
+            clip.copyTo(dest, overwrite = true)
+            assertTrue(pair.matches("bench-press", url, dir, clip))
+            clip.copyTo(old, overwrite = true)
+            assertFalse(pair.matches("bench-press", url, dir, clip))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun newMovementsAreExecutableAndRequireCompatibleCableSetup() = runBlocking {
         val root = Files.createTempDirectory("new-movements").toFile()
         val db = SwonalDatabase(File(root, "personal.db").path)
