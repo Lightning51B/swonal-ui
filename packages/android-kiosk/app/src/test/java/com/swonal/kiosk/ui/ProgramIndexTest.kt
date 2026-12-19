@@ -1,5 +1,8 @@
 package com.swonal.kiosk.ui
 
+import com.swonal.kiosk.db.LibraryProgram
+import com.swonal.kiosk.ui.dialogs.ProgramCriteria
+import com.swonal.kiosk.ui.dialogs.ProgramSearch
 import com.swonal.kiosk.ui.dialogs.programInitialOf
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -12,5 +15,30 @@ class ProgramIndexTest {
         assertEquals(listOf(names[0], names[4], names[5]), groups["#"])
         assertEquals(names.slice(1..2), groups["B"])
         assertEquals(listOf("Élan"), groups["É"])
+    }
+
+    private val example = LibraryProgram("sample", "Power", "Beginner", "", 4, 3, 12, null,
+        "Strength", "Build Muscle,Improve Fitness", 1800, "Handles,Rope", "UPPER BODY,CORE")
+
+    @Test
+    fun largeLibrarySearchPrioritizesTitlesAndMatchesMovementsAndGoalsAcrossFields() {
+        val plans = List(1500) { example.copy(id = it.toString(), name = "Power Build $it") } + example
+        val search = ProgramSearch(plans, mapOf("1208" to "Single-Arm Deadlift"))
+        assertEquals(1501, search.find("").size)
+        assertEquals(example, search.find("power").first())
+        assertEquals("1208", search.find("deadlift BEGINNER single arm muscle").single().id)
+        assertEquals(0, search.find("deadlift advanced").size)
+        assertEquals("1208", search.find("build 1208").single().id)
+    }
+
+    @Test
+    fun filtersCombineAndRejectMissingDurationsAndExcludedEquipment() {
+        val criteria = ProgramCriteria(arrayOf("Beginner", "4 wk", "3/wk", "Strength", "Improve Fitness",
+            "30 min", "Core", "No bar"))
+        val plans = listOf(example, example.copy(maxSeconds = null), example.copy(maxSeconds = 1801),
+            example.copy(equipment = "Handles,StraightBar"), example.copy(regions = "LOWER BODY"),
+            example.copy(workoutsPerWeek = 2), example.copy(weeks = 14), example.copy(level = "Advanced"))
+        assertEquals(listOf(example), plans.filter(criteria::matches))
+        assertEquals(plans, plans.filter(ProgramCriteria(Array(8) { "" })::matches))
     }
 }

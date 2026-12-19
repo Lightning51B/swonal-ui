@@ -107,6 +107,16 @@ class ProgramLibrary(internal val file: File?) {
         }
     }
 
+    internal suspend fun programMovements() = read("""
+        SELECT d.program_id, group_concat(DISTINCT coalesce(x.swonal_name, m.name))
+        FROM program_workouts d
+        JOIN workout_sets s ON s.workout_id = d.workout_id
+        JOIN movements m ON m.id = s.movement_id
+        JOIN movement_matches x ON x.movement_id = m.id
+        WHERE x.method <> 'rest'
+        GROUP BY d.program_id
+    """.trimIndent(), null) { it.getText(0) to it.getText(1) }.toMap()
+
     suspend fun list() = read("""
         SELECT id,name,level,description,weeks,workoutsPerWeek,workouts,coaches,trainingType,goals,maxSeconds,equipment,regions
         FROM program_summary ORDER BY name COLLATE NOCASE

@@ -4,7 +4,9 @@ A program belongs to one lifter. Each training day points to a saved routine, in
 
 ## Start from the library
 
-On the trainer, open **Programs → Choose a Program**. Tap **A–Z** to narrow the results by first letter, or **#** for titles starting with a number or symbol. Use **All** in the index to remove the letter filter. Tap the page counter to jump directly to any page of ten results. **Back to library** returns to your previous position. Browsing keeps your current program active. Starting another program pauses the previous one. Use **My Programs** to review or resume saved programs.
+Open **Programs → Choose a Program** on the trainer. Search and filters stay above the scrolling list. The eight filters are saved on this trainer for the selected profile. **Reset** clears them, the search, the selected shelf and the title initial.
+
+Search by title, goal or exercise name. Words can appear in any order. For example, **beginner deadlift** finds beginner plans with deadlifts. Exact titles appear first on the All shelf. Tap **A–Z** to narrow by initial or **#** for titles beginning with a number or symbol. **Jump to result** moves directly to a numbered row in groups of ten. **Back to library** restores your scroll position. Browsing keeps your current program active. Starting another program pauses the previous one. Use **My Programs** to review or resume saved programs.
 
 The trainer shows the active unfinished program under the active profile. Select a week, swipe, or use the arrows. Day 1 starts on the enrollment date. Later weeks can appear if workouts move past the original schedule. Tap the week counter to return to today. Select a day and choose **View workout** to see logged exercises or preview a routine. Tap the program title to open the full calendar. **Start workout** launches the next unfinished workout. The calendar collapses during a session. The calendar stays hidden when there is no active program.
 
