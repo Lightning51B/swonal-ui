@@ -243,6 +243,7 @@ class ServerPathLoadHoldTest {
             seedCatalogJson = SEED,
             secretCipherOverride = PlaintextTestCipher
         )
+        repo.useLegacyWeightRangeForTest()
         cleanup += { tempDir.deleteRecursively() }
         cleanup += { scope.cancel() }
         cleanup += { runCatching { repo.stop() } }
@@ -313,6 +314,7 @@ class ServerPathLoadHoldTest {
             seedCatalogJson = SEED,
             secretCipherOverride = PlaintextTestCipher
         )
+        repo.useLegacyWeightRangeForTest()
         cleanup += { tempDir.deleteRecursively() }
         cleanup += { scope.cancel() }
         cleanup += { runCatching { repo.stop() } }
@@ -450,6 +452,7 @@ class ServerPathLoadHoldTest {
             seedCatalogJson = SEED,
             secretCipherOverride = PlaintextTestCipher
         )
+        repo.useLegacyWeightRangeForTest()
         cleanup += { tempDir.deleteRecursively() }
         cleanup += { scope.cancel() }
         cleanup += { runCatching { repo.stop() } }
@@ -551,6 +554,7 @@ class ServerPathLoadHoldTest {
             seedCatalogJson = SEED,
             secretCipherOverride = PlaintextTestCipher
         )
+        repo.useLegacyWeightRangeForTest()
         cleanup += { tempDir.deleteRecursively() }
         cleanup += { scope.cancel() }
         cleanup += { runCatching { repo.stop() } }
@@ -626,6 +630,7 @@ class ServerPathLoadHoldTest {
             seedCatalogJson = SEED,
             secretCipherOverride = PlaintextTestCipher
         )
+        repo.useLegacyWeightRangeForTest()
         cleanup += { tempDir.deleteRecursively() }
         cleanup += { scope.cancel() }
         cleanup += { runCatching { repo.stop() } }
@@ -705,6 +710,7 @@ class ServerPathLoadHoldTest {
             seedCatalogJson = SEED,
             secretCipherOverride = PlaintextTestCipher
         )
+        repo.useLegacyWeightRangeForTest()
         cleanup += { tempDir.deleteRecursively() }
         cleanup += { scope.cancel() }
         cleanup += { runCatching { repo.stop() } }
@@ -783,6 +789,7 @@ class ServerPathLoadHoldTest {
             seedCatalogJson = SEED,
             secretCipherOverride = PlaintextTestCipher
         )
+        repo.useLegacyWeightRangeForTest()
         cleanup += { tempDir.deleteRecursively() }
         cleanup += { scope.cancel() }
         cleanup += { runCatching { repo.stop() } }
@@ -857,6 +864,7 @@ class ServerPathLoadHoldTest {
             seedCatalogJson = SEED,
             secretCipherOverride = PlaintextTestCipher
         )
+        repo.useLegacyWeightRangeForTest()
         cleanup += { tempDir.deleteRecursively() }
         cleanup += { scope.cancel() }
         cleanup += { runCatching { repo.stop() } }
@@ -1003,6 +1011,7 @@ class ServerPathLoadHoldTest {
             seedCatalogJson = SEED,
             secretCipherOverride = PlaintextTestCipher
         )
+        repo.useLegacyWeightRangeForTest()
         cleanup += { tempDir.deleteRecursively() }
         cleanup += { scope.cancel() }
         cleanup += { runCatching { repo.stop() } }

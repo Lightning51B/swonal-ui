@@ -75,12 +75,12 @@ import { acceptedPositions, armsMatchExercise, formatArmTarget } from '../utils/
 import {
   formatDisplayWeight,
   getContrastTextColor,
-  KG_TO_LB,
   liveModifierPctStep,
   lowerRoutineModifierPct,
   raiseRoutineModifierPct,
   routineModifierPctForModeChange,
   routineModifierPctShown,
+  routineStepWeightLb,
   stepDisplayWeight,
 } from '../utils/units';
 import {
@@ -211,7 +211,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     setWeightEnabled,
     setWeightMode,
     tapModePill,
-    setDaemonCompositeModes,
+    applyDaemonHealth,
     switchUser,
     updateUserPreferences,
     togglePartnerMode,
@@ -514,14 +514,15 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
           if (d && (d.mock_mode !== undefined || d.mock !== undefined)) {
             setIsMockMode(Boolean(d.mock_mode ?? d.mock));
           }
-          setDaemonCompositeModes(d?.composite_modes === true);
+          // The weight top per cable and composite_modes (useSwonalState).
+          applyDaemonHealth(d);
         })
         .catch(() => {});
     };
     checkHealth();
     const interval = setInterval(checkHealth, 5000);
     return () => clearInterval(interval);
-  }, [setDaemonCompositeModes]);
+  }, [applyDaemonHealth]);
 
   const beginHoldEngage = () => {
     if (telemetry.weight_enabled) return;
@@ -1260,10 +1261,8 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     const val = Number(draft.text);
     // Empty or not a number: change nothing (an AUTO step stays AUTO)
     if (draft.text.trim() === '' || !Number.isFinite(val)) return;
-    const lb =
-      draft.unit === 'KG'
-        ? Math.min(200, Math.max(5, Math.round(val * KG_TO_LB * 2) / 2))
-        : Math.min(200, Math.max(5, val));
+    // Stored as entered, 5-200 lb: the machine's top applies only to what is sent to the motor.
+    const lb = routineStepWeightLb(val, draft.unit);
     updateBlockItem(blockIdx, itemIdx, { targetWeightLb: lb, autoWeight: false });
   };
 
