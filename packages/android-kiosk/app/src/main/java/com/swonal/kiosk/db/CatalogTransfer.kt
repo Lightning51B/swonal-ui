@@ -54,7 +54,7 @@ internal fun ProgramLibrary.packageMissing(ids: Set<String>, archive: File): Str
                 val file = mediaDir?.resolve("program-$key.mp4") ?: continue
                 if (!file.isFile) continue
                 size += file.length()
-                require(++count <= 128 && size <= ProgramImport.MAX_BYTES && file.length() in 32..MAX_CLIP)
+                require(++count <= MAX_ANIMATIONS && size <= ProgramImport.MAX_BYTES && file.length() in 32..MAX_CLIP)
                 zip.putNextEntry(ZipEntry("animations/$key.mp4"))
                 file.inputStream().use { it.copyTo(zip, 65536) }
                 zip.closeEntry()

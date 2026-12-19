@@ -54,17 +54,19 @@ class ProgramImportTest {
             assertEquals(CatalogResult(1, 1, 3), animated("neutral-curl", 1))
             assertEquals(CatalogResult(0, 0, 0), animated("neutral-curl", 2))
             assertEquals(1, File(root, "media/program-neutral-curl.mp4").readBytes().last().toInt())
-            db.withTx { it.execSQL("UPDATE exercises SET media_url='/media/own.gif' WHERE name='Wall Reach'") }
+            db.withTx { it.execSQL("UPDATE exercises SET media_url='/media/own.svg' WHERE name='Wall Reach'") }
             assertEquals(CatalogResult(0, 0, 0), animated("imported-77616c6c", 1))
             assertFalse(File(root, "media/program-imported-77616c6c.mp4").exists())
+            assertEquals(CatalogResult(0, 0, 0), animated("bench-press", 1))
             val exercises = db.listExercises()
+            assertEquals("/media/program-bench-press.mp4", exercises.single { it.catalogKey == "bench-press" }.mediaUrl)
             val curl = exercises.single { it.catalogKey == "neutral-curl" }
             assertEquals("Keep wrists straight", curl.notes)
             assertEquals("HANDLES", curl.accessory)
             assertEquals("/media/program-neutral-curl.mp4", curl.mediaUrl)
             val reach = exercises.single { it.catalogKey == "imported-77616c6c" }
             assertEquals("BODYWEIGHT", reach.accessory)
-            assertEquals("/media/own.gif", reach.mediaUrl)
+            assertEquals("/media/own.svg", reach.mediaUrl)
             val items = db.standaloneWorkout(db.createUser("Test").id, "w").blocks.flatMap { it.items }
             assertEquals(listOf(curl.id, reach.id), items.drop(1).map { it.exerciseId })
         } finally {

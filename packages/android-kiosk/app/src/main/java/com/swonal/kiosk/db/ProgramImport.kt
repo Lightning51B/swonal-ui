@@ -62,11 +62,12 @@ internal suspend fun SwonalDatabase.addProgramMovements(entries: List<CatalogExe
 
 // Only generated destinations are used. All staged files disappear on rejection.
 internal val animationKey = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
+internal const val MAX_ANIMATIONS = 256
 internal const val MAX_CLIP = 4L * 1024 * 1024
 
 private fun unpackCatalog(archive: File, output: File, clips: MutableMap<String, File>) {
     ZipFile(archive).use { zip ->
-        require(zip.size() in 1..129)
+        require(zip.size() in 1..(MAX_ANIMATIONS + 1))
         var database = false
         var total = 0L
         for (entry in zip.entries()) {

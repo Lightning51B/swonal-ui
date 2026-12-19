@@ -22,7 +22,7 @@ Use a single root database with a `.db`, `.sqlite` or `.sqlite3` extension. Incl
 | --- | --- |
 | Upload and total uncompressed content | 128 MiB each |
 | Database | At least 512 bytes |
-| Animation files | Up to 128 per package, 32 bytes to 4 MiB each |
+| Animation files | Up to 256 per package, 32 bytes to 4 MiB each |
 | Programs and distinct workouts | 1–5,000 programs and 1–50,000 workouts |
 | Scheduled workout | 1–1,000 rows including rests |
 
@@ -45,9 +45,9 @@ Only workouts referenced by scheduled programs and their dependencies are merged
 1. Look up the exact movement in [exercises.json](../packages/catalog/exercises.json). Match the attachment, load, sides and tracking. A similar name alone is insufficient.
 2. Create a `movements` row and link its ID through `movement_matches`. Use an existing catalog key for an exact match. For a new movement, provide a new unique slug and name, coaching instructions, flags and a compatible setup as described in the [movement field rules](../packages/catalog/README.md#including-new-exercises-in-a-version-3-program). If necessary, the importer derives a missing key as `imported-` plus the lowercase hex of the UTF-8 source ID.
 3. Include one looping animation for each new movement and any existing movement that lacks a demonstration. Name it `animations/<catalog_key>.mp4`. Use 1–128 lowercase ASCII letters or digits separated by single hyphens. A clip must reference a scheduled movement in the uploaded database. Never include a rest clip.
-4. For V1, produce silent H.264 Baseline, YUV 4:2:0, 480 × 360 at 24 fps, with fast start. Show the correct setup, a full repetition and return, and both sides when applicable. Check actual playback. Importers check file limits, ZIP integrity and the MP4 `ftyp` marker. They do not certify the codec or movement technique.
+4. For V1, produce silent H.264 Baseline, YUV 4:2:0, 480 × 360 landscape or 360 × 640 portrait at 24 fps, with fast start. Show the correct setup, a full repetition and return, and both sides when applicable. Check actual playback. Importers check file limits, ZIP integrity and the MP4 `ftyp` marker. They do not certify the codec or movement technique.
 
-**Precedence.** An existing nonblank media link wins, including a video, SVG or custom URL. A newly inserted built-in keeps its bundled media. Only a blank slot receives the package fallback at `/media/program-<catalog_key>.mp4`. A file already at that destination is reused without replacement. A missing file behind an existing link needs separate repair. An import never downloads a remote URL. Re-uploading can fill blank media on a previously imported exercise. Existing edits and deletions take precedence.
+**Precedence.** Existing videos and custom media, including custom SVGs, win. A blank slot or the exact stock category SVG for that exercise receives the package fallback at `/media/program-<catalog_key>.mp4`. A file already at that destination is reused without replacement. A missing file behind an existing link needs separate repair. An import never downloads a remote URL. Re-uploading can fill blank media or replace stock category diagrams on a previously imported exercise. Existing edits and deletions take precedence.
 
 For an executable data example, apply [the schedule fixture](../packages/catalog/program-import-test.sql) and [the movement fixture](../packages/catalog/program-custom-test.sql) in sequence. They deliberately include an unused workout. The new curl uses the built-in bicep curl's V1 setup and an independent weight history. The unmapped wall movement gets key `imported-77616c6c`.
 
