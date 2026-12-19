@@ -67,7 +67,7 @@ export function CatalogImport({ disabled, server, onImported }: {
               setFile(invalid ? undefined : selected);
             }} />
         </label>
-        <p>ZIP files must contain one database, up to 128 MiB uncompressed.</p>
+        <p>Include one database and optional MP4 animations in the ZIP, up to 128 MiB total uncompressed. Animations only fill missing demos.</p>
         <button type="button" className={button} onClick={upload} disabled={!file || uploading || disabled}>
           {uploading ? 'Importing…' : server ? 'Import to server' : 'Import to trainer'}
         </button>
