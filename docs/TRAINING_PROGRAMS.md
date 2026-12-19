@@ -4,7 +4,7 @@ A program belongs to one lifter. Each training day points to a saved routine, in
 
 ## Start from the library
 
-Open **Programs → Choose a Program** on the trainer. Search and filters stay above the scrolling list. The eight filters are saved on this trainer for the selected profile. **Reset** clears them, the search, the selected shelf and the title initial.
+Open **Programs → Choose a Program** on the trainer. Swipe through the cards in **Browse by goal** or tap **View all** to open a goal’s complete list. Tap the goal heading to return, or the program count to see every matching program in one list. Search, Level, Length and Days/week stay visible. **All filters** also shows Type, Goal, Max time, Includes and Exclude. The eight filters are saved on this trainer for the selected profile. **Reset** clears them, the search, the selected shelf and the title initial.
 
 Search by title, goal or exercise name. Words can appear in any order. For example, **beginner deadlift** finds beginner plans with deadlifts. Exact titles appear first on the All shelf. Tap **A–Z** to narrow by initial or **#** for titles beginning with a number or symbol. **Jump to result** moves directly to a numbered row in groups of ten. **Back to library** restores your scroll position. Browsing keeps your current program active. Starting another program pauses the previous one. Use **My Programs** to review or resume saved programs.
 

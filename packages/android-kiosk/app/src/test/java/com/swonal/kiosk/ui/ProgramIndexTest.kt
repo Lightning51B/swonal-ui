@@ -4,6 +4,7 @@ import com.swonal.kiosk.db.LibraryProgram
 import com.swonal.kiosk.ui.dialogs.ProgramCriteria
 import com.swonal.kiosk.ui.dialogs.ProgramSearch
 import com.swonal.kiosk.ui.dialogs.programInitialOf
+import com.swonal.kiosk.ui.dialogs.programsByGoal
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
@@ -40,5 +41,26 @@ class ProgramIndexTest {
             example.copy(workoutsPerWeek = 2), example.copy(weeks = 14), example.copy(level = "Advanced"))
         assertEquals(listOf(example), plans.filter(criteria::matches))
         assertEquals(plans, plans.filter(ProgramCriteria(Array(8) { "" })::matches))
+    }
+
+    @Test
+    fun goalsIncludeEveryMatchingProgramOnceAndKeepCatalogOrder() {
+        val plans = listOf(example.copy(id = "1", goals = "Get Lean"), example,
+            example.copy(id = "3", goals = "Build Muscle, Build Muscle"), example.copy(id = "4", goals = null),
+            example.copy(id = "5", goals = "Mobility"))
+        val groups = programsByGoal(plans)
+        assertEquals(listOf("Build Muscle", "Improve Fitness", "Get Lean", "Mobility", "Other programs"), groups.keys.toList())
+        assertEquals(listOf(example, plans[2]), groups["Build Muscle"])
+        assertEquals(listOf(example), groups["Improve Fitness"])
+        assertEquals(plans.toSet(), groups.values.flatten().toSet())
+    }
+
+    @Test
+    fun goalRowsReflectCurrentFiltersAndIncludeMatchesBeyondTheFirstPage() {
+        val plans = List(1500) { example.copy(id = it.toString(), goals = if (it % 2 == 0) "Get Lean" else "Build Muscle") }
+        val groups = programsByGoal(plans.drop(500))
+        assertEquals(500, groups.getValue("Get Lean").size)
+        assertEquals("1499", groups.getValue("Build Muscle").last().id)
+        assertEquals(emptySet<String>(), programsByGoal(emptyList()).keys)
     }
 }
