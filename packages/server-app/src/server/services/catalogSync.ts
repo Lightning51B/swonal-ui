@@ -11,7 +11,7 @@ import { z } from 'zod';
 import rules from '../../../../catalog/program-import.json';
 import { isRequestAuthenticated } from './authService';
 import { programLibraryPath } from './programLibrary';
-import { MAX_BYTES, importCatalog } from './programImport';
+import { MAX_BYTES, MAX_CLIP, animationKey, mediaDirectory, importCatalog } from './programImport';
 
 const idsSchema = z.array(z.string().min(1).max(128).refine((id) => !id.includes('\0'))).max(5000);
 
@@ -61,6 +61,7 @@ function buildSubset(path: string, ids: string[]) {
     for (const id of ids) insert.run(id);
     for (const sql of rules.merge.slice(1)) db.exec(sql);
     db.exec('COMMIT');
+    return db.prepare(rules.animationKeys).all().map(row => String(Object.values(row)[0]));
   } finally {
     db.close();
   }
@@ -85,8 +86,19 @@ export async function exportCatalog(req: Request, res: Response) {
     dir = await mkdtemp(join(tmpdir(), 'swonal-programs-'));
     const path = join(dir, 'program-library.db');
     const archive = join(dir, 'programs.zip');
-    buildSubset(path, ids.data);
-    if ((await stat(path)).size > MAX_BYTES) throw new Error('Catalog too large');
+    const keys = buildSubset(path, ids.data);
+    let total = (await stat(path)).size;
+    if (total > MAX_BYTES) throw new Error('Catalog too large');
+    const clips = new Map<string, string>();
+    for (const key of keys) {
+      if (key.length > 128 || !animationKey.test(key)) continue;
+      const file = join(mediaDirectory(), `program-${key}.mp4`);
+      if (!existsSync(file)) continue;
+      const { size } = await stat(file);
+      total += size;
+      if (size < 32 || size > MAX_CLIP || total > MAX_BYTES || clips.size >= 128) throw new Error('Invalid animation');
+      clips.set(key, file);
+    }
     const zip = new ZipFile();
     const hash = createHash('sha256');
     const output = createWriteStream(archive, { flags: 'wx', mode: 0o600 });
@@ -94,6 +106,7 @@ export async function exportCatalog(req: Request, res: Response) {
     const written = pipeline(zip.outputStream, output);
     zip.outputStream.on('data', (chunk) => hash.update(chunk));
     zip.addFile(path, 'program-library.db');
+    for (const [key, file] of clips) zip.addFile(file, `animations/${key}.mp4`);
     zip.end();
     await written;
     const size = (await stat(archive)).size;

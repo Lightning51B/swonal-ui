@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { zipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -119,6 +119,67 @@ it('syncs only missing program IDs and checks compressed transfers before mergin
     expect((await pull()).programCatalogSha256).toBe(digest('p'));
   } finally {
     await server.close();
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('creates new movements once and rejects a mismatched V1 setup before publication', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custom-moves-'));
+  const target = join(dir, 'catalog.db');
+  vi.stubEnv('SWONAL_PROGRAM_LIBRARY_DB', target);
+  const src = join(dir, 'source.db');
+  let attempt = 0;
+  vi.stubEnv('MEDIA_DIR', join(dir, 'media'));
+  const server = await createSwonalServer({ port: 0, connectDaemonWs: false });
+  const upload = (key: string, tag: number) => fetch('http://127.0.0.1:' + server.port + '/api/program-library/import', {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },
+    body: Buffer.from(zipSync({
+      'program-library.db': readFileSync(src),
+      [`animations/${key}.mp4`]: Buffer.concat([Buffer.from([0, 0, 0, 32]), Buffer.from('ftypisom'), Buffer.alloc(32, tag)]),
+    })),
+  });
+  const install = () => mergeCatalog(src, join(dir, 'stage-' + attempt++ + '.db'), () => true);
+  const keys = ['neutral-curl', 'imported-77616c6c'];
+  const where = { catalogKey: { in: keys } };
+  try {
+    const fixture = new DatabaseSync(src);
+    fixture.exec('PRAGMA user_version=3');
+    for (const sql of rules.schema) fixture.exec(sql);
+    for (const file of ['program-import-test', 'program-custom-test']) {
+      fixture.exec(readFileSync(`../catalog/${file}.sql`, 'utf8'));
+    }
+    fixture.exec("UPDATE movements SET accessory='Rope' WHERE id='curl'");
+    fixture.close();
+    await expect(install()).rejects.toThrow('incompatible V1 setup');
+    expect(await prisma.exercise.count({ where })).toBe(0);
+    const repair = new DatabaseSync(src);
+    repair.exec("UPDATE movements SET accessory='Handles' WHERE id='curl'");
+    repair.close();
+    expect((await upload('unused', 1)).status).toBe(400);
+    expect((await (await upload('neutral-curl', 1)).json()).movementsAdded).toBeGreaterThanOrEqual(2);
+    expect((await (await upload('neutral-curl', 2)).json()).movementsAdded).toBe(0);
+    expect(readFileSync(join(dir, 'media/program-neutral-curl.mp4')).at(-1)).toBe(1);
+    const subset = await fetch('http://127.0.0.1:' + server.port + '/api/sync/program-catalog/export', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(['p']),
+    });
+    expect(Object.keys(unzipSync(new Uint8Array(await subset.arrayBuffer()))).sort()).toEqual([
+      'animations/neutral-curl.mp4', 'program-library.db',
+    ]);
+    await prisma.exercise.updateMany({ where: { catalogKey: keys[1] }, data: { mediaUrl: '/media/own.gif' } });
+    expect((await upload(keys[1], 1)).status).toBe(200);
+    expect(existsSync(join(dir, 'media/program-imported-77616c6c.mp4'))).toBe(false);
+    expect(await prisma.exercise.findMany({ where, orderBy: { name: 'asc' } })).toMatchObject([
+      { name: 'Neutral Curl', mediaUrl: '/media/program-neutral-curl.mp4', accessory: 'HANDLES', notes: 'Keep wrists straight' },
+      { name: 'Wall Reach', mediaUrl: '/media/own.gif', accessory: 'BODYWEIGHT', sides: 'alternating' },
+    ]);
+    await prisma.exercise.updateMany({ where: { catalogKey: keys[1] }, data: { mediaUrl: null } });
+    expect((await (await upload(keys[1], 1)).json()).movementsAdded).toBe(0);
+    expect((await prisma.exercise.findFirstOrThrow({ where: { catalogKey: keys[1] } })).mediaUrl)
+      .toBe('/media/program-imported-77616c6c.mp4');
+  } finally {
+    await server.close();
+    await prisma.exercise.deleteMany({ where });
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   }

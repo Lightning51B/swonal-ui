@@ -1,4 +1,4 @@
-import { addInstalledProgramMovements } from './services/programImport';
+import { addInstalledProgramMovements, mediaDirectory } from './services/programImport';
 import { upgradeLibrarySlots } from './services/libraryEnrollment';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
@@ -205,9 +205,7 @@ export async function createSwonalServer(
   homeAssistantBus.init();
 
   // Self-hosted exercise form demo media (/data/media or local data/media)
-  const resolvedMediaDir =
-    process.env.MEDIA_DIR ||
-    (fs.existsSync('/data/media') ? '/data/media' : path.resolve(__dirname, '../../data/media'));
+  const resolvedMediaDir = mediaDirectory();
   if (!fs.existsSync(resolvedMediaDir)) {
     fs.mkdirSync(resolvedMediaDir, { recursive: true });
   }

@@ -1,17 +1,25 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { copyFileSync, createWriteStream, existsSync, renameSync } from 'node:fs';
+import { constants, mkdirSync, rmSync, copyFileSync, createWriteStream, existsSync, renameSync } from 'node:fs';
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
 import { openPromise } from 'yauzl';
 import { pipeline } from 'node:stream/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { Request, Response } from 'express';
 import rules from '../../../../catalog/program-import.json';
 import { prisma } from '../db';
 import { isRequestAuthenticated } from './authService';
-import { CATALOG_EXERCISES, reconcileExerciseCatalog } from './exerciseCatalog';
+import { stableId } from './programIds';
+import { type CatalogExercise, CATALOG_EXERCISES, reconcileExerciseCatalog } from './exerciseCatalog';
 import { programLibraryPath } from './programLibrary';
+
+export const MAX_CLIP = 4 * 1024 * 1024;
+export const animationKey = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export function mediaDirectory() {
+  const root = basename(__dirname) === 'server' ? '../..' : '../../..';
+  return process.env.MEDIA_DIR || (existsSync('/data/media') ? '/data/media' : join(__dirname, root, 'data/media'));
+}
 
 export const MAX_BYTES = 128 * 1024 * 1024;
 
@@ -31,11 +39,39 @@ export function programWorkouts() {
   return existsSync(path) ? query(path, rules.workouts) : [];
 }
 
-async function addMovements(path: string, beforeCommit?: () => void) {
-  const keys = new Set(query(path, rules.keys).map((row) => row.catalog_key));
-  const entries = CATALOG_EXERCISES.filter((e) => keys.has(e.key));
-  if (entries.length !== keys.size) throw new Error('Unknown movement');
-  const result = await reconcileExerciseCatalog(prisma, { entries, legacy: [], insertOnly: true, beforeCommit });
+async function addMovements(path: string, beforeCommit?: () => void, animation?: (key: string) => string | undefined) {
+  const known = new Map(CATALOG_EXERCISES.map(e => [e.key, e]));
+  const byKey = new Map<string, CatalogExercise>();
+  for (const row of query(path, rules.keys)) {
+    const { catalog_key: key, name, notes, attachment, sides, tracking, setup } = row;
+    if (typeof key !== 'string') throw new Error('Missing movement key');
+    const builtin = known.get(key);
+    if (builtin) {
+      byKey.set(key, builtin);
+      continue;
+    }
+    if (!key.length || key.length > 265 || typeof name !== 'string' || !name.length || name.length > 100 ||
+        typeof notes !== 'string' || notes.length > 2000 || typeof attachment !== 'string' ||
+        (sides !== 'together' && sides !== 'alternating' && sides !== 'one-side') ||
+        (tracking !== 'time' && tracking !== 'reps')) throw new Error('Invalid movement definition');
+    // Only inherit a trusted setup. Keep the variant's identity and weight history separate.
+    const base = setup === '' && attachment === 'BODYWEIGHT' ? {
+      muscleGroup: 'Other', muscleGroups: ['Other'], accessory: attachment, place: 'off-tonal' as const,
+      recommendedHeight: 1, recommendedRotation: 4, recommendedAngle: 2,
+      allowedHeights: [], allowedRotations: [], allowedAngles: [],
+    } : known.get(String(setup));
+    if (!base || base.accessory !== attachment) throw new Error('Missing or incompatible V1 setup');
+    const entry: CatalogExercise = {
+      ...base, key, name, notes, id: stableId(`swonal:movement:${key}`), rev: 1, mediaUrl: '',
+      sides, unilateral: sides !== 'together', tracking, muscleProfile: undefined,
+    };
+    if (byKey.has(key) && JSON.stringify(byKey.get(key)) !== JSON.stringify(entry)) {
+      throw new Error('Conflicting movement definitions');
+    }
+    byKey.set(key, entry);
+  }
+  const entries = [...byKey.values()];
+  const result = await reconcileExerciseCatalog(prisma, { entries, legacy: [], insertOnly: true, beforeCommit, animation });
   if (result.errors.length) throw new Error('Invalid movements');
   return result.inserted;
 }
@@ -59,9 +95,15 @@ function validate(db: DatabaseSync) {
 }
 
 // Merge into a private sibling file. Readers keep using the previous catalog until publication.
-export async function mergeCatalog(upload: string, staged: string, authorized: () => boolean) {
+export async function mergeCatalog(upload: string, staged: string, authorized: () => boolean, clips = new Map<string, string>()) {
   const source = new DatabaseSync(upload, { readOnly: true });
-  try { validate(source); } finally { source.close(); }
+  try {
+    validate(source);
+    if (clips.size) {
+      const keys = new Set(source.prepare(rules.animationKeys).all().map(row => Object.values(row)[0]));
+      for (const key of clips.keys()) if (!keys.has(key)) throw new Error('Unreferenced clip');
+    }
+  } finally { source.close(); }
   const path = programLibraryPath();
   const existing = existsSync(path);
   if (existing) copyFileSync(path, staged);
@@ -85,15 +127,32 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
     db.close();
   }
   if (!authorized()) throw new Error('Authentication expired');
-  const movementsAdded = await addMovements(staged, () => {
-    if (!authorized()) throw new Error('Authentication expired');
-    renameSync(staged, path);
-  });
-  return { programs, workouts, movementsAdded };
+  const created: string[] = [];
+  try {
+    const movementsAdded = await addMovements(staged, () => {
+      if (!authorized()) throw new Error('Authentication expired');
+      renameSync(staged, path);
+    }, key => {
+      const clip = clips.get(key);
+      if (!clip || !animationKey.test(key) || key.length > 128) return;
+      const dir = mediaDirectory();
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `program-${key}.mp4`);
+      if (!existsSync(file)) {
+        copyFileSync(clip, file, constants.COPYFILE_EXCL);
+        created.push(file);
+      }
+      return `/media/program-${key}.mp4`;
+    });
+    return { programs, workouts, movementsAdded };
+  } catch (error) {
+    for (const file of created) rmSync(file, { force: true });
+    throw error;
+  }
 }
 
 // Sniff the uploaded bytes. Neither the filename nor the archive controls the output path.
-async function catalogSource(upload: string, directory: string) {
+async function catalogSource(upload: string, directory: string, clips: Map<string, string>) {
   const handle = await open(upload, 'r');
   try {
     const signature = Buffer.alloc(2);
@@ -105,11 +164,23 @@ async function catalogSource(upload: string, directory: string) {
 
   const zip = await openPromise(upload, { autoClose: false, strictFileNames: true });
   try {
-    if (zip.entryCount !== 1) throw new Error('Expected one catalog');
+    if (zip.entryCount < 1 || zip.entryCount > 129) throw new Error('Invalid archive');
+    let database: string | undefined;
+    let total = 0;
     for await (const entry of zip.eachEntry()) {
-      if (!/^[^/\\]+\.(db|sqlite3?)$/i.test(entry.fileName) || entry.isEncrypted() ||
-          entry.uncompressedSize < 512 || entry.uncompressedSize > MAX_BYTES) throw new Error('Invalid entry');
-      const dest = join(directory, 'catalog.db');
+      total += entry.uncompressedSize;
+      if (total > MAX_BYTES || entry.isEncrypted()) throw new Error('Invalid entry');
+      const key = /^animations\x2f([a-z0-9-]{1,128})\.mp4$/.exec(entry.fileName)?.[1];
+      let dest: string;
+      if (key && animationKey.test(key)) {
+        if (clips.has(key) || entry.uncompressedSize < 32 || entry.uncompressedSize > MAX_CLIP) throw new Error('Invalid clip');
+        dest = join(directory, 'clip-' + clips.size);
+        clips.set(key, dest);
+      } else {
+        if (database || !/^[^/\\]+\.(db|sqlite3?)$/i.test(entry.fileName) || entry.uncompressedSize < 512)
+          throw new Error('Invalid database');
+        database = dest = join(directory, 'catalog.db');
+      }
       let checksum = 0;
       let bytes = 0;
       await pipeline(
@@ -125,9 +196,17 @@ async function catalogSource(upload: string, directory: string) {
         createWriteStream(dest, { flags: 'wx', mode: 0o600 }),
       );
       if (bytes !== entry.uncompressedSize || checksum !== entry.crc32) throw new Error('Corrupt catalog');
-      return dest;
+      if (key) {
+        const clip = await open(dest, 'r');
+        try {
+          const header = Buffer.alloc(8);
+          await clip.read(header, 0, 8, 0);
+          if (header.readUInt32BE(4) !== 0x66747970) throw new Error('Expected MP4');
+        } finally { await clip.close(); }
+      }
     }
-    throw new Error('Empty archive');
+    if (!database) throw new Error('Missing database');
+    return database;
   } finally {
     zip.close();
   }
@@ -156,8 +235,9 @@ export async function importCatalog(req: Request, res: Response, expectedSha?: s
     if (digest) req.on('data', (chunk) => digest.update(chunk));
     await pipeline(req, createWriteStream(upload, { flags: 'wx', mode: 0o600 }));
     if (digest && digest.digest('hex') !== expectedSha) throw new Error('Catalog checksum mismatch');
-    const source = await catalogSource(upload, temp);
-    res.json(await mergeCatalog(source, join(temp, 'merged.db'), () => isRequestAuthenticated(req)));
+    const clips = new Map<string, string>();
+    const source = await catalogSource(upload, temp, clips);
+    res.json(await mergeCatalog(source, join(temp, 'merged.db'), () => isRequestAuthenticated(req), clips));
   } catch {
     res.status(400).json({ error: 'Could not import. Check the version 3 catalog and available storage.' });
   } finally {

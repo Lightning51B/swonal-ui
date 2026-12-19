@@ -420,6 +420,7 @@ export interface ReconcileResult {
 
 export interface ReconcileOptions {
   insertOnly?: boolean;
+  animation?: (key: string) => string | undefined;
   /** Abort the movement transaction if the staged library cannot be published. */
   beforeCommit?: () => void;
   entries?: readonly CatalogExercise[];
@@ -520,7 +521,7 @@ export async function reconcileExerciseCatalog(
             data: {
               id: entry.id,
               ...contentData(target),
-              mediaUrl: entry.mediaUrl,
+              mediaUrl: entry.mediaUrl.trim() ? entry.mediaUrl : (options.animation?.(entry.key) ?? entry.mediaUrl),
               ...bookkeeping,
               updatedAt: new Date(CATALOG_INSERT_UPDATED_AT_MS),
               catalogAppliedAt: now,
@@ -533,8 +534,13 @@ export async function reconcileExerciseCatalog(
         };
 
         if (options.insertOnly) {
-          if (!byId.has(entry.id) && !byKey(entry.key) &&
-              !rows.some((row) => row.name.toLowerCase() === entry.name.toLowerCase())) await insert();
+          const existing = byKey(entry.key);
+          if (!existing) {
+            if (!byId.has(entry.id) && !rows.some((row) => row.name.toLowerCase() === entry.name.toLowerCase())) await insert();
+          } else if (!existing.deletedAt && !existing.mediaUrl?.trim()) {
+            const mediaUrl = options.animation?.(entry.key);
+            if (mediaUrl) await write(existing, { mediaUrl, ...stamp(existing) });
+          }
           continue;
         }
 
