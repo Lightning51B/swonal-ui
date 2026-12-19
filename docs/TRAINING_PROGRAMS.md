@@ -55,7 +55,7 @@ Each program has ordered week/day entries in `program_workouts`. Repeated workou
 
 ### V1 movement coverage
 
-A compatible catalog must contain complete Classic schedules with every movement mapped to a V1 exercise. This excludes Aero and Pilates-loop programs. The local engines accept the V1-only catalog (SQLite user version 3). If upgrading from a prototype catalog, replace the library file with a compatible V1 catalog on each device. The personal workout database stays separate.
+A compatible catalog must contain complete Classic schedules with each movement either mapped to a V1 exercise or defined in the package using the [movement import format](../packages/catalog/README.md#including-new-exercises-in-a-version-3-program). This excludes Aero and Pilates-loop programs. The local engines accept the V1-only catalog (SQLite user version 3). If upgrading from a prototype catalog, replace the library file with a compatible V1 catalog on each device. The personal workout database stays separate.
 
 Rest entries have no exercise ID. The shared [exercise catalog](../packages/catalog/README.md) describes how existing edits and deletions are preserved. A missing local exercise prevents enrollment and leaves no partial plan.
 

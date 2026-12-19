@@ -37,7 +37,8 @@ internal fun SwonalDatabase.reconcileExerciseCatalogUnlocked(
     c: SQLiteConnection,
     catalog: BuiltInExerciseCatalog,
     insertsDirty: Boolean,
-    insertOnly: Boolean = false
+    insertOnly: Boolean = false,
+    animation: (String) -> String? = { null }
 ): CatalogReconcileReport {
     val errors = catalog.validate()
     if (errors.isNotEmpty()) return CatalogReconcileReport(errors = errors)
@@ -224,7 +225,7 @@ internal fun SwonalDatabase.reconcileExerciseCatalogUnlocked(
                 s.bindInt(7, entry.recommendedAngle)
                 s.bindInt(8, if (entry.unilateral) 1 else 0)
                 s.bindText(9, entry.notes)
-                s.bindText(10, entry.mediaUrl)
+                s.bindText(10, entry.mediaUrl.ifBlank { animation(entry.key).orEmpty() })
                 s.bindLong(11, CATALOG_INSERT_UPDATED_AT_MS)
                 s.bindInt(12, dirty)
                 s.bindText(13, ArmPositionSets.toCsv(entry.allowedHeights.sorted()))
@@ -249,7 +250,12 @@ internal fun SwonalDatabase.reconcileExerciseCatalogUnlocked(
         }
 
         if (insertOnly) {
-            if (entry.id !in byId && byKey(entry.key) == null && rows.none { it.name.equals(entry.name, true) }) insert()
+            val existing = byKey(entry.key)
+            if (existing == null) {
+                if (entry.id !in byId && rows.none { it.name.equals(entry.name, true) }) insert()
+            } else if (existing.deletedAtMs == null && existing.exercise.mediaUrl.isNullOrBlank()) {
+                animation(entry.key)?.let { write(existing, listOf("media_url" to it), stamped = true) }
+            }
             continue
         }
 

@@ -31,6 +31,7 @@ data class LibrarySet(
 
 /** Optional, user-provided catalog beside the workout database. Source IDs never drive a routine. */
 class ProgramLibrary(internal val file: File?) {
+    internal var mediaDir = file?.parentFile?.resolve("media")
     internal val importing = Mutex()
     internal var definitions: List<CatalogExercise> = emptyList()
 
@@ -41,7 +42,32 @@ class ProgramLibrary(internal val file: File?) {
             if (s.isNull(3)) null else s.getText(3), if (s.isNull(4)) null else s.getText(4), s.getText(5))
     }
 
-    internal suspend fun movementKeys() = read(ProgramImport.rules.keys, null) { it.getText(0) }.toSet()
+    // A setup supplies trusted V1 positions only. A variant keeps independent weight history.
+    internal suspend fun movementEntries(catalog: List<CatalogExercise> = definitions): List<CatalogExercise> {
+        val known = catalog.associateBy { it.key }
+        return read(ProgramImport.rules.keys, null) { row ->
+            val key = row.getText(0)
+            known[key] ?: run {
+                require(key.length in 1..265 && (3..5).none { row.isNull(it) })
+                val name = row.getText(1)
+                val notes = row.getText(2)
+                val attachment = row.getText(3)
+                val sides = row.getText(4)
+                val setup = row.getText(6)
+                require(name.length in 1..100 && notes.length <= 2000)
+                val id = java.util.UUID.nameUUIDFromBytes("swonal:movement:$key".toByteArray()).toString()
+                val base = if (setup.isEmpty() && attachment == "BODYWEIGHT") {
+                    CatalogExercise(id, key, name = name, muscleGroup = "Other", muscleGroups = listOf("Other"),
+                        accessory = attachment, recommendedHeight = 1, recommendedRotation = 4, recommendedAngle = 2,
+                        allowedHeights = emptyList(), allowedRotations = emptyList(), allowedAngles = emptyList(),
+                        unilateral = false, place = "off-tonal", notes = notes, mediaUrl = "")
+                } else requireNotNull(known[setup]) { "Missing V1 setup" }
+                require(base.accessory == attachment)
+                base.copy(id = id, key = key, rev = 1, name = name, notes = notes, mediaUrl = "",
+                    sides = sides, unilateral = sides != "together", tracking = row.getText(5), muscleProfile = null)
+            }
+        }.distinct()
+    }
 
     private suspend fun <T> read(sql: String, id: String?, row: (androidx.sqlite.SQLiteStatement) -> T): List<T> =
         withContext(Dispatchers.IO) {

@@ -20,6 +20,60 @@ import org.junit.jupiter.api.Test
 
 class ProgramImportTest {
     @Test
+    fun newMovementsAreExecutableAndRequireCompatibleCableSetup() = runBlocking {
+        val root = Files.createTempDirectory("new-movements").toFile()
+        val db = SwonalDatabase(File(root, "personal.db").path)
+        try {
+            db.programLibrary.definitions = ExerciseCatalog.parse(File("../../catalog/exercises.json").readText())
+            val file = File(root, "upload.db")
+            BundledSQLiteDriver().open(file.path).use { c ->
+                ProgramImport.rules.schema.forEach { c.execSQL(it) }
+                c.execSQL("PRAGMA user_version=3")
+                for (fixture in listOf("program-import-test", "program-custom-test")) {
+                    File("../../catalog/$fixture.sql").readLines().forEach { c.execSQL(it) }
+                }
+                c.execSQL("UPDATE movements SET accessory='Rope' WHERE id='curl'")
+            }
+            suspend fun install() = file.inputStream().use { db.importPrograms(it, file.length()) { true } }
+            assertTrue(runCatching { install() }.isFailure)
+            assertTrue(db.listExercises().isEmpty())
+            BundledSQLiteDriver().open(file.path).use { it.execSQL("UPDATE movements SET accessory='Handles' WHERE id='curl'") }
+            suspend fun animated(key: String, version: Int): CatalogResult {
+                val archive = File(root, "clips.zip")
+                ZipOutputStream(archive.outputStream()).use { zip ->
+                    zip.putNextEntry(ZipEntry("program-library.db"))
+                    file.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                    zip.putNextEntry(ZipEntry("animations/$key.mp4"))
+                    zip.write(byteArrayOf(0, 0, 0, 32) + "ftypisom".toByteArray() + ByteArray(32) { version.toByte() })
+                    zip.closeEntry()
+                }
+                return archive.inputStream().use { db.importPrograms(it, archive.length()) { true } }
+            }
+            assertTrue(runCatching { animated("unreferenced", 1) }.isFailure)
+            assertEquals(CatalogResult(1, 1, 3), animated("neutral-curl", 1))
+            assertEquals(CatalogResult(0, 0, 0), animated("neutral-curl", 2))
+            assertEquals(1, File(root, "media/program-neutral-curl.mp4").readBytes().last().toInt())
+            db.withTx { it.execSQL("UPDATE exercises SET media_url='/media/own.gif' WHERE name='Wall Reach'") }
+            assertEquals(CatalogResult(0, 0, 0), animated("imported-77616c6c", 1))
+            assertFalse(File(root, "media/program-imported-77616c6c.mp4").exists())
+            val exercises = db.listExercises()
+            val curl = exercises.single { it.catalogKey == "neutral-curl" }
+            assertEquals("Keep wrists straight", curl.notes)
+            assertEquals("HANDLES", curl.accessory)
+            assertEquals("/media/program-neutral-curl.mp4", curl.mediaUrl)
+            val reach = exercises.single { it.catalogKey == "imported-77616c6c" }
+            assertEquals("BODYWEIGHT", reach.accessory)
+            assertEquals("/media/own.gif", reach.mediaUrl)
+            val items = db.standaloneWorkout(db.createUser("Test").id, "w").blocks.flatMap { it.items }
+            assertEquals(listOf(curl.id, reach.id), items.drop(1).map { it.exerciseId })
+        } finally {
+            db.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun onlyReferencedMovementsAndWorkoutsAreAddedOnce() = runBlocking {
         val root = Files.createTempDirectory("program-import").toFile()
         val db = SwonalDatabase(File(root, "personal.db").path)

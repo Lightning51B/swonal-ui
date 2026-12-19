@@ -17,7 +17,7 @@ import kotlinx.serialization.encodeToString
 @Serializable
 internal data class ProgramImport(
     val programKeys: Set<String>, val schema: List<String>, val merge: List<String>,
-    val validate: String, val keys: String, val workouts: String
+    val validate: String, val keys: String, val workouts: String, val animationKeys: String
 ) {
     companion object {
         const val MAX_BYTES = 128L * 1024 * 1024
@@ -47,45 +47,68 @@ private fun SQLiteConnection.validatePackage() {
     }
 }
 
-internal suspend fun SwonalDatabase.addProgramMovements(keys: Set<String>, dirty: Boolean, publish: () -> Unit = {}): Int {
-    if (keys.isEmpty()) {
+internal suspend fun SwonalDatabase.addProgramMovements(entries: List<CatalogExercise>, dirty: Boolean, animation: (String) -> String? = { null }, publish: () -> Unit = {}): Int {
+    if (entries.isEmpty()) {
         publish()
         return 0
     }
-    val entries = programLibrary.definitions.filter { it.key in keys }
-    require(entries.size == keys.size) { "Unrecognized movement" }
     return withTx { c ->
-        val result = reconcileExerciseCatalogUnlocked(c, BuiltInExerciseCatalog(entries), dirty, insertOnly = true)
+        val result = reconcileExerciseCatalogUnlocked(c, BuiltInExerciseCatalog(entries), dirty, insertOnly = true, animation = animation)
         require(result.errors.isEmpty())
         publish()
         result.inserted
     }
 }
 
-// Never extract a path supplied by an archive. Enforce both the declared and actual byte counts.
-private fun unpackCatalog(archive: File, output: File) {
+// Only generated destinations are used. All staged files disappear on rejection.
+internal val animationKey = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
+internal const val MAX_CLIP = 4L * 1024 * 1024
+
+private fun unpackCatalog(archive: File, output: File, clips: MutableMap<String, File>) {
     ZipFile(archive).use { zip ->
-        require(zip.size() == 1)
-        val entry = zip.entries().nextElement()
-        require(entry.name.matches(Regex("""[^/\\]+\.(db|sqlite|sqlite3)""", RegexOption.IGNORE_CASE)))
-        require(entry.size in 512..ProgramImport.MAX_BYTES)
-        val crc = CRC32()
-        var written = 0L
-        zip.getInputStream(entry).use { input ->
-            output.outputStream().use { out ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    written += count
-                    require(written <= entry.size)
-                    crc.update(buffer, 0, count)
-                    out.write(buffer, 0, count)
+        require(zip.size() in 1..129)
+        var database = false
+        var total = 0L
+        for (entry in zip.entries()) {
+            val key = entry.name.removePrefix("animations/").removeSuffix(".mp4")
+            val target = if (entry.name.matches(Regex("""[^/\\]+\.(db|sqlite|sqlite3)""", RegexOption.IGNORE_CASE))) {
+                require(!database && entry.size in 512..ProgramImport.MAX_BYTES)
+                database = true
+                output
+            } else {
+                require(entry.name == "animations/$key.mp4" && key.length <= 128 && animationKey.matches(key))
+                require(key !in clips && entry.size in 32..MAX_CLIP)
+                File.createTempFile("clip-", ".tmp", output.parentFile).also { clips[key] = it }
+            }
+            total += entry.size
+            require(total <= ProgramImport.MAX_BYTES)
+            val crc = CRC32()
+            var written = 0L
+            zip.getInputStream(entry).use { input ->
+                target.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        written += count
+                        require(written <= entry.size)
+                        crc.update(buffer, 0, count)
+                        out.write(buffer, 0, count)
+                    }
                 }
             }
+            require(written == entry.size && crc.value == entry.crc)
+            if (target != output) {
+                val header = java.io.DataInputStream(target.inputStream()).use { it.readInt(); it.readInt() }
+                require(header == 0x66747970) // MP4 ftyp
+            }
         }
-        require(written == entry.size && crc.value == entry.crc)
+        require(database)
     }
+}
+
+internal fun SQLiteConnection.animationKeys() = prepare(ProgramImport.rules.animationKeys).useStmt { s ->
+    buildSet { while (s.step()) add(s.getText(0)) }
 }
 
 internal suspend fun SwonalDatabase.importPrograms(
@@ -96,6 +119,9 @@ internal suspend fun SwonalDatabase.importPrograms(
     val upload = File.createTempFile("catalog-", ".db", target.parentFile)
     var extracted: File? = null
     var staged: File? = null
+    val clips = mutableMapOf<String, File>()
+    val created = mutableListOf<File>()
+    var published = false
     try {
         val digest = expectedSha256?.let { java.security.MessageDigest.getInstance("SHA-256") }
         upload.outputStream().use { out ->
@@ -114,11 +140,14 @@ internal suspend fun SwonalDatabase.importPrograms(
         val source = if (zipped) {
             File.createTempFile("unpacked-", ".db", target.parentFile).also {
                 extracted = it
-                unpackCatalog(upload, it)
+                unpackCatalog(upload, it, clips)
             }
         } else upload
         val driver = BundledSQLiteDriver()
-        driver.open(source.path).use { it.validatePackage() }
+        driver.open(source.path).use {
+            it.validatePackage()
+            if (clips.isNotEmpty()) require(it.animationKeys().containsAll(clips.keys))
+        }
         val dest = File.createTempFile("merged-", ".db", target.parentFile)
         staged = dest
         if (target.exists()) target.copyTo(dest, overwrite = true)
@@ -139,15 +168,29 @@ internal suspend fun SwonalDatabase.importPrograms(
                 it.getInt(0) to it.getInt(1)
             }
         }
-        val keys = ProgramLibrary(dest).movementKeys()
+        val entries = ProgramLibrary(dest).movementEntries(programLibrary.definitions)
         require(authorized())
         // Roll back movement inserts if the kiosk locks or publication fails.
-        val added = addProgramMovements(keys, true) {
+        fun installClip(key: String): String? {
+            val clip = clips[key] ?: return null
+            val dir = requireNotNull(programLibrary.mediaDir)
+            dir.mkdirs()
+            val file = File(dir, "program-$key.mp4")
+            if (!file.exists()) {
+                check(clip.renameTo(file))
+                created.add(file)
+            }
+            return "/media/${file.name}"
+        }
+        val added = addProgramMovements(entries, true, ::installClip) {
             require(unlocked())
             check(dest.renameTo(target))
         }
+        published = true
         CatalogResult(counts.first, counts.second, added)
     } finally {
+        if (!published) created.forEach { it.delete() }
+        clips.values.forEach { it.delete() }
         upload.delete()
         extracted?.delete()
         staged?.delete()

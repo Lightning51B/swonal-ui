@@ -22,7 +22,7 @@ internal fun ProgramLibrary.packageMissing(ids: Set<String>, archive: File): Str
     require(source.isFile && ids.isNotEmpty())
     val subset = File.createTempFile("sync-programs-", ".db", source.parentFile)
     try {
-        BundledSQLiteDriver().open(subset.path).use { db ->
+        val keys = BundledSQLiteDriver().open(subset.path).use { db ->
             db.execSQL("PRAGMA trusted_schema=OFF")
             ProgramImport.rules.schema.forEach { db.execSQL(it) }
             db.execSQL("PRAGMA user_version=3")
@@ -39,12 +39,26 @@ internal fun ProgramLibrary.packageMissing(ids: Set<String>, archive: File): Str
             // The first merge statement normally chooses all previously unseen IDs.
             ProgramImport.rules.merge.drop(1).forEach { db.execSQL(it) }
             db.execSQL("COMMIT")
+            db.animationKeys()
         }
         require(subset.length() in 512..ProgramImport.MAX_BYTES)
         val digest = MessageDigest.getInstance("SHA-256")
         ZipOutputStream(DigestOutputStream(archive.outputStream().buffered(), digest)).use { zip ->
             zip.putNextEntry(ZipEntry("program-library.db"))
             subset.inputStream().use { it.copyTo(zip, 65536) }
+            zip.closeEntry()
+            var size = subset.length()
+            var count = 0
+            for (key in keys) {
+                if (key.length > 128 || !animationKey.matches(key)) continue
+                val file = mediaDir?.resolve("program-$key.mp4") ?: continue
+                if (!file.isFile) continue
+                size += file.length()
+                require(++count <= 128 && size <= ProgramImport.MAX_BYTES && file.length() in 32..MAX_CLIP)
+                zip.putNextEntry(ZipEntry("animations/$key.mp4"))
+                file.inputStream().use { it.copyTo(zip, 65536) }
+                zip.closeEntry()
+            }
         }
         require(archive.length() in 512..ProgramImport.MAX_BYTES)
         return digest.digest().joinToString("") { "%02x".format(it) }

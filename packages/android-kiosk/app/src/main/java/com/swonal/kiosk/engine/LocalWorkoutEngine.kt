@@ -149,7 +149,7 @@ class LocalWorkoutEngine(
         val report = db.seedIfEmpty(seedJson, includeDemoUsersAndRoutines, core, catalogInsertsDirty)
         if (catalog != null) {
             try {
-                db.addProgramMovements(db.programLibrary.movementKeys(), catalogInsertsDirty)
+                db.addProgramMovements(db.programLibrary.movementEntries(), catalogInsertsDirty)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
