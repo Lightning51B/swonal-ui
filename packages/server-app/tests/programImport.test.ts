@@ -44,6 +44,7 @@ it('imports only program workouts and their missing movements, without overwriti
     expect((await upload(corrupt)).status).toBe(400);
     expect(await prisma.exercise.count({ where: { catalogKey: key } })).toBe(0);
     const imported = await upload(zipped({ 'program-library.db': data }));
+    expect(await (await fetch(url + '/movements')).json()).toEqual({ p: 'Bench Press' });
     expect(await imported.json()).toEqual({ programs: 1, workouts: 1, movementsAdded: 1 });
     expect(await prisma.exercise.count({ where: { catalogKey: unused } })).toBe(0);
     const id = CATALOG_EXERCISES.find(e => e.key === key)!.id;

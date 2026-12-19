@@ -9,7 +9,7 @@ export function programLibraryPath() {
   return process.env.SWONAL_PROGRAM_LIBRARY_DB || resolve(__dirname, root, 'data/program-library.db');
 }
 
-export async function readProgramLibrary(id?: string, workoutId?: string) {
+export async function readProgramLibrary(id?: string, workoutId?: string, movements = false) {
   const path = programLibraryPath();
   if (!existsSync(path)) return [];
   const { DatabaseSync } = await import('node:sqlite');
@@ -17,6 +17,15 @@ export async function readProgramLibrary(id?: string, workoutId?: string) {
   try {
     db.exec('PRAGMA trusted_schema=OFF');
     if (db.prepare('PRAGMA user_version').get()?.user_version !== 3) return [];
+    if (movements) {
+      const rows = db.prepare(`
+        SELECT d.program_id, group_concat(DISTINCT coalesce(x.swonal_name, m.name)) AS names
+        FROM program_workouts d JOIN workout_sets s ON s.workout_id = d.workout_id
+        JOIN movements m ON m.id = s.movement_id JOIN movement_matches x ON x.movement_id = m.id
+        WHERE x.method <> 'rest' GROUP BY d.program_id
+      `).all();
+      return rows;
+    }
     if (workoutId) {
       const rows = db
         .prepare(

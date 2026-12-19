@@ -724,6 +724,13 @@ const PUBLIC_USER_SELECT = {
     }
   });
 
+  router.get('/program-library/movements', async (_req, res, next) => {
+    try {
+      const rows = z.array(z.object({ program_id: z.string(), names: z.string() }))
+        .parse(await readProgramLibrary(undefined, undefined, true));
+      res.json(Object.fromEntries(rows.map(row => [row.program_id, row.names])));
+    } catch (err) { next(err); }
+  });
   router.get('/program-library', async (req, res, next) => {
     try {
       const key = z.string().min(1).max(128).optional();
