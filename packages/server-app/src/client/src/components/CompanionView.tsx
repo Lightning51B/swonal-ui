@@ -2650,7 +2650,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
         {!showInitialBootstrapState && tab === 'builder' && (
           <div className="space-y-4">
-            {activeUser && <TrainingPrograms server={isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
+            {activeUser && <TrainingPrograms companion={!isSyncHub && telemetry.weight_enabled ? 'locked' : 'available'} server={isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
               busy={swonal.busy !== null} onStart={tpl => {
                 void startWorkoutTemplate(tpl).then(result => {
                   if (result !== 'started') return;

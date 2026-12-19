@@ -1,3 +1,4 @@
+import { CompanionLibrary } from './CompanionLibrary';
 import { CatalogImport, CatalogWorkouts } from './CatalogImport';
 import { ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -425,6 +426,7 @@ function WeeklyCalendar({
 }
 
 export function TrainingPrograms({
+  companion,
   userId,
   userName,
   exercises,
@@ -439,11 +441,19 @@ export function TrainingPrograms({
   exercises: Exercise[];
   templates: WorkoutTemplate[];
   busy: boolean;
+  companion?: 'available' | 'locked';
   server?: boolean;
   action?: string;
   onStart: (template: WorkoutTemplate) => void;
 }) {
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [browsing, setBrowsing] = useState(false);
+  useEffect(() => {
+    if (companion === 'locked') {
+      setBrowsing(false);
+      setOrder('All');
+    }
+  }, [companion]);
   const [workouts, setWorkouts] = useState(false);
   const [library, setLibrary] = useState<Reference[]>([]);
   const [reference, setReference] = useState<Reference>();
@@ -624,6 +634,43 @@ export function TrainingPrograms({
       [p.name, p.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   );
 
+  function renderReference(p: Reference) {
+    return (
+      <div className="p-3">
+        <button type="button" className={control} onClick={() => shelf('stars', p.id)}>
+          {saved.stars.includes(p.id) ? '★ Favorite' : '☆ Favorite'}
+        </button>
+        <ReferenceSchedule
+          plan={p}
+          routines={routines}
+          userId={userId}
+          busy={busy || pending}
+          onEnroll={() => {
+            setBrowsing(false);
+            clearFilters();
+            setExpanded('');
+            refresh((n) => n + 1);
+          }}
+          action={action}
+          onStart={(tpl) => {
+            setBrowsing(false);
+            clearFilters();
+            refresh((n) => n + 1);
+            onStart(tpl);
+          }}
+          onCopy={(schedule) => {
+            setBrowsing(false);
+            clearFilters();
+            setReference(p);
+            setWeeks(schedule);
+            setEditing(true);
+            setExpanded('');
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <section className="surface-card rounded-3xl p-5 space-y-4">
       <div className="flex flex-wrap gap-2 items-center justify-between">
@@ -653,12 +700,36 @@ export function TrainingPrograms({
           refresh((n) => n + 1);
         }} />
         {!!library.length && <div className="grid grid-cols-2 gap-2">
-          {['Programs', 'Workouts'].map((name, i) => (
+          {companion && (
+            <button type="button" className={control + ' col-span-full'} style={accent}
+              disabled={companion === 'locked'} onClick={() => { clearFilters(); setBrowsing(true); }}>
+              Program library
+            </button>
+          )}
+          {[companion ? 'My programs' : 'Programs', 'Workouts'].map((name, i) => (
             <button key={name} type="button" className={control} aria-pressed={workouts === !!i}
               style={workouts === !!i ? accent : undefined} onClick={() => setWorkouts(!!i)}>{name}</button>
           ))}
         </div>}
       </>}
+      {companion === 'available' && browsing && (
+        <CompanionLibrary
+          userId={userId} library={library} programs={visibleLibrary} order={order} setOrder={setOrder}
+          onOpen={id => shelf('recent', id)} renderDetail={renderReference}
+          onExit={target => {
+            clearFilters();
+            setBrowsing(false);
+            if (target === 'close') return;
+            setWorkouts(target === 'workouts');
+            if (target === 'create') {
+              setEditing(true);
+              setWeeks([[]]);
+              setReference(undefined);
+              setError('');
+            }
+          }}
+        />
+      )}
       {workouts ? (
         <CatalogWorkouts key={reload} userId={userId} disabled={busy || pending} queue={action === 'Queue next'} onStart={onStart} />
       ) : editing ? (
@@ -786,6 +857,17 @@ export function TrainingPrograms({
         </form>
       ) : (
         <>
+          {companion && <div className="flex flex-wrap gap-2">
+            {plans.length > 1 && <>
+              <input className={control + ' min-w-0 flex-1'} aria-label="Search my programs"
+                placeholder="Search my programs" value={query} onChange={e => setQuery(e.target.value)} />
+              <button type="button" className={control} aria-pressed={order === 'Favorites'}
+                style={order === 'Favorites' ? accent : undefined}
+                onClick={() => setOrder(order === 'Favorites' ? 'All' : 'Favorites')}>Favorites</button>
+            </>}
+            <button type="button" className={control} disabled={pending} onClick={() => refresh(n => n + 1)}>Refresh</button>
+          </div>}
+          {!companion && <>
           <div className="flex flex-wrap gap-1">
             {['All', 'Recommended', 'Favorites', 'Recent'].map((v) => (
               <button
@@ -908,11 +990,12 @@ export function TrainingPrograms({
               Refresh
             </button>
           </div>
-          {!visible.length && !visibleLibrary.length && (
+          </>}
+          {!visible.length && (companion || !visibleLibrary.length) && (
             <p className="text-sm opacity-75">
               {pending
                 ? 'Loading…'
-                : plans.length || library.length
+                : plans.length || (!companion && library.length)
                   ? 'No matches.'
                   : 'Build a week from saved routines, then repeat or customize it.'}
             </p>
@@ -1018,6 +1101,7 @@ export function TrainingPrograms({
               </details>
             );
           })}
+          {!companion && <>
           {!!visibleLibrary.length && (
             <h3 className="font-bold">Program library · {visibleLibrary.length}</h3>
           )}
@@ -1050,36 +1134,7 @@ export function TrainingPrograms({
                   </span>
                   <ChevronRight size={20} aria-hidden className={expanded === p.id ? 'rotate-90' : ''} />
                 </button>
-                {expanded === p.id && (
-                  <div className="p-3">
-                    <button type="button" className={control} onClick={() => shelf('stars', p.id)}>
-                      {saved.stars.includes(p.id) ? '★ Favorite' : '☆ Favorite'}
-                    </button>
-                    <ReferenceSchedule
-                      plan={p}
-                      routines={routines}
-                      userId={userId}
-                      busy={busy || pending}
-                      onEnroll={() => {
-                        clearFilters();
-                        setExpanded('');
-                        refresh((n) => n + 1);
-                      }}
-                      action={action}
-                      onStart={(tpl) => {
-                        clearFilters();
-                        refresh((n) => n + 1);
-                        onStart(tpl);
-                      }}
-                      onCopy={(schedule) => {
-                        setReference(p);
-                        setWeeks(schedule);
-                        setEditing(true);
-                        setExpanded('');
-                      }}
-                    />
-                  </div>
-                )}
+                {expanded === p.id && renderReference(p)}
               </article>
             ))}
           </div>
@@ -1088,13 +1143,14 @@ export function TrainingPrograms({
               Show more
             </button>
           )}
+          </>}
         </>
       )}
     </section>
   );
 }
 
-type Reference = Pick<Plan, 'id' | 'name' | 'description' | 'level'> & {
+export type Reference = Pick<Plan, 'id' | 'name' | 'description' | 'level'> & {
   goals?: string;
   trainingType?: string;
   maxSeconds?: number;
