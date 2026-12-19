@@ -1625,8 +1625,8 @@ async def test_a_switch_to_stock_whose_wait_ends_with_the_latch_on_does_not_rele
             hung.stdout.feed_eof()
             hung.stderr.feed_eof()
 
-        async def zero():
-            confirmed = await real_off()
+        async def zero(**kwargs):
+            confirmed = await real_off(**kwargs)
             zeros.append(confirmed)
             if len(zeros) == 2:  # the first zero (after the switch's own disengage): the wait follows
                 loop.call_later(0.05, latch_on_by_itself)
@@ -14143,7 +14143,7 @@ async def test_queued_switches_each_hold_and_disengage_inside_the_transition_loc
         side_effect=lambda reason: (held.remove(reason), order.append("release"))
     )
 
-    async def disengage():
+    async def disengage(**_kwargs):
         order.append("disengage")
         return True
 
@@ -14492,6 +14492,318 @@ async def test_refused_press_disengage_goes_past_a_mode_switch_bring_up(monkeypa
         release.set()
         bridge.end_engage_block("mode switch to Custom")
         await _settle(init)
+        await _stop_loop(bridge)
+
+
+def _relay_presses_to_the_handler(bridge: MotorBridge) -> list:
+    """Run every press the board relays through handle_ble_event, as main.py's callback does
+    (one task per press). Returns the list of those tasks."""
+    handled: list = []
+    bridge._ble_button_callbacks = [
+        lambda ev: handled.append(asyncio.ensure_future(daemon_main.handle_ble_event(ev)))
+    ]
+    return handled
+
+
+def _press_relayed_by_the_board(bridge: MotorBridge, ctrl, latch_lb: float = 15.0) -> None:
+    """A handle button-1 press during a switch, as on build 18 (12-18): the board's firmware
+    latches its resistance on by itself, then relays the press (0x2003, payload 01 01)."""
+    ctrl._new_sample(device_enabled=True, applied_resistance_lb=latch_lb)
+    bridge._on_swolectl_frame(
+        SimpleNamespace(
+            message_type=0x2003,
+            payload=bytes.fromhex("aabbcc002c01030001010000ffffffff65010000"),
+            source=2,
+        )
+    )
+
+
+async def test_a_second_press_inside_the_debounce_window_during_a_switch_is_refused_too(
+    monkeypatch, tmp_path, caplog
+):
+    """Build 18 on a Tonal V1 (12-18, DEPLOY-18 B3.1, tonal-dsx.146): during a Switch to Custom
+    with 15 lb on, presses about a second apart were each refused and disengaged within ms, but
+    a press 0.32 s after a refused one got no answer at all: the 0.40 s button debounce dropped
+    it before any handler saw it. The board's firmware had latched on for it (at the 15 lb it
+    still held), and only the uncommanded-engage guard turned it off ~0.56 s later. Every press
+    during a switch is now answered with a refusal and a disengage, however close together."""
+    bridge, ctrl, log, broadcasts = await _refused_press_bridge(monkeypatch, "mode_switch", tmp_path)
+    handled = _relay_presses_to_the_handler(bridge)
+    caplog.set_level(logging.WARNING)
+    try:
+        mark = len(log)
+        _press_relayed_by_the_board(bridge, ctrl)
+        await asyncio.wait_for(asyncio.gather(*handled), 3.0)
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"]
+        assert ctrl.telemetry.device_enabled is False
+
+        await asyncio.sleep(0.05)  # well inside the 0.40 s debounce window
+        _press_relayed_by_the_board(bridge, ctrl)
+        assert len(handled) == 2, "the second press never reached the handler"
+        await asyncio.wait_for(asyncio.gather(*handled), 3.0)
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance", "disable_resistance"]
+        assert ctrl.telemetry.device_enabled is False  # the firmware's latch was answered
+        refusals = [
+            r for r in caplog.records if r.getMessage().startswith("Button engage refused")
+        ]
+        assert len(refusals) == 2
+        # The second one came through the debounce path (the one that used to drop it).
+        assert "(a press inside the debounce window)" not in refusals[0].getMessage()
+        assert "(a press inside the debounce window)" in refusals[1].getMessage()
+        assert [b["reason"] for b in broadcasts if b.get("type") == "safety_event"] == [
+            "MODE_SWITCH_IN_PROGRESS",
+            "MODE_SWITCH_IN_PROGRESS",
+        ]
+        # Both presses are still broadcast, as they were, with the wire format unchanged.
+        presses = [b for b in broadcasts if b.get("type") == "handle_event"]
+        assert len(presses) == 2 and not any("debounced" in b for b in presses)
+        assert "enable_resistance" not in _motor_writes(log, "ctrl", mark)
+        assert bridge.weight_enabled is False
+    finally:
+        bridge.end_engage_block("mode switch to Custom")
+        await _stop_loop(bridge)
+
+
+async def test_a_press_inside_the_debounce_window_still_toggles_nothing_without_a_hold(
+    monkeypatch, tmp_path
+):
+    """Outside a switch the debounce is unchanged: a press inside 0.40 s of an accepted one is
+    not a new toggle. It sends nothing and is not broadcast (so a bouncing button can't engage
+    and at once disengage). Also when engages were held as the board relayed it but no longer
+    are when it is handled: such a press never engages."""
+    monkeypatch.setattr(motor_bridge_mod, "LINK_RECONNECT_INTERVAL_SEC", 1e9)
+    log: list = []
+    ctrl = LinkFakeController("ctrl", log)
+    bridge = _hw_bridge(ctrl, tmp_path)
+    monkeypatch.setattr(bridge, "UNCOMMANDED_LATCH_GRACE_SEC", 1e9)
+    broadcasts = _capture_broadcasts(monkeypatch, bridge)
+    await bridge.initialize()
+    handled = _relay_presses_to_the_handler(bridge)
+    press = bytes.fromhex("aabbcc002c01030001010000ffffffff65010000")
+    try:
+        mark = len(log)
+        bridge._on_swolectl_frame(SimpleNamespace(message_type=0x2003, payload=press, source=2))
+        await asyncio.wait_for(asyncio.gather(*handled), 3.0)
+        assert _motor_writes(log, "ctrl", mark) == ["enable_resistance"]
+        assert bridge.weight_enabled is True
+
+        await asyncio.sleep(0.05)
+        bridge._on_swolectl_frame(SimpleNamespace(message_type=0x2003, payload=press, source=2))
+        await asyncio.wait_for(asyncio.gather(*handled), 3.0)
+        assert _motor_writes(log, "ctrl", mark) == ["enable_resistance"]
+        assert bridge.weight_enabled is True
+        assert len([b for b in broadcasts if b.get("type") == "handle_event"]) == 1
+
+        # Relayed while a switch held engages, handled after the hold ended: still nothing.
+        await daemon_main.handle_ble_event(dict(HANDLE_TOGGLE, source="mcb_ble", debounced=True))
+        assert _motor_writes(log, "ctrl", mark) == ["enable_resistance"]
+        assert len([b for b in broadcasts if b.get("type") == "handle_event"]) == 1
+    finally:
+        await _stop_loop(bridge)
+
+
+async def test_refused_presses_queued_behind_the_command_lock_share_one_disengage(
+    monkeypatch, tmp_path
+):
+    """Presses refused while another command holds the lock (e.g. a switch's commit, or a profile
+    write) don't each queue a disengage: one write, sent after all of them, answers them all.
+    A burst of presses (or a button relayed over and over) can't queue a burst of writes ahead of
+    the switch's own commands, and each new disengage write would also move the point a switch's
+    commit must see a newer off sample after."""
+    bridge, ctrl, log, broadcasts = await _refused_press_bridge(monkeypatch, "mode_switch", tmp_path)
+    await bridge._cmd_lock.acquire()
+    presses: list = []
+    try:
+        ctrl._new_sample(device_enabled=True)
+        mark = len(log)
+        presses = [
+            asyncio.ensure_future(daemon_main.handle_ble_event(dict(HANDLE_TOGGLE)))
+            for _ in range(5)
+        ]
+        await asyncio.sleep(0.1)
+        assert _motor_writes(log, "ctrl", mark) == []
+        bridge._cmd_lock.release()
+        await asyncio.wait_for(asyncio.gather(*presses), 3.0)
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"]
+        assert ctrl.telemetry.device_enabled is False
+        assert [b["reason"] for b in broadcasts if b.get("type") == "safety_event"] == [
+            "MODE_SWITCH_IN_PROGRESS"
+        ] * 5
+    finally:
+        if bridge._cmd_lock.locked() and not presses:
+            bridge._cmd_lock.release()
+        bridge.end_engage_block("mode switch to Custom")
+        await _settle_tasks(*presses)
+        await _stop_loop(bridge)
+
+
+async def test_presses_during_a_refused_press_disengage_write_get_one_write_after_them(
+    monkeypatch, tmp_path
+):
+    """A write already going out when a press comes may reach the board before that press's
+    latch: such presses are not answered by it. They share one more write, sent after them."""
+    bridge, ctrl, log, broadcasts = await _refused_press_bridge(monkeypatch, "mode_switch", tmp_path)
+    entered = threading.Event()
+    go_on = threading.Event()
+    real_disable = ctrl.disable_resistance
+
+    def slow_disable():
+        entered.set()
+        go_on.wait(3.0)
+        real_disable()
+
+    ctrl.disable_resistance = slow_disable
+    presses: list = []
+    try:
+        ctrl._new_sample(device_enabled=True)
+        mark = len(log)
+        presses.append(asyncio.ensure_future(daemon_main.handle_ble_event(dict(HANDLE_TOGGLE))))
+        assert await _wait_for(entered.is_set)
+        for _ in range(2):
+            presses.append(
+                asyncio.ensure_future(daemon_main.handle_ble_event(dict(HANDLE_TOGGLE)))
+            )
+        await asyncio.sleep(0.05)
+        go_on.set()
+        await asyncio.wait_for(asyncio.gather(*presses), 3.0)
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance", "disable_resistance"]
+        assert len([b for b in broadcasts if b.get("type") == "safety_event"]) == 3
+    finally:
+        go_on.set()
+        bridge.end_engage_block("mode switch to Custom")
+        await _settle_tasks(*presses)
+        await _stop_loop(bridge)
+
+
+async def test_presses_sharing_a_disengage_that_fails_do_not_each_retry(monkeypatch, tmp_path):
+    """Second-model review (12-18): a shared write that fails must not turn the presses that
+    waited for it into one more write each, one after another (each a full write timeout under
+    the lock on a failing link). A press that waited for an attempt begun after it came takes
+    that attempt's outcome as its one try, as each press had one try before."""
+    bridge, ctrl, log, broadcasts = await _refused_press_bridge(monkeypatch, "mode_switch", tmp_path)
+    entered = threading.Event()
+    go_on = threading.Event()
+    real_disable = ctrl.disable_resistance
+    calls: list = []
+
+    def disable():
+        calls.append(1)
+        if len(calls) == 1:  # the first press's write: in flight while the others come
+            entered.set()
+            go_on.wait(3.0)
+            real_disable()
+            return
+        log.append(("ctrl", "disable_resistance"))
+        raise RuntimeError("serial write timed out")  # every later write fails
+
+    ctrl.disable_resistance = disable
+    presses: list = []
+    try:
+        ctrl._new_sample(device_enabled=True)
+        mark = len(log)
+        presses.append(asyncio.ensure_future(daemon_main.handle_ble_event(dict(HANDLE_TOGGLE))))
+        assert await _wait_for(entered.is_set)
+        for _ in range(3):
+            presses.append(
+                asyncio.ensure_future(daemon_main.handle_ble_event(dict(HANDLE_TOGGLE)))
+            )
+        await asyncio.sleep(0.05)
+        go_on.set()
+        await asyncio.wait_for(asyncio.gather(*presses), 3.0)
+        # The first write, then one follow-up for the three presses that came during it (it
+        # fails); not one more failing write per press.
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance", "disable_resistance"]
+        assert len([b for b in broadcasts if b.get("type") == "safety_event"]) == 4
+        assert bridge.state == "FAULT" and bridge.weight_enabled is True  # possibly on
+    finally:
+        go_on.set()
+        bridge.end_engage_block("mode switch to Custom")
+        await _settle_tasks(*presses)
+        await _stop_loop(bridge)
+
+
+async def test_presses_queued_behind_the_lock_share_a_disengage_that_fails(monkeypatch, tmp_path):
+    """Second-model review, run 2 (12-18): presses refused while a disengage they wait for is
+    still queued for the lock are answered by its write, which starts after them, also when it
+    fails: one failing write for the burst, not a second one for the first press that waited."""
+    bridge, ctrl, log, broadcasts = await _refused_press_bridge(monkeypatch, "mode_switch", tmp_path)
+
+    def failing_disable():
+        log.append(("ctrl", "disable_resistance"))
+        raise RuntimeError("serial write timed out")
+
+    ctrl.disable_resistance = failing_disable
+    await bridge._cmd_lock.acquire()
+    presses: list = []
+    try:
+        mark = len(log)
+        presses = [
+            asyncio.ensure_future(daemon_main.handle_ble_event(dict(HANDLE_TOGGLE)))
+            for _ in range(5)
+        ]
+        await asyncio.sleep(0.1)
+        assert _motor_writes(log, "ctrl", mark) == []
+        bridge._cmd_lock.release()
+        await asyncio.wait_for(asyncio.gather(*presses), 3.0)
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"]
+        assert len([b for b in broadcasts if b.get("type") == "safety_event"]) == 5
+        assert bridge.state == "FAULT" and bridge.weight_enabled is True  # possibly on
+    finally:
+        if bridge._cmd_lock.locked() and not presses:
+            bridge._cmd_lock.release()
+        bridge.end_engage_block("mode switch to Custom")
+        await _settle_tasks(*presses)
+        await _stop_loop(bridge)
+
+
+async def test_a_press_waiting_behind_one_parked_before_a_bring_up_still_goes_past_its_lock(
+    monkeypatch, tmp_path
+):
+    """Second-model review (12-18, checked: not a bug): a refused press whose disengage is parked
+    on the lock behind a switch's bring-up, and a second press during that bring-up which waits
+    for it. The parked disengage goes past the bring-up's lock once its WEIGHT OFF bypass opens,
+    and answers both (its write starts after both presses) while the bring-up still holds the
+    lock, not after it. The bypass is held shut until the second press is waiting, so the test
+    always takes that path."""
+    bridge, ctrl, log, broadcasts = await _refused_press_bridge(monkeypatch, "mode_switch", tmp_path)
+    entered, release = _held_handshake(ctrl)
+    bypass = {"open": False}
+    real_can_preempt = bridge._can_preempt_bring_up
+    monkeypatch.setattr(
+        bridge, "_can_preempt_bring_up", lambda: bypass["open"] and real_can_preempt()
+    )
+    await bridge._cmd_lock.acquire()  # e.g. a weight change an app sent during the switch
+    init = asyncio.ensure_future(bridge.initialize(disable_first=True))
+    presses: list = []
+    try:
+        await asyncio.sleep(0.05)  # the bring-up is queued for the lock first
+        # No latch reading for either press (a sample reading it on in FAULT would make a press
+        # a WEIGHT OFF, which goes past the lock by itself): both take the refused path.
+        mark = len(log)
+        presses.append(asyncio.ensure_future(daemon_main.handle_ble_event(dict(HANDLE_TOGGLE))))
+        await asyncio.sleep(0.05)
+        bridge._cmd_lock.release()
+        assert await _wait_for(entered.is_set)  # the bring-up holds the lock, in its handshake
+        presses.append(asyncio.ensure_future(daemon_main.handle_ble_event(dict(HANDLE_TOGGLE))))
+        await asyncio.sleep(0.1)
+        assert _motor_writes(log, "ctrl", mark) == []  # the first one's disengage is parked
+        assert not any(p.done() for p in presses)  # and the second press waits for it
+        bypass["open"] = True  # the bring-up's port is writable (rechecked by parked WEIGHT OFFs)
+        await asyncio.wait_for(asyncio.gather(*presses), 3.0)
+        assert not init.done()  # answered while the bring-up still held the lock
+        assert _motor_writes(log, "ctrl", mark) == ["disable_resistance"]  # one write for both
+        assert len([b for b in broadcasts if b.get("type") == "safety_event"]) == 2
+        release.set()
+        await asyncio.wait_for(init, 5.0)
+        assert "enable_resistance" not in _motor_writes(log, "ctrl", mark)
+    finally:
+        bypass["open"] = True
+        release.set()
+        if bridge._cmd_lock.locked() and not init.done() and not entered.is_set():
+            bridge._cmd_lock.release()
+        bridge.end_engage_block("mode switch to Custom")
+        await _settle(init)
+        await _settle_tasks(*presses)
         await _stop_loop(bridge)
 
 
