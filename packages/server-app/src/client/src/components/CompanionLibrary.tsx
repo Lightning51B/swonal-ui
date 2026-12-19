@@ -70,18 +70,12 @@ function GoalRow({
     </section>
   );
 }
-function readFilters(key: string): Filters {
-  try {
-    const data = JSON.parse(localStorage.getItem(key) || '{}');
-    return Object.fromEntries(filters.filter((k) => typeof data?.[k] === 'string').map((k) => [k, data[k]]));
-  } catch {
-    return {};
-  }
-}
 export function CompanionLibrary({
   library,
   programs,
-  userId,
+  filtersValue: f,
+  update,
+  offline,
   order,
   setOrder,
   onExit,
@@ -90,7 +84,9 @@ export function CompanionLibrary({
 }: {
   library: Reference[];
   programs: Reference[];
-  userId: string;
+  filtersValue: Filters;
+  update: (values: Filters) => void;
+  offline: boolean;
   order: string;
   setOrder: (order: string) => void;
   onExit: (target: 'mine' | 'close' | 'workouts' | 'create') => void;
@@ -99,8 +95,6 @@ export function CompanionLibrary({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const results = useRef<HTMLDivElement>(null);
-  const key = 'swonal:programFilters:' + userId;
-  const [f, update] = useState<Filters>(() => readFilters(key));
   const [query, search] = useState('');
   const [letter, jump] = useState('');
   const [more, expand] = useState(false);
@@ -127,13 +121,6 @@ export function CompanionLibrary({
       el.close();
     };
   }, []);
-  useEffect(() => {
-    try {
-      localStorage.setItem(key, JSON.stringify(f));
-    } catch {
-      /* Session only */
-    }
-  }, [key, f]);
   useEffect(() => {
     setPage(0);
     results.current?.scrollTo(0, 0);
@@ -191,6 +178,7 @@ export function CompanionLibrary({
         back();
       }}
     >
+      {offline && <p role="status">Program preferences haven’t synced. Retrying…</p>}
       {selected && (
         <div className="pl-detail">
           <div className="pl-line">
@@ -274,7 +262,7 @@ export function CompanionLibrary({
                 value={f[k] || ''}
                 data-active={!!f[k]}
                 onChange={(e) => {
-                  update({ ...f, [k]: e.target.value });
+                  update({ [k]: e.target.value });
                   view('');
                 }}
               >

@@ -1,3 +1,4 @@
+import { useProgramShelf } from './useProgramShelf';
 import { CompanionLibrary } from './CompanionLibrary';
 import { CatalogImport, CatalogWorkouts } from './CatalogImport';
 import { ChevronRight } from 'lucide-react';
@@ -545,25 +546,9 @@ export function TrainingPrograms({
     return () => controller.abort();
   }, [order, userId, reload]);
   const [preferred, setPreferred] = useState<number[]>([]);
-  const [saved, setSaved] = useState(() => readShelf(userId));
+  const {saved, shelf, update, offline} = useProgramShelf(userId, browsing || !companion);
   const [copies, setCopies] = useState<WorkoutTemplate[]>([]);
   for (const t of copies) if (t.userId === userId && !byId.has(t.id)) byId.set(t.id, t);
-  function shelf(field: 'stars' | 'recent', id: string) {
-    const list = saved[field];
-    const next = {
-      ...saved,
-      [field]:
-        field === 'stars' && list.includes(id)
-          ? list.filter((v) => v !== id)
-          : [id, ...list.filter((v) => v !== id)].slice(0, field === 'stars' ? 500 : 20),
-    };
-    setSaved(next);
-    try {
-      localStorage.setItem('programShelf:' + userId, JSON.stringify(next));
-    } catch {
-      /* Memory-only browsing */
-    }
-  }
   async function change(p: Plan, action: string, fields: Record<string, unknown> = {}) {
     if (pending || busy) return;
     setPending(true);
@@ -712,9 +697,10 @@ export function TrainingPrograms({
           ))}
         </div>}
       </>}
+      {offline && !browsing && <p role="status">Program preferences haven’t synced. Retrying…</p>}
       {companion === 'available' && browsing && (
         <CompanionLibrary
-          userId={userId} library={library} programs={visibleLibrary} order={order} setOrder={setOrder}
+          filtersValue={saved.filters} update={update} offline={offline} library={library} programs={visibleLibrary} order={order} setOrder={setOrder}
           onOpen={id => shelf('recent', id)} renderDetail={renderReference}
           onExit={target => {
             clearFilters();
@@ -1417,14 +1403,4 @@ function WorkoutSets({ day }: { day: LibraryDay }) {
       )}
     </>
   );
-}
-
-function readShelf(userId: string): { stars: string[]; recent: string[] } {
-  try {
-    const data = JSON.parse(localStorage.getItem('programShelf:' + userId) ?? 'null');
-    if (Array.isArray(data?.stars) && Array.isArray(data?.recent)) return data;
-  } catch {
-    /* Storage may be unavailable */
-  }
-  return { stars: [], recent: [] };
 }
