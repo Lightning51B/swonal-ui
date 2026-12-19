@@ -169,6 +169,10 @@ export async function runStartupSchemaUpgrades(
     logError('[schema] adding User columns failed; not starting:', err);
     throw err;
   }
+  await client.$executeRaw`CREATE TABLE IF NOT EXISTS "ProgramShelf" (
+    "userId" TEXT NOT NULL PRIMARY KEY, "data" TEXT NOT NULL,
+    "receivedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE)`;
   await client.$executeRaw`CREATE TABLE IF NOT EXISTS "TrainingProgram" (
       "id" TEXT NOT NULL PRIMARY KEY, "userId" TEXT NOT NULL, "name" TEXT NOT NULL, "description" TEXT, "level" TEXT,
       "createdAt" DATETIME NOT NULL, "receivedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

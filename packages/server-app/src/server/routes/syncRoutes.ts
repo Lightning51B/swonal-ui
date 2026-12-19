@@ -1,3 +1,4 @@
+import { shelfSchema, syncShelf, unpackShelf } from '../services/programShelf';
 import { exportCatalog, programCatalogFingerprint, programIds, receiveCatalog } from '../services/catalogSync';
 import { insertProgram, programRecord, unpackProgram, withDays } from '../services/programs';
 import { Router } from 'express';
@@ -266,6 +267,7 @@ const SyncPushSchema = z.object({
   // Unchanged profiles of lifters the pushed sets record: created when missing, never merged.
   lifterProfiles: z.array(SyncUserSchema).default([]),
   exercises: z.array(SyncExerciseSchema).default([]),
+  programShelves: z.array(shelfSchema).default([]),
   programs: z.array(programRecord).default([]),
   templates: z.array(SyncTemplateSchema).default([]),
   sessions: z.array(SyncSessionSchema).default([]),
@@ -369,6 +371,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
       const acceptedCounts: Record<string, number> = {
         users: 0,
         exercises: 0,
+        programShelves: 0,
         programs: 0,
         templates: 0,
         sessions: 0,
@@ -573,6 +576,10 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
           }
         }
 
+        for (const shelf of bundle.programShelves) {
+          await syncShelf(tx, shelf);
+          acceptedCounts.programShelves++;
+        }
         for (const plan of bundle.programs) {
           await insertProgram(tx, plan, true);
           acceptedCounts.programs++;
@@ -842,7 +849,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
       if (acceptedCounts.exercises > 0) deps.broadcastToClients({ type: 'exercises_updated' });
       if (acceptedCounts.templates > 0) deps.broadcastToClients({ type: 'templates_updated' });
       if (
-        acceptedCounts.users + acceptedCounts.exercises + acceptedCounts.templates + acceptedCounts.programs + acceptedCounts.sessions >
+        acceptedCounts.users + acceptedCounts.exercises + acceptedCounts.templates + acceptedCounts.programs + acceptedCounts.programShelves + acceptedCounts.sessions >
         0
       ) {
         deps.notifyTonalSyncPoke?.(bundle.deviceId);
@@ -870,8 +877,9 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
     // never breaks when historical sessions/logs reference soft-deleted users, exercises, or routines.
     const includeDeleted = includeParentTombstones || sinceMs === 0;
 
-    const [programs, users, exercises, templates, sessions, setLogs, prs, friends, pendingQueuedWorkout] =
+    const [programShelves, programs, users, exercises, templates, sessions, setLogs, prs, friends, pendingQueuedWorkout] =
       await Promise.all([
+        prisma.programShelf.findMany({ where: sinceDate ? { receivedAt: { gte: sinceDate } } : {} }),
         prisma.trainingProgram.findMany({
           include: withDays,
           where: sinceDate ? { receivedAt: { gte: sinceDate } } : {},
@@ -933,6 +941,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         [
           ...setLogs.map((l) => l.userId),
           ...templates.map((t) => t.userId),
+          ...programShelves.map((p) => p.userId),
           ...programs.map((p) => p.userId),
           ...sessions.map((s) => s.userId),
         ].filter((id): id is string => !!id && !pulledUserIds.has(id))
@@ -991,6 +1000,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         updatedAtMs: e.updatedAt.getTime(),
         deletedAtMs: e.deletedAt ? e.deletedAt.getTime() : null,
       })),
+      programShelves: programShelves.map(unpackShelf),
       programs: programs.map(unpackProgram),
       templates: templates.map((t) => ({
         id: t.id,

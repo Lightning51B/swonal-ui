@@ -68,3 +68,9 @@ Each side verifies the archive checksum before importing. Existing IDs keep thei
 ## Companion exercise search
 
 `GET /api/program-library/movements` returns a JSON object keyed by program ID with comma-separated movement names. The index uses matched Swonal names when available and excludes rest periods. An empty catalog returns `{}`. The companion can search all programs with one request.
+
+## Shared program library preferences
+
+`GET /api/program-library/shelf?userId=…` returns the profile's starred program IDs, 20 most recent distinct program IDs, saved filters and revision time. POST to the same endpoint with `action` set to `favorite` (id and enabled), `view` (id), `filter` (changed filters only), `reset` (all filters) or `merge` (legacy browser preferences). Clearing one filter uses an empty string. An enrolled run's favorite flag stays separate.
+
+Home Server sync and restore bundles carry optional `programShelves` records. Newer profile preferences win by `updatedAtMs` when offline edits conflict. Older peers can omit this field.

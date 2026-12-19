@@ -27,6 +27,7 @@ model User {
   musicIntegrations      MusicIntegration[]
   templates              WorkoutTemplate[]
   programs               TrainingProgram[]
+  programShelf           ProgramShelf?
   sessions               WorkoutSession[]
   personalRecords        PersonalRecord[]
   friends                Friend[]
@@ -228,4 +229,11 @@ model TrainingProgramDay {
 
   @@id([programId, week, day])
   @@index([templateId])
+}
+
+model ProgramShelf {
+  userId     String   @id
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  data       String
+  receivedAt DateTime @default(now()) @updatedAt
 }

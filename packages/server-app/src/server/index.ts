@@ -338,6 +338,7 @@ export async function createSwonalServer(
       }
     }
     if (
+      payload.type === 'program_shelf_updated' ||
       payload.type === 'users_updated' ||
       payload.type === 'user_updated' ||
       payload.type === 'templates_updated' ||

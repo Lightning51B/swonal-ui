@@ -2,6 +2,7 @@ import { Response, Router } from 'express';
 import { programWeight } from '../../programModes';
 import { importCatalog, programWorkouts } from '../services/programImport';
 import { enrollLibraryProgram, standaloneWorkout } from '../services/libraryEnrollment';
+import { editSchema, programShelf } from '../services/programShelf';
 import { readProgramLibrary } from '../services/programLibrary';
 import { changeProgram, createProgram, InvalidProgram, listPrograms, programInput } from '../services/programs';
 import { SYNC_PROTOCOL_VERSION } from './syncRoutes';
@@ -724,6 +725,22 @@ const PUBLIC_USER_SELECT = {
     }
   });
 
+  router.route('/program-library/shelf')
+    .get(async (req, res, next) => {
+      try {
+        const shelf = await programShelf(z.string().min(1).max(128).parse(req.query.userId));
+        if (!shelf) return res.sendStatus(404);
+        res.json(shelf);
+      } catch (err) { next(err); }
+    })
+    .post(async (req, res, next) => {
+      try {
+        const shelf = await programShelf(z.string().min(1).max(128).parse(req.query.userId), editSchema.parse(req.body));
+        if (!shelf) return res.sendStatus(404);
+        bridge.broadcastToClients({ type: 'program_shelf_updated' });
+        res.json(shelf);
+      } catch (err) { next(err); }
+    });
   router.get('/program-library/movements', async (_req, res, next) => {
     try {
       const rows = z.array(z.object({ program_id: z.string(), names: z.string() }))
