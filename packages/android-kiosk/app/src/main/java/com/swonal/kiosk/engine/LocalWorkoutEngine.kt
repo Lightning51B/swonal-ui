@@ -54,6 +54,7 @@ import kotlinx.serialization.json.put
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.round
 
 /**
@@ -126,6 +127,8 @@ class LocalWorkoutEngine(
 
     private data class LoginAttemptState(var failures: Int = 0, var lockedUntilMs: Long = 0L)
     private val loginAttempts = ConcurrentHashMap<String, LoginAttemptState>()
+    private val authGeneration = AtomicLong()
+    internal val authSessionGeneration: Long get() = authGeneration.get()
 
     /**
      * Runs at every start: reconciles the built-in exercises with [catalog] (packages/catalog), then
@@ -1413,10 +1416,12 @@ class LocalWorkoutEngine(
         }
         if (enabled == false) {
             db.deleteSetting(SETTING_AUTH_HASH)
+            authGeneration.incrementAndGet()
         } else if (!passcode.isNullOrBlank()) {
             val clean = passcode.trim()
             require(clean.length in 4..200) { "Passcode must be 4..200 characters" }
             db.setSetting(SETTING_AUTH_HASH, CryptoCompat.hashPasscode(clean))
+            authGeneration.incrementAndGet()
         } else if (enabled == true && db.getSetting(SETTING_AUTH_HASH).isNullOrBlank()) {
             throw IllegalArgumentException("Provide a 4+ character passcode to enable lock")
         }

@@ -205,7 +205,7 @@ class SwonalApp : Application(), ImageLoaderFactory {
             port: Int,
             caProvider: () -> String?,
             https: Boolean = false,
-            authSessions: ConcurrentHashMap<String, Long> = ConcurrentHashMap()
+            authSessions: ConcurrentHashMap<String, EmbeddedSwonalServer.AuthSession> = ConcurrentHashMap()
         ) = EmbeddedSwonalServer(
             repo = repository,
             port = port,

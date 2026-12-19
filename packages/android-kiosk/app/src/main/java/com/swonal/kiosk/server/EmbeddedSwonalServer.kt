@@ -67,8 +67,10 @@ class EmbeddedSwonalServer(
     private val allowTestRemoteIpHeader: Boolean = false,
     val caCertPemProvider: (() -> String?)? = null,
     private val secureCompanion: Boolean = false,
-    private val authSessions: ConcurrentHashMap<String, Long> = ConcurrentHashMap()
+    private val authSessions: ConcurrentHashMap<String, AuthSession> = ConcurrentHashMap()
 ) : NanoWSD("0.0.0.0", port) {
+
+    data class AuthSession(val expiresAt: Long, val generation: Long)
 
     data class RequestAuthContext(
         val isLoopback: Boolean,
@@ -82,6 +84,10 @@ class EmbeddedSwonalServer(
     private val router = EmbeddedApiRouter(this, repo)
     private val sockets = CopyOnWriteArraySet<SwonalWsClient>()
     private var broadcastJob: Job? = null
+
+    fun makeAbortableSecure(tls: LocalTlsCertManager.ServerTls) {
+        setServerSocketFactory { AbortableTlsServerSocket(tls.transportFactory) }
+    }
 
     fun startServer() {
         mediaDir.mkdirs()
@@ -97,11 +103,11 @@ class EmbeddedSwonalServer(
     fun stopServer() {
         broadcastJob?.cancel()
         broadcastJob = null
-        sockets.forEach { ws ->
-            runCatching { ws.close(NanoWSD.WebSocketFrame.CloseCode.GoingAway, "Server stopping", false) }
-        }
-        sockets.clear()
+        // NanoWSD's graceful close synchronizes on sendFrame, which a stalled client can hold
+        // while writing telemetry. NanoHTTPD.stop closes the client transports directly, releasing
+        // blocked sends and letting the reader invoke the usual onClose disconnect safety check.
         runCatching { stop() }
+        sockets.clear()
         scope.cancel()
     }
 
@@ -252,6 +258,10 @@ class EmbeddedSwonalServer(
 
         return router.dispatch(session, path) {
             checkRequestAuth(session).takeIf { publicApiPath || it.authenticated }
+        }.apply {
+            if (path == "/api/auth/configure" && session.method == Method.POST &&
+                status == Response.Status.UNAUTHORIZED
+            ) closeConnection(true)
         }
     }
 
@@ -477,11 +487,13 @@ class EmbeddedSwonalServer(
         val now = System.currentTimeMillis()
         var validCookie = false
         if (!sessionId.isNullOrBlank()) {
-            val exp = authSessions[sessionId]
-            if (exp != null && exp > now) {
+            val authSession = authSessions[sessionId]
+            if (authSession != null && authSession.expiresAt > now &&
+                authSession.generation == repo.localEngine.authSessionGeneration
+            ) {
                 validCookie = true
-            } else if (exp != null) {
-                authSessions.remove(sessionId)
+            } else if (authSession != null) {
+                authSessions.remove(sessionId, authSession)
             }
         }
         val (status, hasCredentials) = repo.localEngine.authenticateRequest(
@@ -498,9 +510,9 @@ class EmbeddedSwonalServer(
         )
     }
 
-    fun issueAuthSessionCookie(): String {
+    fun issueAuthSessionCookie(generation: Long = repo.localEngine.authSessionGeneration): String {
         val sid = CryptoCompat.randomHex(24)
-        authSessions[sid] = System.currentTimeMillis() + SESSION_TTL_MS
+        authSessions[sid] = AuthSession(System.currentTimeMillis() + SESSION_TTL_MS, generation)
         return sid
     }
 
@@ -950,7 +962,9 @@ class EmbeddedSwonalServer(
                     ((raw as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull ?: return invalid("Invalid modifier_pct"))
                         .coerceIn(0, 100)
                 }
-                weightLb = repo.uiStateFlow.value.weightLimits.clamp(w!!)
+                // Within what a step can hold (5-200 lb), not the motor's range: the repository caps it there and
+                // keeps the weight asked, so the lifter is told when it goes out lower.
+                weightLb = WeightLimits.DEFAULT.clamp(w!!)
             }
             // An AUTO routine step's weight ("auto": JSON true; anything else is no AUTO step, as before): weight_lb
             // is then the step's own weight (what Auto-Adjust OFF loads, and what a kiosk without this field loads),

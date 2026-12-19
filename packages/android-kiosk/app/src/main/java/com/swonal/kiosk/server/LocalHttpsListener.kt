@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
 /** Owns the running socket and the trust material advertised for that exact socket. */
 class LocalHttpsListener(
     private val certManager: LocalTlsCertManager,
-    private val createServer: (LocalTlsCertManager.Material, ConcurrentHashMap<String, Long>) -> EmbeddedSwonalServer
+    private val createServer: (LocalTlsCertManager.Material, ConcurrentHashMap<String, EmbeddedSwonalServer.AuthSession>) -> EmbeddedSwonalServer
 ) {
     data class Connection(
         val port: Int,
@@ -21,7 +21,7 @@ class LocalHttpsListener(
     private var server: EmbeddedSwonalServer? = null
     private var lastCertificateCheck = 0L
     fun isClockSet() = certManager.isClockSet()
-    private var authSessions: ConcurrentHashMap<String, Long>? = null
+    private var authSessions: ConcurrentHashMap<String, EmbeddedSwonalServer.AuthSession>? = null
 
     // The app calls this from one worker. Keep the old listener available during certificate
     // generation and publish the replacement only after its socket is bound.
@@ -40,10 +40,10 @@ class LocalHttpsListener(
         val material = certManager.createMaterial(lanIps.toList())
         if (!stillWanted()) return
         stop()
-        val sessions = authSessions ?: ConcurrentHashMap<String, Long>().also { authSessions = it }
+        val sessions = authSessions ?: ConcurrentHashMap<String, EmbeddedSwonalServer.AuthSession>().also { authSessions = it }
         val next = createServer(material, sessions)
         try {
-            next.makeSecure(material.socketFactory, null)
+            next.makeAbortableSecure(material.tls)
             next.startServer()
         } catch (error: Exception) {
             next.stopServer()

@@ -25,6 +25,7 @@ import java.util.Date
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocketFactory
+import javax.net.ssl.SSLSocketFactory
 import org.bouncycastle.util.encoders.Base64 as BcBase64
 
 /**
@@ -91,7 +92,12 @@ class LocalTlsCertManager(
     }
 
     /** A server socket factory plus the SHA-256 of the server certificate it presents. */
-    class ServerTls(val socketFactory: SSLServerSocketFactory, val fingerprint: String?, val caPem: String?)
+    class ServerTls(
+        val socketFactory: SSLServerSocketFactory,
+        val transportFactory: SSLSocketFactory,
+        val fingerprint: String?,
+        val caPem: String?
+    )
 
     @Synchronized
     fun createServerTls(lanIps: List<String>): ServerTls {
@@ -105,6 +111,7 @@ class LocalTlsCertManager(
         val chain = ks.getCertificateChain(ALIAS)?.map { it as X509Certificate }
         return ServerTls(
             ctx.serverSocketFactory,
+            ctx.socketFactory,
             chain?.firstOrNull()?.let(::fingerprint),
             chain?.getOrNull(1)?.let(::toPem)
         )
