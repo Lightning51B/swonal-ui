@@ -121,6 +121,9 @@ class EmbeddedApiRouter(
             "users" -> handleUsers(session, m, segs)
             "exercises" -> handleExercises(session, m, segs)
             "program-library" -> {
+                if (m == Method.GET && segs.size == 3 && segs[2] == "movements") {
+                    return jsonOk(SwonalJson.encodeToString(engine.db.programLibrary.programMovements()))
+                }
                 if (segs.size == 3 && segs[2] == "import" && m == Method.POST) return importCatalog(session)
                 if (segs.size == 3 && segs[2] == "workouts") {
                     if (m == Method.GET) return jsonOk(SwonalJson.encodeToString(engine.db.programLibrary.workouts()))
