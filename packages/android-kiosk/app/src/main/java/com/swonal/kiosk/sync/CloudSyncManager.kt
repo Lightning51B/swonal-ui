@@ -255,7 +255,10 @@ class CloudSyncManager(
             pushRespText
         )
         checkRemoteProtocolVersion(pushResp.syncProtocolVersion)
-        val acknowledged = if ("programs" in pushResp.acceptedCounts) pushBundle else pushBundle.copy(programs = emptyList())
+        val acknowledged = pushBundle.copy(
+            programs = if ("programs" in pushResp.acceptedCounts) pushBundle.programs else emptyList(),
+            programShelves = if ("programShelves" in pushResp.acceptedCounts) pushBundle.programShelves else emptyList()
+        )
         db.markPushedClean(acknowledged, pushResp.exerciseIdRemap)
         return pushResp
     }
@@ -286,6 +289,7 @@ class CloudSyncManager(
                     serverTimeMs = now,
                     users = bundle.users,
                     exercises = bundle.exercises,
+                    programShelves = bundle.programShelves,
                     programs = bundle.programs,
                     templates = bundle.templates,
                     sessions = bundle.sessions,

@@ -24,6 +24,10 @@ import androidx.lifecycle.lifecycleScope
 import com.swonal.kiosk.R
 import com.swonal.kiosk.ui.ProgramWeekView
 import com.swonal.kiosk.db.ProgramRun
+import com.swonal.kiosk.db.ShelfEdit
+import com.swonal.kiosk.db.ProgramShelf
+import com.swonal.kiosk.db.shelfFilters
+import com.swonal.kiosk.db.shelfFilterKey
 import com.swonal.kiosk.db.DAY_MS
 import com.swonal.kiosk.db.calendarDays
 import com.swonal.kiosk.db.localDay
@@ -83,15 +87,42 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private var recentPrograms=emptyList<String>()
     private var enrollmentHistory=emptyList<TrainingProgram>()
 
-    private fun saveShelf() {
-        val context=requireContext().applicationContext
-        val user=shelfUser
-        val stars=libraryStars
-        val recent=recentPrograms.joinToString(",")
-        viewLifecycleOwner.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            context.getSharedPreferences("program_shelf",0).edit()
-                .putStringSet("stars_$user",stars).putString("recent_$user",recent).apply()
+    private var shelfSave: kotlinx.coroutines.Job? = null
+    private var shelfWatch: kotlinx.coroutines.Job? = null
+
+    private fun saveShelf(edit: ShelfEdit) {
+        shelfSave = repo.saveProgramShelf(shelfUser, edit, shelfSave)
+    }
+
+    private fun watchShelf(anchor: View, redraw: () -> Unit) {
+        shelfWatch?.cancel()
+        val user = shelfUser
+        shelfWatch = viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    kotlinx.coroutines.delay(1500)
+                    if (!anchor.isAttachedToWindow || repo.uiStateFlow.value.activeUser?.id != user) break
+                    if (repo.uiStateFlow.value.authRequired) continue
+                    val pending = shelfSave
+                    pending?.join()
+                    val shelf = try {
+                        repo.programShelf(user)
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { continue }
+                    if (!anchor.isAttachedToWindow || user != shelfUser || pending !== shelfSave) continue
+                    val labels = shelf.labels()
+                    if (libraryStars != shelf.stars.toSet() || recentPrograms != shelf.recent || !programFilters.contentEquals(labels)) {
+                        applyShelf(shelf)
+                        redraw()
+                    }
+                }
+            }
         }
+    }
+
+    private fun applyShelf(shelf: ProgramShelf) {
+        shelf.labels().copyInto(programFilters)
+        libraryStars = shelf.stars.toSet()
+        recentPrograms = shelf.recent
     }
 
     private var programQuery = ""
@@ -103,7 +134,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private var searchIndex: ProgramSearch? = null
     private lateinit var libraryFrame: FrameLayout
     private var catalogJob: kotlinx.coroutines.Job? = null
-    private var filterSave: kotlinx.coroutines.Job? = null
 
     private fun closeCatalog() {
         catalogJob?.cancel()
@@ -114,18 +144,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         dialog?.window?.setLayout(dp(maxDialogWidthDp).coerceAtMost((metrics.widthPixels * .92f).toInt()), -2)
     }
 
-    private fun saveProgramFilters() {
-        val context = requireContext().applicationContext
-        val user = shelfUser
-        val filters = programFilters.copyOf()
-        val previous = filterSave
-        filterSave = lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            previous?.join()
-            val editor = context.getSharedPreferences("program_shelf", 0).edit()
-            filters.forEachIndexed { i, value -> editor.putString("filter_${user}_$i", value) }
-            editor.apply()
-        }
-    }
     private val programFilters = Array(8) { "" }
     private var selectedTab = 0 // 0 = Routines, 1 = Exercises, 2 = Programs
     private var selectedLifterFilter: String = "ACTIVE" // "ACTIVE", "ALL", or specific userId
@@ -460,16 +478,17 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             val activePlan=plans.firstOrNull { it.state.status=="active" }
             val resumeId=activePlan?.let { r.localEngine.db.interruptedSession(it) }
             if(!isAdded || host.parent==null || r.uiStateFlow.value.activeUser?.id!=user.id) return@launch
-            val context=requireContext().applicationContext
-            val shelf=withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val prefs=context.getSharedPreferences("program_shelf",0)
-                val filters = Array(programFilters.size) { prefs.getString("filter_${user.id}_$it", "").orEmpty() }
-                Triple(filters, prefs.getStringSet("stars_${user.id}",emptySet()).orEmpty().toSet(),
-                    prefs.getString("recent_${user.id}","").orEmpty().split(",").filter { it.isNotEmpty() })
+            shelfSave?.join()
+            val shelf = try {
+                r.programShelf(user.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (isAdded && host.parent != null) host.addView(makeSectionLabel("Could not load program preferences"))
+                return@launch
             }
             if(!isAdded || host.parent==null || r.uiStateFlow.value.activeUser?.id!=user.id) return@launch
             if (shelfUser != user.id) {
-                shelf.first.copyInto(programFilters)
                 programQuery = ""
                 programInitial = null
                 shelfMode = "All"
@@ -478,8 +497,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 resultOffset = 0
             }
             shelfUser=user.id
-            libraryStars=shelf.second
-            recentPrograms=shelf.third
+            applyShelf(shelf)
             enrollmentHistory=plans
             val focus = plans.find { it.id == arguments?.getString("planId") }
             if (showingDay && focus != null) {
@@ -1019,7 +1037,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                                 for (choice in choices) {
                                     line.cell(makePillButton(choice.ifEmpty { "Any" }, programFilters[i] == choice) {
                                         programFilters[i] = choice
-                                        saveProgramFilters()
+                                        val key = shelfFilterKey(i)
+                                        saveShelf(ShelfEdit("filter", filters = mapOf(key to shelfFilters(programFilters)[key].orEmpty())))
                                         drawControls()
                                         filter(search.text.toString())
                                     })
@@ -1061,7 +1080,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             programFilters.fill("")
             shelfMode = "All"
             search.setText("")
-            saveProgramFilters()
+            saveShelf(ShelfEdit("reset"))
             drawControls()
             filter("")
         }
@@ -1071,6 +1090,12 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
         programFilters.indices.forEach { if (programFilters[it] !in options[it]) programFilters[it] = "" }
         drawControls()
+        watchShelf(catalog) {
+            if (ready()) {
+                drawControls()
+                filter(search.text.toString())
+            }
+        }
         count.text = "Loading programs…"
         jump.visibility = View.GONE
         val library = repo.localEngine.db.programLibrary
@@ -1098,15 +1123,16 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val body = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         host.addView(body)
         recentPrograms=(listOf(plan.id)+recentPrograms.filterNot { it==plan.id }).take(20)
-        saveShelf()
+        saveShelf(ShelfEdit("view", plan.id))
         val star=makePillButton(if(plan.id in libraryStars) "★ Favorite" else "☆ Favorite") {}
         star.setOnClickListener {
             if(repo.uiStateFlow.value.authRequired || repo.uiStateFlow.value.activeUser?.id!=shelfUser) return@setOnClickListener
             libraryStars=if(plan.id in libraryStars) libraryStars-plan.id else libraryStars+plan.id
             star.text=if(plan.id in libraryStars) "★ Favorite" else "☆ Favorite"
-            saveShelf()
+            saveShelf(ShelfEdit("favorite", plan.id, plan.id in libraryStars))
         }
         body.programRow(star)
+        watchShelf(star) { star.text = if (plan.id in libraryStars) "★ Favorite" else "☆ Favorite" }
         body.addView(makeCardHeading(plan.name, listOfNotNull(plan.goals, plan.trainingType, plan.description).joinToString("\n\n")))
         body.addView(makeSectionLabel("Schedule · ${plan.level} · ${plan.weeks} weeks"))
         viewLifecycleOwner.lifecycleScope.launch {

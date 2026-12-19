@@ -40,6 +40,9 @@ data class TrainingProgram(
 }
 
 internal fun ensureProgramTables(c: SQLiteConnection) {
+    c.execSQL("""CREATE TABLE IF NOT EXISTS program_shelves (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        data TEXT NOT NULL, updated_at_ms INTEGER NOT NULL, dirty_sync INTEGER NOT NULL DEFAULT 0)""")
     val legacy = c.prepare("SELECT 1 FROM pragma_table_info('training_programs') WHERE name = 'plan_json'").useStmt { it.step() }
     if (legacy) c.execSQL("BEGIN IMMEDIATE")
     try {

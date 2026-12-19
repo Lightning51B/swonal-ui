@@ -121,6 +121,15 @@ class EmbeddedApiRouter(
             "users" -> handleUsers(session, m, segs)
             "exercises" -> handleExercises(session, m, segs)
             "program-library" -> {
+                if (segs.size == 3 && segs[2] == "shelf") {
+                    require(m == Method.GET || m == Method.POST)
+                    val user = requireNotNull(queryParam(session, "userId"))
+                    val edit = if (m == Method.POST) {
+                        if (repo.uiStateFlow.value.authRequired) return server.jsonError(Status.FORBIDDEN, "Kiosk is locked")
+                        SwonalJson.decodeFromJsonElement<com.swonal.kiosk.db.ShelfEdit>(parseJsonBody(session))
+                    } else null
+                    return jsonOk(SwonalJson.encodeToString(repo.programShelf(user, edit)))
+                }
                 if (m == Method.GET && segs.size == 3 && segs[2] == "movements") {
                     return jsonOk(SwonalJson.encodeToString(engine.db.programLibrary.programMovements()))
                 }
@@ -1004,6 +1013,7 @@ class EmbeddedApiRouter(
                     serverTimeMs = System.currentTimeMillis(),
                     users = bundle.users,
                     exercises = bundle.exercises,
+                    programShelves = bundle.programShelves,
                     programs = bundle.programs,
                     templates = bundle.templates,
                     sessions = bundle.sessions,

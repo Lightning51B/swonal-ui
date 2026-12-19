@@ -1,6 +1,8 @@
 package com.swonal.kiosk.net
 
 import android.os.SystemClock
+import com.swonal.kiosk.db.shelf
+import com.swonal.kiosk.db.ShelfEdit
 import com.swonal.kiosk.audio.SwonalSoundEngine
 import com.swonal.kiosk.db.ExerciseCatalog
 import com.swonal.kiosk.db.SwonalDatabase
@@ -980,6 +982,27 @@ class SwonalRepository(
         }
         _uiStateFlow.value.activeExercise?.id?.let { refreshOverload(uid, it) }
     }
+
+    internal suspend fun programShelf(user: String, edit: ShelfEdit? = null) =
+        localEngine.db.shelf(user, edit) { prefs.legacyShelf(user) }.also {
+            if (edit != null) notifyDirtySync()
+        }
+
+    // Finish queued taps in order, even if the library closes immediately.
+    internal fun saveProgramShelf(user: String, edit: ShelfEdit, previous: kotlinx.coroutines.Job?) =
+        scope.launch {
+            previous?.join()
+            val state = uiStateFlow.value
+            if (!state.authRequired && state.activeUser?.id == user) {
+                try {
+                    programShelf(user, edit)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    android.util.Log.w("ProgramShelf", "Could not save program preferences")
+                }
+            }
+        }
 
     fun notifyDirtySync() {
         scope.launch {

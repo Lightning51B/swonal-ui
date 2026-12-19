@@ -1404,7 +1404,7 @@ class SwonalDatabase(
     }
 
     /** Whether [userId] is a lifter that isn't deleted. */
-    private fun liveUserExistsUnlocked(c: SQLiteConnection, userId: String): Boolean =
+    internal fun liveUserExistsUnlocked(c: SQLiteConnection, userId: String): Boolean =
         c.prepare("SELECT 1 FROM users WHERE id = ? AND deleted_at_ms IS NULL").useStmt { s ->
             s.bindText(1, userId)
             s.step()

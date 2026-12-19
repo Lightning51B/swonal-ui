@@ -1,6 +1,7 @@
 package com.swonal.kiosk.db
 
 import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.execSQL
 import androidx.sqlite.SQLiteStatement
 import com.swonal.kiosk.db.history.HistoryEditSync
 import com.swonal.kiosk.db.history.PrLog
@@ -396,7 +397,7 @@ private fun SwonalDatabase.readSetLogSyncRecord(s: SQLiteStatement): StoredSetLo
 }
 
 suspend fun SwonalDatabase.countDirtySyncRows(): Int = withDb { c ->
-    val tables = listOf("users", "exercises", "workout_templates", "training_programs", "workout_sessions", "set_logs", "personal_records", "friends")
+    val tables = listOf("users", "exercises", "workout_templates", "program_shelves", "training_programs", "workout_sessions", "set_logs", "personal_records", "friends")
     var total = 0L
     for (t in tables) {
         total += queryLongUnlocked(c, "SELECT COUNT(*) FROM $t WHERE dirty_sync = 1")
@@ -429,7 +430,7 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
     // it has that profile (it may never have had it, e.g. after a restore). Sent apart from users, so
     // the server only creates a missing profile from it and never merges it over one it has.
     val lifterProfiles = readUsers(
-        "dirty_sync = 0 AND id IN (SELECT user_id FROM set_logs WHERE dirty_sync = 1 AND user_id_inferred = 0 AND user_id IS NOT NULL)"
+        "dirty_sync = 0 AND id IN (SELECT user_id FROM set_logs WHERE dirty_sync = 1 AND user_id_inferred = 0 AND user_id IS NOT NULL UNION SELECT user_id FROM program_shelves WHERE dirty_sync=1)"
     ).filterNot { isUntouchedDemoSeedUser(it.id, it.updatedAtMs) }
 
     val exercises = mutableListOf<StoredExerciseSyncRecord>()
@@ -527,6 +528,7 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
         pushedAtMs = System.currentTimeMillis(),
         users = users,
         exercises = exercises,
+        programShelves = readShelves(c, dirty = true),
         programs = readPrograms(c, dirtyOnly = true),
         templates = templates,
         sessions = sessions,
@@ -559,6 +561,13 @@ suspend fun SwonalDatabase.markPushedClean(
     }
     clearDirty("users", pushed.users.map { it.id }, pushed.users.associate { it.id to it.updatedAtMs })
     clearDirty("exercises", pushed.exercises.map { exerciseIdRemap[it.id] ?: it.id }, pushed.exercises.associate { (exerciseIdRemap[it.id] ?: it.id) to it.updatedAtMs })
+    for (item in pushed.programShelves) {
+        c.prepare("UPDATE program_shelves SET dirty_sync=0 WHERE user_id=? AND updated_at_ms=?").useStmt {
+            it.bindText(1,item.userId)
+            it.bindLong(2,item.updatedAtMs)
+            it.step()
+        }
+    }
     for (plan in pushed.programs) {
         c.prepare("UPDATE training_programs SET dirty_sync = 0 WHERE id = ? AND run_revision = ?").useStmt { s ->
             s.bindText(1, plan.id)
@@ -809,7 +818,7 @@ private val LEGACY_DEMO_SEED_USER_IDS = setOf(
     "22222222-2222-4222-8222-222222222222"
 )
 
-private fun isUntouchedDemoSeedUser(id: String, updatedAtMs: Long): Boolean =
+internal fun isUntouchedDemoSeedUser(id: String, updatedAtMs: Long): Boolean =
     id in LEGACY_DEMO_SEED_USER_IDS && updatedAtMs <= 1L
 
 /**
@@ -823,6 +832,8 @@ suspend fun SwonalDatabase.markAllLocalDataDirtyForInitialPush() = withTx { c ->
         WHERE NOT (id IN ('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222') AND updated_at_ms <= 1)
         """.trimIndent()
     ).useStmt { it.step() }
+    c.execSQL("""UPDATE program_shelves SET dirty_sync=1 WHERE user_id IN (
+        SELECT id FROM users WHERE dirty_sync=1)""")
     for (table in listOf(
         "training_programs",
         "workout_templates",
@@ -1093,6 +1104,11 @@ suspend fun SwonalDatabase.applyPulledSync(
         }
     }
 
+    for (item in pull.programShelves) {
+        if (c.prepare("SELECT 1 FROM users WHERE id=?").useStmt { it.bindText(1,item.userId); it.step() }) {
+            storeShelf(c,item,false)
+        }
+    }
     for (plan in pull.programs) insertProgram(c, plan, false)
 
     // 4. Sessions & SetLogs (union; edits and deletion marks from an edit-aware server apply
@@ -1355,6 +1371,7 @@ suspend fun SwonalDatabase.exportRestoreBundle(): RestoreBundleDto = withDb { c 
         exportedAt = IsoTime.nowIso(),
         users = users,
         exercises = exercises,
+        programShelves = readShelves(c),
         programs = readPrograms(c),
         templates = templates,
         sessions = sessions,
