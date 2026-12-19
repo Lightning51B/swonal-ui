@@ -270,3 +270,23 @@ dialog.pl[open] {
     grid-area: 2/2;
   }
 }
+.pl-query {
+  position: relative;
+  min-width: 0;
+}
+.pl-query input {
+  width: 100%;
+}
+.pl-query:focus-within input {
+  padding-right: 58px;
+}
+.pl header .pl-query button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 56px;
+  color: var(--accent-ink);
+  background: transparent;
+}
+.pl header .pl-query:not(:focus-within) button {
+  display: none;
+}

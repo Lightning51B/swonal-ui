@@ -93,6 +93,7 @@ export function CompanionLibrary({
   onOpen: (id: string) => void;
   renderDetail: (p: Reference) => ReactNode;
 }) {
+  const searchBox = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const [query, search] = useState('');
@@ -173,8 +174,12 @@ export function CompanionLibrary({
       className="pl"
       ref={dialog}
       aria-label="Program library"
+      onClickCapture={(e) => {
+        if (e.target !== searchBox.current) searchBox.current?.blur();
+      }}
       onCancel={(e) => {
         e.preventDefault();
+        searchBox.current?.blur();
         back();
       }}
     >
@@ -204,16 +209,29 @@ export function CompanionLibrary({
             <button onClick={() => onExit('close')}>Close</button>
           </div>
           <div className="pl-search">
-            <input
-              type="search"
-              aria-label="Search by program, exercise or goal"
-              placeholder="Search by program, exercise or goal"
-              value={query}
-              onChange={(e) => {
-                search(e.target.value);
-                view('');
-              }}
-            />
+            <div className="pl-query">
+              <input
+                ref={searchBox}
+                type="search"
+                enterKeyHint="search"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  }
+                }}
+                aria-label="Search by program, exercise or goal"
+                placeholder="Search by program, exercise or goal"
+                value={query}
+                onChange={(e) => {
+                  search(e.target.value);
+                  view('');
+                }}
+              />
+              <button type="button" onClick={(e) => e.currentTarget.blur()}>
+                Done
+              </button>
+            </div>
             <select
               aria-label="A–Z"
               value={letter}
