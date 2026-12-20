@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zipSync } from 'fflate';
@@ -35,6 +35,11 @@ it('imports video ZIPs by catalog key, updates imported media and preserves cust
     expect((await fetch(url + first)).status).toBe(200);
     expect((await exercise(custom.key)).mediaUrl).toBe('/media/custom.mp4');
     expect(await (await upload(files)).json()).toEqual({ imported: 1, skipped: [custom.key, 'unknown'] });
+    expect(readdirSync(media)).toHaveLength(1);
+    // An interrupted former importer may have left the digest filename truncated.
+    writeFileSync(join(media, first.split('/').at(-1)!), clip(1).subarray(0, 12));
+    expect(await (await upload(files)).json()).toEqual({ imported: 1, skipped: [custom.key, 'unknown'] });
+    expect(readFileSync(join(media, first.split('/').at(-1)!))).toEqual(clip(1));
     expect(readdirSync(media)).toHaveLength(1);
     expect(await (await upload({ [`animations/${entry.key}.mp4`]: clip(2) })).json()).toEqual({ imported: 1, skipped: [] });
     expect((await exercise(entry.key)).mediaUrl).not.toBe(first);

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { link, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { crc32 } from 'node:zlib';
 import type { Request, Response } from 'express';
@@ -75,10 +75,14 @@ export async function installExerciseVideos(archive: string, mediaDir: string, s
         const filename = `form-demo-${key}-${createHash('sha256').update(bytes).digest('hex')}.mp4`;
         const dest = join(mediaDir, filename);
         try {
-          await writeFile(dest, bytes, { flag: 'wx', mode: 0o600 });
+          // The validated staged file is complete. Link it atomically without exposing a partial write.
+          await link(clip, dest);
           created.push(dest);
         } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || !(await readFile(dest)).equals(bytes)) throw err;
+          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+          // Recover a truncated file left by an earlier importer. Same digest means the staged bytes
+          // are the intended content; an atomic rename also preserves any existing open reader.
+          if (!(await readFile(dest)).equals(bytes)) await rename(clip, dest);
         }
         const url = `/media/${filename}`;
         if (match.mediaUrl !== url) await tx.exercise.update({ where: { id: match.id }, data: { mediaUrl: url } });
@@ -108,7 +112,8 @@ export async function importExerciseVideos(req: Request, res: Response, mediaDir
   let result: Awaited<ReturnType<typeof installExerciseVideos>> | undefined;
   try {
     await mkdir(mediaDir, { recursive: true });
-    staging = await mkdtemp(join(dirname(mediaDir), 'video-import-'));
+    // Keep staged files on the media filesystem even when media is a separate mounted volume.
+    staging = await mkdtemp(join(mediaDir, '.video-import-'));
     const archive = join(staging, 'pack.zip');
     let count = 0;
     await pipeline(req, async function* (chunks) {

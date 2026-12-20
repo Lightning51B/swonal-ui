@@ -112,7 +112,12 @@ internal suspend fun SwonalDatabase.importExerciseVideos(
                     check(clip.renameTo(dest))
                     created.add(dest)
                 } else {
-                    require(dest.isFile && dest.readBytes().contentEquals(clip.readBytes())) { "Conflicting video file." }
+                    require(dest.isFile) { "Conflicting video file." }
+                    if (!dest.readBytes().contentEquals(clip.readBytes())) {
+                        // A digest filename identifies these exact validated bytes. Repair any
+                        // truncated copy atomically without deleting an existing exercise's media.
+                        check(clip.renameTo(dest))
+                    }
                 }
                 val url = "/media/${dest.name}"
                 if (match.second != url) {
