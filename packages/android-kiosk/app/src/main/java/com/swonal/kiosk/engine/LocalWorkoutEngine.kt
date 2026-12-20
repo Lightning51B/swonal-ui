@@ -130,6 +130,7 @@ class LocalWorkoutEngine(
     private data class LoginAttemptState(var failures: Int = 0, var lockedUntilMs: Long = 0L)
     private val loginAttempts = ConcurrentHashMap<String, LoginAttemptState>()
     private val authGeneration = AtomicLong()
+    private val authMutex = Mutex()
     internal val authSessionGeneration: Long get() = authGeneration.get()
 
     /**
@@ -1412,7 +1413,7 @@ class LocalWorkoutEngine(
         enabled: Boolean? = null,
         passcode: String? = null,
         trustLocalhost: Boolean? = null
-    ): AuthStatus {
+    ): AuthStatus = authMutex.withLock {
         if (trustLocalhost != null) {
             db.setSetting(SETTING_AUTH_TRUST_LOCALHOST, if (trustLocalhost) "true" else "false")
         }
@@ -1434,7 +1435,18 @@ class LocalWorkoutEngine(
         if (db.getSetting(SETTING_LOCAL_API_TOKEN).isNullOrBlank()) {
             db.setSetting(SETTING_LOCAL_API_TOKEN, CryptoCompat.randomHex(24))
         }
-        return getAuthStatus(isLoopbackClient = true, isSessionAuthenticated = true)
+        getAuthStatus(isLoopbackClient = true, isSessionAuthenticated = true)
+    }
+
+    /** Verify the current passcode and issue a session before another configuration can commit. */
+    internal suspend fun <T> loginWithPasscode(
+        passcode: String,
+        clientKey: String,
+        issueSession: suspend (Long) -> T
+    ): Result<T?> = authMutex.withLock {
+        verifyPasscode(passcode, clientKey, requireConfigured = true).map { verified ->
+            if (verified) issueSession(authSessionGeneration) else null
+        }
     }
 
     suspend fun verifyPasscode(

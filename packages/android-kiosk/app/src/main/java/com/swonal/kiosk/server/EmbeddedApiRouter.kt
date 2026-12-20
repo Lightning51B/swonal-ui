@@ -304,26 +304,22 @@ class EmbeddedApiRouter(
             m == Method.POST && segs.getOrNull(2) == "login" -> {
                 val body = parseJsonBody(session)
                 val passcode = body["passcode"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                // A login racing passcode rotation must never issue a session for the new passcode.
-                val generation = engine.authSessionGeneration
-                val res = engine.verifyPasscode(passcode, session.remoteIpAddress ?: "lan", requireConfigured = true)
+                val res = engine.loginWithPasscode(passcode, session.remoteIpAddress ?: "lan") { generation ->
+                    val tok = engine.getOrCreateLocalApiToken()
+                    val sid = server.issueAuthSessionCookie(generation)
+                    val resp = jsonOk(SwonalJson.encodeToString(buildJsonObject {
+                        put("ok", true)
+                        put("token", tok)
+                    }))
+                    resp.addHeader(
+                        "Set-Cookie",
+                        server.sessionCookieHeader(sid, 2_592_000)
+                    )
+                    resp
+                }
                 res.fold(
-                    onSuccess = { ok ->
-                        if (!ok || generation != engine.authSessionGeneration) {
-                            server.jsonError(Status.UNAUTHORIZED, "Invalid passcode")
-                        } else {
-                            val sid = server.issueAuthSessionCookie(generation)
-                            val tok = engine.getOrCreateLocalApiToken()
-                            val resp = jsonOk(SwonalJson.encodeToString(buildJsonObject {
-                                put("ok", true)
-                                put("token", tok)
-                            }))
-                            resp.addHeader(
-                                "Set-Cookie",
-                                server.sessionCookieHeader(sid, 2_592_000)
-                            )
-                            resp
-                        }
+                    onSuccess = { response ->
+                        response ?: server.jsonError(Status.UNAUTHORIZED, "Invalid passcode")
                     },
                     onFailure = { err ->
                         server.jsonError(Status.TOO_MANY_REQUESTS, err.message ?: "Too many attempts")

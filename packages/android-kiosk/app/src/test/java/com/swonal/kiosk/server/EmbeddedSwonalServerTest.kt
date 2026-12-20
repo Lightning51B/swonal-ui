@@ -48,6 +48,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.InetSocketAddress
@@ -113,8 +115,9 @@ class EmbeddedSwonalServerTest {
         }
     }
 
-    @Test
-    fun `stopping HTTPS releases a stalled websocket writer`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `HTTPS shutdown or session revocation releases a stalled websocket writer`(revoke: Boolean) {
         val tempDir = Files.createTempDirectory("swonal-websocket-stop-").toFile()
         val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val repo = SwonalRepository(
@@ -163,8 +166,15 @@ class EmbeddedSwonalServerTest {
                 // A frame larger than the socket buffers blocks sendFrame while this client stops reading.
                 val writer = executor.submit { server.broadcastRawWsFrame("x".repeat(16 * 1024 * 1024)) }
                 assertThrows(TimeoutException::class.java) { writer.get(500, TimeUnit.MILLISECONDS) }
-                val shutdown = executor.submit { server.stopServer() }
-                shutdown.get(5, TimeUnit.SECONDS)
+                val disconnect = executor.submit {
+                    if (revoke) {
+                        runBlocking { repo.localEngine.configureAuth(passcode = "2468") }
+                        server.broadcastRawWsFrame("""{"type":"revocation_probe"}""")
+                    } else {
+                        server.stopServer()
+                    }
+                }
+                disconnect.get(5, TimeUnit.SECONDS)
                 writer.get(5, TimeUnit.SECONDS)
             }
         } finally {

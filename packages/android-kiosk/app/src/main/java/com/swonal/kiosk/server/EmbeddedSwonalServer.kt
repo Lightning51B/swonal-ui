@@ -45,6 +45,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.net.Socket
 import java.net.URL
 import java.net.URLDecoder
 import java.util.Locale
@@ -84,10 +85,27 @@ class EmbeddedSwonalServer(
     private val router = EmbeddedApiRouter(this, repo)
     private val sockets = CopyOnWriteArraySet<SwonalWsClient>()
     private var broadcastJob: Job? = null
+    private val clientTransport = ThreadLocal<Socket>()
+    @Volatile private var tlsServerSocket: AbortableTlsServerSocket? = null
 
     fun makeAbortableSecure(tls: LocalTlsCertManager.ServerTls) {
-        setServerSocketFactory { AbortableTlsServerSocket(tls.transportFactory) }
+        setServerSocketFactory {
+            AbortableTlsServerSocket(tls.transportFactory).also { tlsServerSocket = it }
+        }
     }
+
+    override fun createClientHandler(socket: Socket, inputStream: InputStream): ClientHandler =
+        object : ClientHandler(inputStream, socket) {
+            override fun run() {
+                // NanoHTTPD serves the upgrade and reads the WebSocket on this client thread.
+                clientTransport.set(socket)
+                try {
+                    super.run()
+                } finally {
+                    clientTransport.remove()
+                }
+            }
+        }
 
     fun startServer() {
         mediaDir.mkdirs()
@@ -738,15 +756,24 @@ class EmbeddedSwonalServer(
         val generation = repo.localEngine.authSessionGeneration
         val auth = runBlocking { checkRequestAuth(handshake) }
         val sessionId = extractSessionCookie(handshake).takeIf { auth.hasValidSessionCookie }
-        return SwonalWsClient(handshake, generation, auth.authenticated, sessionId)
+        return SwonalWsClient(handshake, generation, auth.authenticated, sessionId, checkNotNull(clientTransport.get()))
     }
 
     private inner class SwonalWsClient(
         handshake: IHTTPSession,
         private val generation: Long,
         private val authenticated: Boolean,
-        private val sessionId: String?
+        private val sessionId: String?,
+        private val socket: Socket
     ) : WebSocket(handshake) {
+        private fun abortTransport() {
+            // Closing the raw TCP socket unblocks both reads and writes, even on old TLS providers.
+            runCatching {
+                val tls = tlsServerSocket
+                if (tls != null) tls.abort(socket) else socket.close()
+            }
+        }
+
         private fun checkSocketAuth(): Boolean {
             val cookie = sessionId?.let { authSessions[it] }
             val valid = authenticated && generation == repo.localEngine.authSessionGeneration &&
@@ -755,7 +782,7 @@ class EmbeddedSwonalServer(
             if (!valid) {
                 // Close the transport directly so a stalled send cannot block revocation.
                 // NanoWSD's reader invokes onClose, including the disconnect safety handling.
-                runCatching { handshakeRequest.inputStream.close() }
+                abortTransport()
             }
             return valid
         }
@@ -1048,12 +1075,9 @@ class EmbeddedSwonalServer(
                 replies.close()
                 sockets.remove(this)
                 scope.launch {
-                    // Not close(): NanoWSD 2.3.1 sends its close frame through the synchronized sendFrame, whose lock a
-                    // send blocked on this client's full socket holds, so it could wait forever. Closing the handshake's
-                    // input stream (the socket's own, as NanoWSD's doClose does first, with no lock) closes the socket:
-                    // the blocked send fails, and the reader's failed read ends the connection through onClose, as any
-                    // disconnect does. A client that isn't reading couldn't have read a close frame anyway.
-                    runCatching { handshakeRequest.inputStream.close() }
+                    // A graceful close can wait for a stalled sendFrame. Abort the underlying
+                    // socket so the failed reader invokes the usual onClose cleanup.
+                    abortTransport()
                 }
             }
         }

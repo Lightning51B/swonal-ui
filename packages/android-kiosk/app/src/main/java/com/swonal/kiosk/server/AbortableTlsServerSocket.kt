@@ -10,7 +10,8 @@ import javax.net.ssl.SSLSocketFactory
 /** Keeps the raw TCP socket beneath TLS so shutdown never has to wait for a TLS close alert. */
 internal class AbortableTlsServerSocket(private val tlsFactory: SSLSocketFactory) : ServerSocket() {
     private val transportLock = Any()
-    private val transports = mutableSetOf<Socket>()
+    // The raw TCP socket is registered before TLS wrapping so concurrent shutdown can abort it.
+    private val transports = mutableMapOf<Socket, Socket>()
 
     override fun accept(): Socket {
         val transport = super.accept()
@@ -19,16 +20,22 @@ internal class AbortableTlsServerSocket(private val tlsFactory: SSLSocketFactory
                 transport.close()
                 throw SocketException("TLS listener is closed")
             }
-            transports.removeAll { it.isClosed }
-            transports.add(transport)
+            transports.entries.removeAll { it.value.isClosed }
+            transports[transport] = transport
         }
         try {
-            return (tlsFactory.createSocket(transport, transport.inetAddress.hostAddress, transport.port, true) as SSLSocket).apply {
+            val socket = (tlsFactory.createSocket(transport, transport.inetAddress.hostAddress, transport.port, true) as SSLSocket).apply {
                 useClientMode = false
                 enabledProtocols = supportedProtocols
                 wantClientAuth = false
                 needClientAuth = false
             }
+            synchronized(transportLock) {
+                if (isClosed) throw SocketException("TLS listener is closed")
+                transports.remove(transport)
+                transports[socket] = transport
+            }
+            return socket
         } catch (error: Exception) {
             synchronized(transportLock) { transports.remove(transport) }
             runCatching { transport.close() }
@@ -36,12 +43,18 @@ internal class AbortableTlsServerSocket(private val tlsFactory: SSLSocketFactory
         }
     }
 
+    fun abort(socket: Socket) {
+        val transport = synchronized(transportLock) { transports.remove(socket) }
+        // A previously aborted raw transport is already closed.
+        transport?.close()
+    }
+
     override fun close() {
         synchronized(transportLock) {
             try {
                 super.close()
             } finally {
-                transports.forEach { runCatching { it.close() } }
+                transports.values.forEach { runCatching { it.close() } }
                 transports.clear()
             }
         }
