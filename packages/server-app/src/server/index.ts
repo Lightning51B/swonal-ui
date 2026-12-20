@@ -1,4 +1,4 @@
-import { addInstalledProgramMovements, mediaDirectory } from './services/programImport';
+import { addInstalledProgramMovements, mediaDirectory, recoverCatalogPublication } from './services/programImport';
 import { upgradeLibrarySlots } from './services/libraryEnrollment';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
@@ -134,6 +134,7 @@ export async function createSwonalServer(
     console.error('[catalog] exercise catalog reconcile failed:', err);
   }
 
+  await recoverCatalogPublication();
   try {
     await addInstalledProgramMovements();
   } catch {

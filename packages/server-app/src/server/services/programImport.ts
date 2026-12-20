@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { constants, readFileSync, statSync, mkdirSync, rmSync, copyFileSync, createWriteStream, existsSync, renameSync } from 'node:fs';
+import { constants, writeFileSync, readFileSync, statSync, mkdirSync, rmSync, copyFileSync, createWriteStream, existsSync, renameSync } from 'node:fs';
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
 import { openPromise } from 'yauzl';
@@ -57,7 +57,8 @@ export function programWorkouts() {
   return existsSync(path) ? query(path, rules.workouts) : [];
 }
 
-async function addMovements(path: string, beforeCommit?: () => void, animation?: (key: string, protectedUrl?: string) => string | undefined) {
+async function addMovements(path: string, beforeCommit?: () => void, animation?: (key: string, protectedUrl?: string) => string | undefined,
+    beforeWrite?: (tx: Prisma.TransactionClient) => Promise<void>, markCommitted?: (tx: Prisma.TransactionClient) => Promise<void>) {
   const known = new Map(CATALOG_EXERCISES.map(e => [e.key, e]));
   const byKey = new Map<string, CatalogExercise>();
   for (const row of query(path, rules.keys)) {
@@ -99,15 +100,17 @@ async function addMovements(path: string, beforeCommit?: () => void, animation?:
     const unresolved = entries.find(entry => counts.get(entry.key) !== 1);
     if (unresolved) throw new Error(`Unresolved movement: ${unresolved.name}`);
     beforeCommit();
+    await markCommitted?.(tx);
   });
   const result = await reconcileExerciseCatalog(prisma, {
-    entries, legacy: [], insertOnly: true, beforeCommit: validateAndPublish, animation,
+    entries, legacy: [], insertOnly: true, beforeCommit: validateAndPublish, animation, beforeWrite,
   });
   if (result.errors.length) throw new Error('Invalid movements');
   return result.inserted;
 }
 
 export async function addInstalledProgramMovements() {
+  await recoverCatalogPublication();
   const path = programLibraryPath();
   if (existsSync(path)) await addMovements(path);
 }
@@ -140,6 +143,7 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
       for (const key of clips.keys()) if (!keys.has(key)) throw new Error('Unreferenced clip');
     }
   } finally { source.close(); }
+  await recoverCatalogPublication();
   const path = programLibraryPath();
   const version = catalogVersion(path);
   const existing = !!version;
@@ -167,23 +171,69 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
   return { programs, workouts, movementsAdded };
 }
 
-// The HTTP server and stdio MCP can run in separate processes. Check the original
-// file inside the exercise transaction before replacing it with our staged copy.
+// Serialize recovery and publication with a write lock on the primary SQLite database.
+const publicationKey = 'programCatalogPublication';
+type Publication = { id: string; previous: boolean; files: string[] };
+const journalPath = (path: string) => path + '.publication.json';
+const previousPath = (path: string) => path + '.publication.previous';
+
+async function lockPublication(tx: Prisma.TransactionClient) {
+  return tx.appSetting.upsert({
+    where: { key: publicationKey },
+    create: { key: publicationKey, value: '' },
+    update: { key: publicationKey },
+  });
+}
+
+function writePublication(path: string, publication: Publication) {
+  const journal = journalPath(path);
+  writeFileSync(journal + '.tmp', JSON.stringify(publication), { flush: true });
+  renameSync(journal + '.tmp', journal);
+}
+
+function recoverPublicationLocked(path: string, committedId: string) {
+  const journal = journalPath(path);
+  if (!existsSync(journal)) return;
+  const publication = JSON.parse(readFileSync(journal, 'utf8')) as Publication;
+  if (publication.id !== committedId) {
+    if (publication.previous) {
+      // Copy rather than consume the previous file so recovery can itself be interrupted.
+      copyFileSync(previousPath(path), path + '.rollback');
+      renameSync(path + '.rollback', path);
+    } else {
+      rmSync(path, { force: true });
+    }
+    for (const key of publication.files) {
+      if (animationKey.test(key) && key.length <= 128) {
+        const file = join(mediaDirectory(), `program-${key}.mp4`);
+        rmSync(file, { force: true });
+        rmSync(file + '.' + publication.id + '.tmp', { force: true });
+      }
+    }
+  }
+  rmSync(journal);
+  rmSync(previousPath(path), { force: true });
+}
+
+export async function recoverCatalogPublication() {
+  const path = programLibraryPath();
+  if (!existsSync(journalPath(path))) return;
+  await prisma.$transaction(async tx => {
+    const marker = await lockPublication(tx);
+    recoverPublicationLocked(path, marker.value);
+  });
+}
+
+// The HTTP server and stdio MCP can run in separate processes. Keep the recovery
+// record until the primary database confirms whether movement changes committed.
 async function publishCatalog(staged: string, path: string, version: string | undefined,
     authorized: () => boolean, clips: Map<string, string>) {
   if (!authorized()) throw new Error('Authentication expired');
-  const created: string[] = [];
-  const previous = `${staged}.previous`;
-  let published = false;
-  let publishedVersion: string | undefined;
+  const publication: Publication = { id: randomUUID(), previous: !!version, files: [] };
   try {
     return await addMovements(staged, () => {
       if (!authorized()) throw new Error('Authentication expired');
-      if (catalogVersion(path) !== version) throw new Error('Catalog changed. Retry the operation.');
-      if (version) copyFileSync(path, previous);
       renameSync(staged, path);
-      published = true;
-      publishedVersion = catalogVersion(path);
     }, (key, protectedUrl) => {
       const clip = clips.get(key);
       if (!clip || !animationKey.test(key) || key.length > 128) return;
@@ -195,25 +245,24 @@ async function publishCatalog(staged: string, path: string, version: string | un
       mkdirSync(dir, { recursive: true });
       const file = join(dir, `program-${key}.mp4`);
       if (!existsSync(file)) {
-        copyFileSync(clip, file, constants.COPYFILE_EXCL);
-        created.push(file);
+        publication.files.push(key);
+        writePublication(path, publication);
+        const pending = file + '.' + publication.id + '.tmp';
+        copyFileSync(clip, pending, constants.COPYFILE_EXCL);
+        renameSync(pending, file);
       }
       return `/media/program-${key}.mp4`;
+    }, async tx => {
+      const marker = await lockPublication(tx);
+      recoverPublicationLocked(path, marker.value);
+      if (catalogVersion(path) !== version) throw new Error('Catalog changed. Retry the operation.');
+      if (version) copyFileSync(path, previousPath(path));
+      writePublication(path, publication);
+    }, async tx => {
+      await tx.appSetting.update({ where: { key: publicationKey }, data: { value: publication.id } });
     });
-  } catch (error) {
-    // A database rollback after the rename must restore the prior catalog. Never overwrite
-    // a subsequent publication from another process.
-    const canRollback = !published || catalogVersion(path) === publishedVersion;
-    if (published && canRollback) {
-      if (version) renameSync(previous, path);
-      else rmSync(path, { force: true });
-    }
-    if (canRollback) {
-      for (const file of created) rmSync(file, { force: true });
-    }
-    throw error;
   } finally {
-    rmSync(previous, { force: true });
+    await recoverCatalogPublication();
   }
 }
 
@@ -284,6 +333,7 @@ export async function appendLibraryProgram(write: (db: DatabaseSync) => boolean)
   importing = true;
   let temp: string | undefined;
   try {
+    await recoverCatalogPublication();
     const path = programLibraryPath();
     const version = catalogVersion(path);
     await mkdir(dirname(path), { recursive: true });

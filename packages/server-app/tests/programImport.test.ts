@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { unzipSync, zipSync } from 'fflate';
 import { DatabaseSync } from 'node:sqlite';
 import type { Prisma } from '@prisma/client';
@@ -9,7 +10,7 @@ import { expect, it, vi } from 'vitest';
 import { prisma } from '../src/server/db';
 import { createSwonalServer } from '../src/server/index';
 import rules from '../../catalog/program-import.json';
-import { matchesDemoUpgrade, mergeCatalog } from '../src/server/services/programImport';
+import { matchesDemoUpgrade, mergeCatalog, recoverCatalogPublication } from '../src/server/services/programImport';
 import { CATALOG_EXERCISES } from '../src/server/services/exerciseCatalog';
 
 it('imports only program workouts and their missing movements, without overwriting or enrolling', async () => {
@@ -90,6 +91,21 @@ it('imports only program workouts and their missing movements, without overwriti
     } finally { failCommit.mockRestore(); }
     expect(readFileSync(target)).toEqual(previousCatalog);
     expect(await prisma.exercise.count({ where: { catalogKey: unused } })).toBe(0);
+    // Recreate an interrupted publication before and after its primary DB commit.
+    const journal = target + '.publication.json';
+    const previous = target + '.publication.previous';
+    writeFileSync(previous, previousCatalog);
+    writeFileSync(target, 'uncommitted replacement');
+    writeFileSync(journal, JSON.stringify({ id: 'not-committed', previous: true, files: [] }));
+    await recoverCatalogPublication();
+    expect(readFileSync(target)).toEqual(previousCatalog);
+    await recoverCatalogPublication();
+    const marker = await prisma.appSetting.findUniqueOrThrow({ where: { key: 'programCatalogPublication' } });
+    writeFileSync(previous, 'older catalog');
+    writeFileSync(journal, JSON.stringify({ id: marker.value, previous: true, files: [] }));
+    await recoverCatalogPublication();
+    expect(readFileSync(target)).toEqual(previousCatalog);
+    expect(existsSync(journal)).toBe(false);
     const restoreSource = new DatabaseSync(src);
     restoreSource.exec("DELETE FROM program_workouts WHERE program_id='q'; DELETE FROM programs WHERE id='q'");
     restoreSource.close();
@@ -290,3 +306,49 @@ it('only upgrades a verified legacy demo with its approved replacement', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('recovers actual process exits immediately before and after catalog commit', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'program-crash-'));
+  const target = join(dir, 'catalog.db');
+  const source = join(dir, 'source.db');
+  vi.stubEnv('SWONAL_PROGRAM_LIBRARY_DB', target);
+  vi.stubEnv('MEDIA_DIR', join(dir, 'media'));
+  const fixture = new DatabaseSync(source);
+  fixture.exec('PRAGMA user_version=3');
+  for (const sql of rules.schema) fixture.exec(sql);
+  fixture.exec(readFileSync('../catalog/program-import-test.sql', 'utf8'));
+  fixture.close();
+  const script = `
+    const { prisma } = require('./src/server/db.ts');
+    const { mergeCatalog } = require('./src/server/services/programImport.ts');
+    const original = prisma.$transaction.bind(prisma);
+    prisma.$transaction = async (run, options) => {
+      const result = await original(async tx => {
+        const value = await run(tx);
+        if (process.env.CRASH_POINT === 'before') process.exit(73);
+        return value;
+      }, options);
+      process.exit(73);
+      return result;
+    };
+    mergeCatalog(process.env.CRASH_SOURCE, process.env.CRASH_STAGED, () => true)
+      .catch(error => { console.error(error); process.exit(1); });
+  `;
+  try {
+    for (const point of ['before', 'after']) {
+      const child = spawnSync(process.execPath, ['--import', 'tsx', '-e', script], {
+        env: { ...process.env, CRASH_POINT: point, CRASH_SOURCE: source, CRASH_STAGED: join(dir, point + '.db') },
+        timeout: 20_000, encoding: 'utf8',
+      });
+      expect(child.status, child.stderr).toBe(73);
+      expect(existsSync(target + '.publication.json')).toBe(true);
+      await recoverCatalogPublication();
+      await recoverCatalogPublication();
+      expect(existsSync(target)).toBe(point === 'after');
+      expect(existsSync(target + '.publication.json')).toBe(false);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);

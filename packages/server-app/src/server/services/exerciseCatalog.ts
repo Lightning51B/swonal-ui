@@ -425,6 +425,7 @@ export interface ReconcileOptions {
   insertOnly?: boolean;
   animation?: (key: string, protectedUrl?: string) => string | undefined;
   /** Abort the movement transaction if the staged library cannot be published. */
+  beforeWrite?: (tx: Prisma.TransactionClient) => Promise<void>;
   beforeCommit?: (tx: Prisma.TransactionClient) => void | Promise<void>;
   entries?: readonly CatalogExercise[];
   legacy?: readonly LegacyEntry[];
@@ -475,6 +476,7 @@ export async function reconcileExerciseCatalog(
 
   await client.$transaction(
     async (tx) => {
+      await options.beforeWrite?.(tx);
       const rows = await tx.exercise.findMany();
       const byId = new Map(rows.map((r) => [r.id, r]));
       const byName = new Map(rows.map((r) => [r.name, r]));
