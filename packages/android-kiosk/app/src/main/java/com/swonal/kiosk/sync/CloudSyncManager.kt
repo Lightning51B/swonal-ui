@@ -233,11 +233,12 @@ class CloudSyncManager(
         catalogJob = scope.launch(Dispatchers.IO) {
             val enabled = { isActive && isEnabled() && serverBaseUrl() == base && catalogUnlocked() }
             try {
-                val changed = db.syncCatalog(fingerprint, catalogClient, { path ->
+                db.syncCatalog(fingerprint, catalogClient, { path ->
                     check(enabled())
                     buildAuthedRequest(base + path)
-                }, enabled)
-                if (changed && enabled()) onDataPulled()
+                }, enabled, onPartitionCommitted = {
+                    if (enabled()) onDataPulled()
+                })
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {

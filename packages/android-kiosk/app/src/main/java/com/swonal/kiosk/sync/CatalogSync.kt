@@ -46,7 +46,8 @@ internal suspend fun SwonalDatabase.syncCatalog(
     fingerprint: String,
     client: OkHttpClient,
     request: (String) -> Request.Builder,
-    enabled: () -> Boolean
+    enabled: () -> Boolean,
+    onPartitionCommitted: suspend () -> Unit = {}
 ): Boolean = withContext(Dispatchers.IO) {
     val target = programLibrary.file ?: return@withContext false
     if (!enabled() || !programLibrary.importing.tryLock()) return@withContext false
@@ -106,6 +107,9 @@ internal suspend fun SwonalDatabase.syncCatalog(
                 val middle = ids.size / 2
                 download(ids.take(middle))
                 download(ids.drop(middle))
+            } else {
+                // This partition is already durable even if a later download fails.
+                onPartitionCommitted()
             }
         }
         if (missingThere.isNotEmpty()) upload(missingThere.toList())

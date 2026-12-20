@@ -312,6 +312,56 @@ class ProgramImportTest {
     }
 
     @Test
+    fun catalogSyncNotifiesAfterACommittedPartitionEvenIfTheNextFails() = runBlocking {
+        val root = Files.createTempDirectory("catalog-partial-download").toFile()
+        val db = SwonalDatabase(File(root, "personal.db").path)
+        try {
+            db.programLibrary.definitions = ExerciseCatalog.parse(File("../../catalog/exercises.json").readText())
+            val fixture = File(root, "peer.db")
+            BundledSQLiteDriver().open(fixture.path).use { c ->
+                ProgramImport.rules.schema.forEach { c.execSQL(it) }
+                c.execSQL("PRAGMA user_version=3")
+                File("../../catalog/program-import-test.sql").readLines().forEach { c.execSQL(it) }
+                c.execSQL("INSERT INTO programs VALUES ('p2','Second','','Beginner',1,1,'test',NULL)")
+                c.execSQL("INSERT INTO program_workouts VALUES ('p2',1,1,1,'slot','unused','Push-Up',120)")
+            }
+            val packet = File(root, "packet.zip")
+            val checksum = ProgramLibrary(fixture).packageMissing(setOf("p"), packet)
+            val notifications = mutableListOf<List<String>>()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val req = chain.request()
+                val response = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).message("OK")
+                val body = if (req.method == "GET") {
+                    response.code(200)
+                    """["p","p2"]""".toResponseBody()
+                } else {
+                    val requestBody = Buffer().also { req.body!!.writeTo(it) }.readUtf8()
+                    when (requestBody) {
+                        """["p","p2"]""" -> { response.code(413); "{}".toResponseBody() }
+                        """["p"]""" -> {
+                            response.code(200).header("X-Catalog-SHA256", checksum)
+                            packet.readBytes().toResponseBody()
+                        }
+                        else -> { response.code(500); "{}".toResponseBody() }
+                    }
+                }
+                response.body(body).build()
+            }.build()
+            val result = runCatching {
+                db.syncCatalog(catalogFingerprint(listOf("p", "p2")), client,
+                    { Request.Builder().url("https://example.test$it") }, { true },
+                    onPartitionCommitted = { notifications.add(db.listExercises().map { it.catalogKey.orEmpty() }) })
+            }
+            assertTrue(result.isFailure)
+            assertEquals(listOf("p"), db.programLibrary.programIds())
+            assertEquals(listOf(listOf("bench-press")), notifications)
+        } finally {
+            db.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun catalogSyncChecksHashesRetriesAndSkipsUnchangedPlans() = runBlocking {
         val root = Files.createTempDirectory("catalog-peer").toFile()
         val db = SwonalDatabase(File(root, "personal.db").path)

@@ -93,6 +93,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
 
     private var showingDay = false
+    private var recoveryAction: Pair<String, View>? = null
     private var highLoad = emptyList<String>()
     private var scores = emptyList<com.swonal.kiosk.strength.StrengthPoint>()
     private var shelfMode="All"
@@ -233,6 +234,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     private fun renderContent() {
+        recoveryAction = null
         closeCatalog()
         searchIndex = null
         val p = palette
@@ -257,10 +259,39 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { repo.telemetryFlow.collect { if (it.weightEnabled) dismissAllowingStateLoss() } }
-                launch { repo.localDaemon.localTelemetry.collect { if (it.weightEnabled) dismissAllowingStateLoss() } }
+                launch { repo.telemetryFlow.collect {
+                    if (it.weightEnabled) dismissAllowingStateLoss() else refreshRecoveryAction()
+                } }
+                launch { repo.localDaemon.localTelemetry.collect {
+                    if (it.weightEnabled) dismissAllowingStateLoss() else refreshRecoveryAction()
+                } }
+                launch { repo.uiStateFlow.collect { refreshRecoveryAction() } }
+                launch { repo.localDaemon.connected.collect { refreshRecoveryAction() } }
                 if (repo.isWeightCurrentlyEngaged()) dismissAllowingStateLoss()
             }
+        }
+    }
+
+    override fun onDestroyView() {
+        recoveryAction = null
+        super.onDestroyView()
+    }
+
+    private fun canRecover(userId: String): Boolean {
+        val state = repo.uiStateFlow.value
+        return state.activeUser?.id == userId && !state.authRequired &&
+            !state.sessionState.partnerModeEnabled && state.sessionState.activeSessionId == null &&
+            state.routineSteps.isEmpty() && repo.workoutScreenMayChange()
+    }
+
+    private fun refreshRecoveryAction() {
+        val (userId, button) = recoveryAction ?: return
+        // A weight-on frame dismisses the dialog; don't relayout it on that transition.
+        if (!button.isAttachedToWindow || repo.isWeightCurrentlyEngaged()) return
+        val eligible = canRecover(userId)
+        if (button.isEnabled != eligible) {
+            button.isEnabled = eligible
+            button.alpha = if (eligible) 1f else 0.5f
         }
     }
 
@@ -594,18 +625,19 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 details.runControls(plan,plans,templates)
                 val next = templates[days.getOrNull(plan.completed)]
                 if (next != null && plan.state.status=="active") {
-                    fun canRecover(): Boolean {
-                        val state = r.uiStateFlow.value
-                        return state.activeUser?.id == user.id && !state.authRequired &&
-                            !state.sessionState.partnerModeEnabled && state.sessionState.activeSessionId == null &&
-                            state.routineSteps.isEmpty() && r.workoutScreenMayChange()
-                    }
-                    if(resumeId!=null && plan.id==activePlan?.id && canRecover()) details.programRow(makeAccentButton("Resume interrupted workout") {
-                        if (canRecover()) {
-                            r.startWorkoutTemplate(next,resumeId)
-                            dismiss()
+                    if (resumeId != null && plan.id == activePlan?.id) {
+                        val button = makeAccentButton("Resume interrupted workout") {
+                            if (canRecover(user.id)) {
+                                r.startWorkoutTemplate(next, resumeId)
+                                dismiss()
+                            }
+                        }.apply {
+                            isEnabled = canRecover(user.id)
+                            alpha = if (isEnabled) 1f else 0.5f
                         }
-                    })
+                        recoveryAction = user.id to button
+                        details.programRow(button)
+                    }
                     details.programRow(makeAccentButton("Start next · ${next.name}") {
                         val state = r.uiStateFlow.value
                         if (state.authRequired || state.activeUser?.id != user.id || r.isWeightCurrentlyEngaged()) return@makeAccentButton
