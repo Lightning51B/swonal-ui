@@ -2,6 +2,29 @@
 
 Short, human-readable release notes for Swonal UI. Each version section below is automatically published to GitHub Releases and displayed inside the Android Kiosk **App Update** dialog.
 
+## [2.42.0](https://github.com/brombomb/swonal-ui/compare/v2.41.8...v2.42.0) (2026-12-20)
+
+
+### New Features
+
+* **companion:** live rep analysis, part 1 ([#285](https://github.com/brombomb/swonal-ui/issues/285)) ([f001d8e](https://github.com/brombomb/swonal-ui/commit/f001d8e45f34907c2a571ba485bf21503308097b))
+* **kiosk,server-app:** draw a fit, athletic figure on the History muscle map ([#361](https://github.com/brombomb/swonal-ui/issues/361)) ([975b86f](https://github.com/brombomb/swonal-ui/commit/975b86ff902bd677f4c6f4bb8b45836d8e0e1bb3))
+* **kiosk:** show muscle readiness in History Summary ([#293](https://github.com/brombomb/swonal-ui/issues/293)) ([0a54b8a](https://github.com/brombomb/swonal-ui/commit/0a54b8ad8482d55012ce00881a7fa93ea1e3a677))
+
+
+### Bug Fixes
+
+* **mcp:** use /mcp Streamable HTTP endpoint in server UI, kiosk, and docs ([#399](https://github.com/brombomb/swonal-ui/issues/399)) ([4fcf199](https://github.com/brombomb/swonal-ui/commit/4fcf199a519aa633cb0638b5add234f3d27e3893))
+
+## [2.41.8](https://github.com/brombomb/swonal-ui/compare/v2.41.7...v2.41.8) (2026-12-19)
+
+
+### Bug Fixes
+
+* **daemon,kiosk,server-app:** the weight is per cable; the LEFT/RIGHT panels stop showing half of it ([#389](https://github.com/brombomb/swonal-ui/issues/389)) ([44d0218](https://github.com/brombomb/swonal-ui/commit/44d02184ab4704ff67a6e356a3fb9e02d38a2fb4))
+* **kiosk:** check a daemon bundle can start before swapping it in, and keep the previous one ([#250](https://github.com/brombomb/swonal-ui/issues/250)) ([ef67e48](https://github.com/brombomb/swonal-ui/commit/ef67e482700bc4eae370094175fba5736c0913a0))
+* **kiosk:** hold handle-button engages for a switch's, a coach's and a refused weight ([#381](https://github.com/brombomb/swonal-ui/issues/381)) ([421537f](https://github.com/brombomb/swonal-ui/commit/421537f866264d98533b22ba1ebc828c0813e3f7))
+
 ## [2.41.7](https://github.com/brombomb/swonal-ui/compare/v2.41.6...v2.41.7) (2026-12-19)
 
 

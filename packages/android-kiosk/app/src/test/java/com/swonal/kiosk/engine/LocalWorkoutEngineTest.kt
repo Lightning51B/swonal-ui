@@ -20,6 +20,9 @@ import com.swonal.kiosk.model.WorkoutTemplate
 import com.swonal.kiosk.util.Base64Compat
 import androidx.sqlite.execSQL
 import com.swonal.kiosk.util.IsoTime
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -549,6 +552,42 @@ class LocalWorkoutEngineTest {
         val nowMs = 1763980000123L
         val iso = IsoTime.formatUtc(nowMs)
         assertEquals(nowMs, IsoTime.parseUtcMs(iso))
+    }
+
+    @Test
+    fun `passcode rotation waits for session issuance and new logins use the new generation`() = runBlocking {
+        engine.configureAuth(passcode = "2468")
+        val originalGeneration = engine.authSessionGeneration
+        val loginVerified = CompletableDeferred<Unit>()
+        val allowIssuance = CompletableDeferred<Unit>()
+        val login = async {
+            engine.loginWithPasscode("2468", "phone") { generation ->
+                loginVerified.complete(Unit)
+                allowIssuance.await()
+                assertEquals(generation, engine.authSessionGeneration)
+                generation
+            }.getOrThrow()
+        }
+        loginVerified.await()
+        val rotate = async(start = CoroutineStart.UNDISPATCHED) {
+            engine.configureAuth(passcode = "1357")
+        }
+        assertFalse(rotate.isCompleted)
+        assertEquals(originalGeneration, engine.authSessionGeneration)
+        allowIssuance.complete(Unit)
+        assertEquals(originalGeneration, login.await())
+        rotate.await()
+
+        val newGeneration = engine.authSessionGeneration
+        assertEquals(newGeneration, engine.authSessionGenerationFlow.value)
+        var published = false
+        assertFalse(engine.withAuthGeneration(originalGeneration) { published = true; true })
+        assertFalse(published)
+        assertTrue(engine.withAuthGeneration(newGeneration) { published = true; true })
+        assertTrue(published)
+        assertNotEquals(originalGeneration, newGeneration)
+        assertNull(engine.loginWithPasscode("2468", "phone") { it }.getOrThrow())
+        assertEquals(newGeneration, engine.loginWithPasscode("1357", "phone") { it }.getOrThrow())
     }
 
     @Test

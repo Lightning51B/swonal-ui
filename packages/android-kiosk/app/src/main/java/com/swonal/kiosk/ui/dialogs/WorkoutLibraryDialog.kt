@@ -61,6 +61,8 @@ import com.swonal.kiosk.model.WorkoutTemplate
 import com.swonal.kiosk.theme.SwonalFonts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -267,6 +269,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 } }
                 launch { repo.uiStateFlow.collect { refreshRecoveryAction() } }
                 launch { repo.localDaemon.connected.collect { refreshRecoveryAction() } }
+                // Freshness can expire or recover without a distinct UI/telemetry value.
+                launch {
+                    while (isActive) {
+                        refreshRecoveryAction()
+                        delay(250L)
+                    }
+                }
                 if (repo.isWeightCurrentlyEngaged()) dismissAllowingStateLoss()
             }
         }

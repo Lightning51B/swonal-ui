@@ -548,6 +548,9 @@ class SwonalRepository(
 
     private val secretCipher: SecretCipher = secretCipherOverride ?: runCatching { prefs.secretCipher }.getOrElse { PlaintextTestCipher }
 
+    /** Shared by native and HTTP readiness readers, including the HTTPS server. */
+    internal val readinessReadMutex = Mutex()
+
     val localDb: SwonalDatabase = SwonalDatabase(
         dbPath = localDbPath ?: ":memory:",
         cipher = secretCipher,
@@ -559,6 +562,8 @@ class SwonalRepository(
     val localNostr: LocalNostrSwocialEngine = LocalNostrSwocialEngine(localDb, tlsConfig)
     val agentCallConfigStore: com.swonal.kiosk.agent.AgentCallConfigStore =
         com.swonal.kiosk.agent.AgentCallConfigStore(localDb, secretCipher)
+
+    val trainerCamera = com.swonal.kiosk.server.TrainerCameraPreview()
 
     private val _wsBroadcastFlow = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val wsBroadcastFlow: SharedFlow<String> = _wsBroadcastFlow.asSharedFlow()
@@ -2243,6 +2248,7 @@ class SwonalRepository(
 
         refreshAppState()
         refreshDaemonHealth()
+        beforeLockCheckDoneForTest?.invoke()
 
         if (localAuth.enabled && !localAuth.authenticated) {
             _uiStateFlow.update { it.copy(authChecking = false, authRequired = true, authError = null) }
@@ -2379,6 +2385,10 @@ class SwonalRepository(
     /** Unit tests only: runs in [refreshAppState] after its reads, before it updates the screen state. */
     @Volatile
     internal var afterRefreshSnapshotForTest: (suspend () -> Unit)? = null
+
+    /** Unit tests only: runs in [bootstrapAndConnect] while [KioskUiState.authChecking] is true, before it finishes. */
+    @Volatile
+    internal var beforeLockCheckDoneForTest: (suspend () -> Unit)? = null
 
     private suspend fun refreshDaemonHealth() {
         val ws = localDaemon.currentSocket()
