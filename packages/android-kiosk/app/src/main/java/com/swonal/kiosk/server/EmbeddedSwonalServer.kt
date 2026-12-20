@@ -228,6 +228,7 @@ class EmbeddedSwonalServer(
                 return jsonError(Response.Status.FORBIDDEN, "Open the trainer's HTTPS Companion")
             }
         }
+        val generation = repo.localEngine.authSessionGeneration
         val auth = runBlocking { checkRequestAuth(session) }
         if (!auth.authEnabled || !auth.hasValidSessionCookie || repo.uiStateFlow.value.authRequired) {
             return jsonError(Response.Status.UNAUTHORIZED, "Enable Passcode Lock on the trainer and sign in")
@@ -262,7 +263,22 @@ class EmbeddedSwonalServer(
                 ?.takeIf { it.isString }?.contentOrNull.orEmpty().take(limit).filterNot { it.isISOControl() }
             TrainerCameraPreview.Metrics(metric("reps", 17), metric("timing", 10), metric("joint", 10), metric("cue", 8))
         }
-        preview.publish(admission, TrainerCameraPreview.Frame(profileId, image, metrics, receivedAt))
+        // Parsing or decoding may have yielded while the passcode changed. Serialize the final
+        // credential check and publication with configuration, and recheck the active profile.
+        val accepted = runBlocking {
+            repo.localEngine.withAuthGeneration(generation) {
+                val current = checkRequestAuth(session)
+                if (!current.authEnabled || !current.hasValidSessionCookie || repo.uiStateFlow.value.authRequired) {
+                    false
+                } else {
+                    if (repo.isUiAliveForWatchdog() && profileId == repo.uiStateFlow.value.activeUser?.id &&
+                        android.os.SystemClock.elapsedRealtime() - receivedAt < TrainerCameraPreview.FRESH_MS
+                    ) preview.publish(admission, TrainerCameraPreview.Frame(profileId, image, metrics, receivedAt, generation))
+                    true
+                }
+            }
+        }
+        if (!accepted) return jsonError(Response.Status.UNAUTHORIZED, "Trainer camera authorization changed")
         return noContent()
     }
 

@@ -579,6 +579,12 @@ class LocalWorkoutEngineTest {
         rotate.await()
 
         val newGeneration = engine.authSessionGeneration
+        assertEquals(newGeneration, engine.authSessionGenerationFlow.value)
+        var published = false
+        assertFalse(engine.withAuthGeneration(originalGeneration) { published = true; true })
+        assertFalse(published)
+        assertTrue(engine.withAuthGeneration(newGeneration) { published = true; true })
+        assertTrue(published)
         assertNotEquals(originalGeneration, newGeneration)
         assertNull(engine.loginWithPasscode("2468", "phone") { it }.getOrThrow())
         assertEquals(newGeneration, engine.loginWithPasscode("1357", "phone") { it }.getOrThrow())

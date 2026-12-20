@@ -15,7 +15,8 @@ class TrainerCameraPreview {
         val profileId: String,
         val image: Bitmap,
         val metrics: Metrics?,
-        val receivedAt: Long
+        val receivedAt: Long,
+        val authGeneration: Long
     )
 
     private val latest = MutableStateFlow<Frame?>(null)

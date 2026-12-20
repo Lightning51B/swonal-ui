@@ -266,7 +266,7 @@ class MainActivity : AppCompatActivity() {
         binding.trainerCameraLive.isSelected = true
         floatingTrainerCamera = FloatingTrainerCamera(
             binding.rootContainer, binding.trainerCameraPanel, binding.trainerCameraDragHandle, binding.loadDialView
-        )
+        ) { app.repository.workoutScreenMayChange() }
         audioPopup = AudioControlsPopup(
             dock = binding.musicDock,
             row = binding.deviceVolumeRow,
@@ -1662,10 +1662,11 @@ class MainActivity : AppCompatActivity() {
                         repo.trainerCamera.frames,
                         repo.uiStateFlow.map { ui ->
                             ui.activeUser?.id.takeUnless { ui.authRequired || ui.safetyEvent != null }
-                        }.distinctUntilChanged()
-                    ) { frame, profile -> frame to profile }
-                        .collectLatest { (frame, profile) ->
-                            val remaining = if (frame != null && frame.profileId == profile) {
+                        }.distinctUntilChanged(),
+                        repo.localEngine.authSessionGenerationFlow
+                    ) { frame, profile, generation -> frame to (frame != null && frame.profileId == profile && frame.authGeneration == generation) }
+                        .collectLatest { (frame, authorized) ->
+                            val remaining = if (frame != null && authorized) {
                                 TrainerCameraPreview.FRESH_MS - (SystemClock.elapsedRealtime() - frame.receivedAt)
                             } else 0L
                             renderTrainerCamera(frame.takeIf { remaining > 0 })
@@ -2090,7 +2091,7 @@ class MainActivity : AppCompatActivity() {
         floatingTrainerCamera.setShowing(frame != null)
         binding.trainerCameraImage.setImageBitmap(frame?.image)
         val metrics = frame?.metrics
-        binding.trainerCameraMetrics.visibility = if (metrics == null) View.GONE else View.VISIBLE
+        binding.trainerCameraMetrics.visibility = if (metrics == null) View.INVISIBLE else View.VISIBLE
         if (metrics == null) return
         fun update(label: TextView, value: String) {
             if (!android.text.TextUtils.equals(label.text, value)) label.text = value
@@ -2100,7 +2101,7 @@ class MainActivity : AppCompatActivity() {
         update(binding.trainerCameraJoint, metrics.joint)
         update(binding.trainerCameraCue, metrics.cue)
         val showCue = metrics.cue.isNotBlank() && metrics.joint.isNotBlank()
-        val cueVisibility = if (showCue) View.VISIBLE else View.GONE
+        val cueVisibility = if (showCue) View.VISIBLE else View.INVISIBLE
         binding.trainerCameraComparison.visibility = cueVisibility
         binding.trainerCameraComparisonDivider.visibility = cueVisibility
         val similar = metrics.cue == "Similar"
@@ -2457,6 +2458,7 @@ class MainActivity : AppCompatActivity() {
      * coach bar change) once live telemetry confirms the weight off ([com.swonal.kiosk.net.SwonalRepository.workoutScreenMayChange]).
      */
     private fun onWeightObserved(engagedNow: Boolean) {
+        if (!engagedNow) floatingTrainerCamera.reconcile()
         if (engagedNow) {
             if (audioPopup?.isShowing == true) audioPopup?.dismiss()
         } else if (layoutGate.pending != null || coachBarGate.pending != null) {

@@ -56,7 +56,6 @@ import kotlinx.serialization.json.put
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.round
 
 /**
@@ -129,9 +128,10 @@ class LocalWorkoutEngine(
 
     private data class LoginAttemptState(var failures: Int = 0, var lockedUntilMs: Long = 0L)
     private val loginAttempts = ConcurrentHashMap<String, LoginAttemptState>()
-    private val authGeneration = AtomicLong()
+    private val authGeneration = MutableStateFlow(0L)
     private val authMutex = Mutex()
-    internal val authSessionGeneration: Long get() = authGeneration.get()
+    internal val authSessionGeneration: Long get() = authGeneration.value
+    internal val authSessionGenerationFlow = authGeneration.asStateFlow()
 
     /**
      * Runs at every start: reconciles the built-in exercises with [catalog] (packages/catalog), then
@@ -1420,14 +1420,14 @@ class LocalWorkoutEngine(
         if (enabled == false) {
             withContext(NonCancellable) {
                 db.deleteSetting(SETTING_AUTH_HASH)
-                authGeneration.incrementAndGet()
+                authGeneration.value += 1
             }
         } else if (!passcode.isNullOrBlank()) {
             val clean = passcode.trim()
             require(clean.length in 4..200) { "Passcode must be 4..200 characters" }
             withContext(NonCancellable) {
                 db.setSetting(SETTING_AUTH_HASH, CryptoCompat.hashPasscode(clean))
-                authGeneration.incrementAndGet()
+                authGeneration.value += 1
             }
         } else if (enabled == true && db.getSetting(SETTING_AUTH_HASH).isNullOrBlank()) {
             throw IllegalArgumentException("Provide a 4+ character passcode to enable lock")
@@ -1437,6 +1437,10 @@ class LocalWorkoutEngine(
         }
         getAuthStatus(isLoopbackClient = true, isSessionAuthenticated = true)
     }
+
+    /** Commit a credential-dependent action only while its original auth generation is current. */
+    internal suspend fun withAuthGeneration(generation: Long, action: suspend () -> Boolean): Boolean =
+        authMutex.withLock { generation == authSessionGeneration && action() }
 
     /** Verify the current passcode and issue a session before another configuration can commit. */
     internal suspend fun <T> loginWithPasscode(

@@ -12,11 +12,14 @@ class FloatingTrainerCamera(
     private val root: ViewGroup,
     private val panel: View,
     dragHandle: View,
-    private val dial: View
+    private val dial: View,
+    private val mayChangeLayout: () -> Boolean
 ) {
     private val gap = (root.resources.displayMetrics.density * 12).roundToInt()
     private val dialBounds = Rect()
     private var showing = false
+    private var desired = false
+    private var pending = false
     private var savedX: Float? = null
     private var savedY: Float? = null
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { position() }
@@ -40,7 +43,7 @@ class FloatingTrainerCamera(
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (dragging) {
+                    if (dragging && mayChangeLayout()) {
                         savedX = startX + event.rawX - downX
                         savedY = startY + event.rawY - downY
                         position()
@@ -59,9 +62,26 @@ class FloatingTrainerCamera(
     }
 
     fun setShowing(visible: Boolean) {
-        if (showing == visible) return
-        showing = visible
-        if (visible) {
+        desired = visible
+        reconcile()
+    }
+
+    /** Called again after fresh local or server telemetry confirms the weight is off. */
+    fun reconcile() {
+        if (showing == desired && !pending) return
+        if (!mayChangeLayout()) {
+            pending = true
+            // Hide stale pixels without changing the measured layout while the motor may be engaged.
+            if (!desired && showing) panel.visibility = View.INVISIBLE
+            return
+        }
+        pending = false
+        if (showing == desired) {
+            if (showing) position()
+            return
+        }
+        showing = desired
+        if (showing) {
             // Measure the panel before showing it so its first frame cannot cover the dial.
             panel.visibility = View.INVISIBLE
             root.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
@@ -73,6 +93,10 @@ class FloatingTrainerCamera(
 
     private fun position() {
         if (!showing || panel.width == 0 || panel.height == 0 || dial.width == 0) return
+        if (!mayChangeLayout()) {
+            pending = true
+            return
+        }
         val maxX = root.width - panel.width - gap
         val maxY = root.height - panel.height - gap
         if (maxX < gap || maxY < gap) {
