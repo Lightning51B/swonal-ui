@@ -1,3 +1,4 @@
+import { requiresProgramTargets, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../../routineCompatibility';
 import { WorkInControl } from './WorkInControl';
 import { ProfileSwitcher } from './ProfileSwitcher';
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -1152,6 +1153,10 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   };
 
   const loadTemplateIntoBuilder = (tpl: WorkoutTemplate) => {
+    if (requiresProgramTargets(tpl.blocks)) {
+      showToast(PROGRAM_TARGETS_TRAINER_NOTICE);
+      return;
+    }
     setEditingTemplateId(tpl.id);
     setRoutineName(tpl.name);
     setRoutineDesc(tpl.description ?? '');
@@ -2501,6 +2506,10 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                         <button
                           type="button"
                           onClick={() => {
+                            if (requiresProgramTargets(tpl.blocks)) {
+                              showToast(PROGRAM_TARGETS_TRAINER_NOTICE);
+                              return;
+                            }
                             // Queued to the kiosk only once the start has been answered: a start that goes ahead
                             // clears the kiosk's queued workout, which must not wipe this one. A start that failed
                             // is still queued, so the lifter can start it from the kiosk.
@@ -2511,7 +2520,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                           className="px-3.5 py-2 rounded-xl text-xs font-extrabold text-slate-950 shrink-0 disabled:opacity-40"
                           style={{ backgroundColor: 'var(--accent-primary)' }}
                         >
-                          Start
+                          {requiresProgramTargets(tpl.blocks) ? 'Trainer only' : 'Start'}
                         </button>
                       </div>
                     );
@@ -2649,7 +2658,10 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                         </button>
                         <button
                           type="button"
-                          onClick={() => void queueTemplateToTonal(tpl.id, tpl.name)}
+                          onClick={() => {
+                            if (requiresProgramTargets(tpl.blocks)) showToast(PROGRAM_TARGETS_TRAINER_NOTICE);
+                            else void queueTemplateToTonal(tpl.id, tpl.name);
+                          }}
                           className="px-3 py-2 rounded-xl text-xs font-extrabold text-slate-950 flex items-center gap-1"
                           style={{ backgroundColor: 'var(--accent-primary)' }}
                         >

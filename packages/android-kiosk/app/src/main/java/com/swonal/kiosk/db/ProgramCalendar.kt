@@ -19,7 +19,7 @@ internal fun TrainingProgram.calendarDays(today: Long, zone: TimeZone = TimeZone
             val base = start + week * 7 + offset
             val preferred = run?.weekdays.orEmpty()
             val previous = dates.lastOrNull()
-            val planned = if (preferred.isEmpty() || previous == null) base+delay else previous+1
+            val planned = if (preferred.isEmpty() || previous == null) base+delay else maxOf(start + week * 7, previous + 1)
             val moved = run?.moves?.get(index)
             val actual = history.getOrNull(dates.size)?.let { localDay(it.completedAtMs, zone) }
             var date = maxOf(today,moved ?: planned,(previous ?: (start-1))+1)

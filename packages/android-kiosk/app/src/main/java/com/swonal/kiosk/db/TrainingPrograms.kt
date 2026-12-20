@@ -165,12 +165,16 @@ suspend fun SwonalDatabase.createProgram(input: TrainingProgram): TrainingProgra
 }
 
 suspend fun SwonalDatabase.listPrograms(userId: String): List<TrainingProgram> = withDb { c ->
+    listProgramsUnlocked(c, userId)
+}
+
+internal fun listProgramsUnlocked(c: SQLiteConnection, userId: String): List<TrainingProgram> {
     require(userId.isNotBlank())
     val plans = readPrograms(c, userId).map { p ->
         var index = 0
         p.copy(run=p.state,weeks=p.weeks.map { week -> week.map { p.state.overrides[index++] ?: it } })
     }
-    if (plans.isEmpty()) return@withDb emptyList()
+    if (plans.isEmpty()) return emptyList()
     val runs = resolveRunWindows(plans)
     val days = plans.map { it.weeks.flatten() }
     val history = plans.map { mutableListOf<ProgramCompletion>() }
@@ -240,7 +244,7 @@ suspend fun SwonalDatabase.listPrograms(userId: String): List<TrainingProgram> =
         }
         finish()
     }
-    plans.mapIndexed { i, plan ->
+    return plans.mapIndexed { i, plan ->
         plan.copy(completed = history[i].size, history = history[i], run = runs[i])
     }
 }

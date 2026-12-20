@@ -13,8 +13,15 @@ import okio.Buffer
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.zip.ZipInputStream
+import java.io.ByteArrayInputStream
 import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.io.IOException
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -152,6 +159,152 @@ class ProgramImportTest {
             BundledSQLiteDriver().open(file.path).use { it.execSQL("DROP VIEW set_details") }
             assertTrue(runCatching { install() }.isFailure)
             assertEquals("Test plan", db.programLibrary.list().single().name)
+        } finally {
+            db.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsUnrunnablePositionsAndUnresolvedMovementKeys() = runBlocking {
+        val root = Files.createTempDirectory("invalid-program").toFile()
+        val db = SwonalDatabase(File(root, "personal.db").path)
+        try {
+            db.programLibrary.definitions = ExerciseCatalog.parse(File("../../catalog/exercises.json").readText())
+            val fixture = File(root, "upload.db")
+            BundledSQLiteDriver().open(fixture.path).use { c ->
+                ProgramImport.rules.schema.forEach { c.execSQL(it) }
+                c.execSQL("PRAGMA user_version=3")
+                File("../../catalog/program-import-test.sql").readLines().forEach { c.execSQL(it) }
+                c.execSQL("UPDATE workout_sets SET position=3 WHERE workout_id='w'")
+            }
+            suspend fun install() = fixture.inputStream().use { db.importPrograms(it, fixture.length()) { true } }
+            assertTrue(runCatching { install() }.isFailure)
+            assertTrue(db.programLibrary.list().isEmpty())
+            BundledSQLiteDriver().open(fixture.path).use { c ->
+                c.execSQL("UPDATE workout_sets SET position=1 WHERE workout_id='w'")
+            }
+            val custom = db.createExercise("Bench Press", "Chest")
+            assertTrue(runCatching { install() }.isFailure)
+            assertTrue(db.programLibrary.list().isEmpty())
+            assertEquals(listOf(custom.id), db.listExercises().map { it.id })
+        } finally {
+            db.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedMovementCommitRestoresPreviousCatalogAndClips() = runBlocking {
+        val root = Files.createTempDirectory("catalog-rollback").toFile()
+        val db = SwonalDatabase(File(root, "personal.db").path)
+        try {
+            db.programLibrary.definitions = ExerciseCatalog.parse(File("../../catalog/exercises.json").readText())
+            val fixture = File(root, "upload.db")
+            BundledSQLiteDriver().open(fixture.path).use { c ->
+                ProgramImport.rules.schema.forEach { c.execSQL(it) }
+                c.execSQL("PRAGMA user_version=3")
+                File("../../catalog/program-import-test.sql").readLines().forEach { c.execSQL(it) }
+            }
+            fixture.inputStream().use { db.importPrograms(it, fixture.length()) { true } }
+            val installed = requireNotNull(db.programLibrary.file).readBytes()
+            BundledSQLiteDriver().open(fixture.path).use { c ->
+                c.execSQL("INSERT INTO programs VALUES ('p2','Second','','Beginner',1,1,'test',NULL)")
+                c.execSQL("INSERT INTO program_workouts VALUES ('p2',1,1,1,'slot','unused','Push-Up',120)")
+            }
+            // The exercise insert succeeds, but COMMIT must fail after the catalog rename.
+            db.withTx { c ->
+                c.execSQL("CREATE TABLE commit_parent(id INTEGER PRIMARY KEY)")
+                c.execSQL("CREATE TABLE commit_child(id INTEGER REFERENCES commit_parent(id) DEFERRABLE INITIALLY DEFERRED)")
+                c.execSQL("CREATE TRIGGER fail_commit AFTER INSERT ON exercises WHEN NEW.catalog_key='push-up' BEGIN INSERT INTO commit_child VALUES(1); END")
+            }
+            val archive = File(root, "upload.zip")
+            ZipOutputStream(archive.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("program-library.db"))
+                fixture.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("animations/push-up.mp4"))
+                zip.write(byteArrayOf(0, 0, 0, 32) + "ftypisom".toByteArray() + ByteArray(32))
+                zip.closeEntry()
+            }
+            assertTrue(runCatching { archive.inputStream().use { db.importPrograms(it, archive.length()) { true } } }.isFailure)
+            assertArrayEquals(installed, requireNotNull(db.programLibrary.file).readBytes())
+            assertEquals(listOf("p"), db.programLibrary.programIds())
+            assertEquals(listOf("bench-press"), db.listExercises().map { it.catalogKey })
+            assertFalse(File(root, "media/program-push-up.mp4").exists())
+        } finally {
+            db.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun catalogSyncPartitionsAnAggregateOverTheClipLimit() = runBlocking {
+        val root = Files.createTempDirectory("catalog-partitions").toFile()
+        val db = SwonalDatabase(File(root, "personal.db").path)
+        try {
+            val catalog = requireNotNull(db.programLibrary.file)
+            val media = requireNotNull(db.programLibrary.mediaDir).apply { mkdirs() }
+            BundledSQLiteDriver().open(catalog.path).use { c ->
+                ProgramImport.rules.schema.forEach { c.execSQL(it) }
+                c.execSQL("PRAGMA user_version=3")
+                for (program in 1..2) {
+                    c.execSQL("INSERT INTO programs VALUES ('p$program','Plan $program','','Beginner',1,1,'test',NULL)")
+                    c.execSQL("INSERT INTO workouts(id,title) VALUES ('w$program','Workout $program')")
+                    c.execSQL("INSERT INTO program_workouts VALUES ('p$program',1,1,1,'slot','w$program','Workout',120)")
+                    val count = if (program == 1) 128 else 129
+                    for (position in 1..count) {
+                        val key = "move-$program-$position"
+                        c.execSQL("INSERT INTO movements(id,name) VALUES ('$key','Move $program $position')")
+                        c.execSQL("INSERT INTO movement_matches VALUES ('$key','$key','Move','name')")
+                        c.execSQL("INSERT INTO workout_sets(workout_id,position,movement_id,reps,prescription_json) VALUES ('w$program',$position,'$key',8,'{}')")
+                        File(media, "program-$key.mp4").writeBytes(ByteArray(64))
+                    }
+                }
+            }
+            val clipCounts = mutableListOf<Int>()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val req = chain.request()
+                val body = if (req.method == "GET") "[]" else {
+                    val bytes = Buffer().also { req.body!!.writeTo(it) }.readByteArray()
+                    assertEquals(CryptoCompat.sha256Hex(bytes), req.header("X-Catalog-SHA256"))
+                    val clips = ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                        generateSequence { zip.nextEntry }.count { it.name.startsWith("animations/") }
+                    }
+                    clipCounts.add(clips)
+                    """{"programs":1,"workouts":1,"movementsAdded":1}"""
+                }
+                Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(body.toResponseBody()).build()
+            }.build()
+            assertFalse(db.syncCatalog(catalogFingerprint(emptyList()), client,
+                { Request.Builder().url("https://example.test$it") }, { true }))
+            assertEquals(listOf(128, 129), clipCounts)
+        } finally {
+            db.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledCatalogTransferReleasesTheImportLock() = runBlocking {
+        val root = Files.createTempDirectory("catalog-cancel").toFile()
+        val db = SwonalDatabase(File(root, "personal.db").path)
+        try {
+            val started = CompletableDeferred<Unit>()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                started.complete(Unit)
+                while (!chain.call().isCanceled()) Thread.sleep(10)
+                throw IOException("Cancelled")
+            }.build()
+            val job = launch {
+                db.syncCatalog(catalogFingerprint(listOf("remote")), client,
+                    { Request.Builder().url("https://example.test$it") }, { true })
+            }
+            withTimeout(5000) { started.await() }
+            withTimeout(5000) { job.cancelAndJoin() }
+            assertTrue(db.programLibrary.importing.tryLock())
+            db.programLibrary.importing.unlock()
         } finally {
             db.close()
             root.deleteRecursively()

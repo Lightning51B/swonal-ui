@@ -15,6 +15,9 @@ import com.swonal.kiosk.db.countDirtySyncRows
 import com.swonal.kiosk.engine.LocalWorkoutEngine
 import com.swonal.kiosk.model.QueuedWorkoutPayload
 import com.swonal.kiosk.model.SwonalJson
+import com.swonal.kiosk.model.WorkoutBlock
+import com.swonal.kiosk.model.WorkoutBlockItem
+import com.swonal.kiosk.model.SetTarget
 import com.swonal.kiosk.net.SwonalPreferences
 import com.swonal.kiosk.net.SyncMode
 import com.swonal.kiosk.util.PlaintextTestCipher
@@ -185,6 +188,8 @@ class CloudSyncManagerTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val callOrder = java.util.Collections.synchronizedList(mutableListOf<String>())
         val pushedBody = java.util.concurrent.atomic.AtomicReference("")
+        val capable = AtomicBoolean(false)
+        val programHeader = java.util.concurrent.atomic.AtomicReference("")
 
         val mockServer = object : NanoHTTPD("127.0.0.1", 0) {
             override fun serve(session: IHTTPSession): Response {
@@ -192,10 +197,11 @@ class CloudSyncManagerTest {
                     "/api/health" -> newFixedLengthResponse(
                         Response.Status.OK,
                         "application/json",
-                        """{"status":"ok","syncProtocolVersion":${CloudSyncManager.SYNC_PROTOCOL_VERSION}}"""
+                        """{"status":"ok","syncProtocolVersion":${CloudSyncManager.SYNC_PROTOCOL_VERSION},"programTargetsSync":${capable.get()}}"""
                     )
                     "/api/sync/push" -> {
                         callOrder.add("push")
+                        programHeader.set(session.headers["x-swonal-program-targets"].orEmpty())
                         val files = HashMap<String, String>()
                         runCatching { session.parseBody(files) }
                         pushedBody.set(files["postData"].orEmpty())
@@ -228,13 +234,23 @@ class CloudSyncManagerTest {
             val syncManager = CloudSyncManager(db = db, engine = engine, prefs = prefs, scope = scope)
 
             runBlocking {
-                engine.createUser("Rob", "#FF007A", "LB")
+                val user = engine.createUser("Rob", "#FF007A", "LB")
+                val exercise = db.createExercise("Press", "Chest")
+                val native = db.createTemplate(user.id, "Native program", null, listOf(WorkoutBlock(items = listOf(
+                    WorkoutBlockItem(exercise.id, sets = 2, setTargets = listOf(SetTarget(reps = 12), SetTarget(reps = 10)))
+                ))))
                 val res = syncManager.syncNow()
                 assertTrue(res.isSuccess) { "Expected syncNow() to succeed, got: ${res.exceptionOrNull()}" }
                 assertEquals(listOf("push", "pull"), callOrder)
                 assertTrue(pushedBody.get().contains("\"Rob\""), "Expected local profile Rob in initial push")
                 val users = db.listUsers()
                 assertEquals(listOf("Rob"), users.map { it.name })
+                assertTrue(!pushedBody.get().contains(native.id), "Legacy server must not receive native set targets")
+                assertEquals("1", programHeader.get())
+                capable.set(true)
+                assertTrue(syncManager.syncNow().isSuccess)
+                assertTrue(pushedBody.get().contains(native.id))
+                assertTrue(pushedBody.get().contains("setTargets"))
             }
             syncManager.stop()
         } finally {

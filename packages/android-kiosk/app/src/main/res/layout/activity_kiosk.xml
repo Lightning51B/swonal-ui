@@ -941,6 +941,8 @@
                                 android:id="@+id/tvRestCountdown"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
+                                android:minHeight="48dp"
+                                android:gravity="center_vertical"
                                 android:fontFamily="monospace"
                                 android:text="1:00"
                                 android:textSize="26sp"

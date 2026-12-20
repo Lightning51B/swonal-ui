@@ -594,8 +594,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 details.runControls(plan,plans,templates)
                 val next = templates[days.getOrNull(plan.completed)]
                 if (next != null && plan.state.status=="active") {
-                    if(resumeId!=null && plan.id==activePlan?.id) details.programRow(makeAccentButton("Resume interrupted workout") {
-                        if (r.uiStateFlow.value.activeUser?.id==user.id && !r.uiStateFlow.value.authRequired && r.workoutScreenMayChange()) {
+                    fun canRecover(): Boolean {
+                        val state = r.uiStateFlow.value
+                        return state.activeUser?.id == user.id && !state.authRequired &&
+                            !state.sessionState.partnerModeEnabled && state.sessionState.activeSessionId == null &&
+                            state.routineSteps.isEmpty() && r.workoutScreenMayChange()
+                    }
+                    if(resumeId!=null && plan.id==activePlan?.id && canRecover()) details.programRow(makeAccentButton("Resume interrupted workout") {
+                        if (canRecover()) {
                             r.startWorkoutTemplate(next,resumeId)
                             dismiss()
                         }
@@ -780,7 +786,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         if (plans.isEmpty()) {
             programChoices(host, makePillButton("My Programs") { renderContent() })
             host.addView(makeCardHeading("Program catalog unavailable",
-                "Open the companion and choose Import catalog. You can also create a program from saved routines."))
+                "You can create a program from saved routines."))
             return
         }
         val user = shelfUser

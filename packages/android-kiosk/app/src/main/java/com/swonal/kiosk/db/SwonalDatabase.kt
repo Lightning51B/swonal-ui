@@ -1300,7 +1300,7 @@ class SwonalDatabase(
      * archive results come from here too, so a caller that puts one back in the list (a schedule
      * change, the embedded API's reply) keeps its "Recently done" time.
      */
-    private fun liveTemplateUnlocked(c: SQLiteConnection, templateId: String): WorkoutTemplate? =
+    internal fun liveTemplateUnlocked(c: SQLiteConnection, templateId: String): WorkoutTemplate? =
         c.prepare(
             "SELECT $TEMPLATE_COLUMNS, $LAST_COMPLETED_COLUMN FROM workout_templates wt WHERE wt.id = ? AND wt.deleted_at_ms IS NULL"
         ).useStmt { s ->

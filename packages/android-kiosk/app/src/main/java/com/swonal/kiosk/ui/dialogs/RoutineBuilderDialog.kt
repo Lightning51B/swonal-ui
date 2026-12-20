@@ -396,8 +396,13 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
                 if (item.setTargets != null) {
                     itemRow.addView(makeSectionLabel("$exName · ${item.sets} sets"))
                     item.setTargets.forEachIndexed { n, target ->
-                        val details = listOfNotNull(target.seconds?.let { "$it sec" } ?: "${target.reps ?: item.targetReps} reps",
-                            target.programLoadPct?.let { "$it%" }, target.mode, target.note)
+                        val seconds = target.seconds ?: item.targetSeconds.takeIf { target.reps == null }
+                        val reps = target.reps ?: if (target.seconds != null) 1 else item.targetReps
+                        val details = listOfNotNull(
+                            "$reps reps".takeIf { seconds == null || reps != 1 || target.reps != null },
+                            seconds?.let { "$it sec" },
+                            (target.programLoadPct ?: item.programLoadPct)?.let { "$it%" },
+                            target.mode ?: item.mode, target.note ?: item.note)
                         itemRow.addView(makeSectionLabel("${n+1}. " + details.joinToString(" · ")))
                     }
                     card.addView(itemRow)

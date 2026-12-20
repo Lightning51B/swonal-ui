@@ -539,6 +539,21 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
     )
 }
 
+// A template with native program semantics cannot be round-tripped through legacy sync peers.
+internal suspend fun SwonalDatabase.programTargetTemplateIds(): Set<String> = withDb { c ->
+    c.prepare("SELECT id, blocks_json FROM workout_templates").useStmt { stmt ->
+        buildSet {
+            while (stmt.step()) {
+                val blocks = runCatching { SwonalJson.decodeFromString<List<WorkoutBlock>>(stmt.getText(1)) }.getOrNull()
+                if (blocks?.any { block -> block.items.any { item ->
+                        item.setTargets != null || item.targetSeconds != null || item.programLoadPct != null ||
+                            item.sourceSet != null || item.note != null
+                    } } == true) add(stmt.getText(0))
+            }
+        }
+    }
+}
+
 suspend fun SwonalDatabase.markPushedClean(
     pushed: SyncPushRequest,
     exerciseIdRemap: Map<String, String> = emptyMap()

@@ -17,7 +17,9 @@ internal fun catalogFingerprint(ids: List<String>): String {
 
 // Build a clean package containing only the missing programs and their dependencies.
 // The private lifter database and the original upload are never transferred.
-internal fun ProgramLibrary.packageMissing(ids: Set<String>, archive: File): String {
+internal class CatalogArchiveTooLarge : IllegalArgumentException("Catalog archive exceeds transfer limits")
+
+internal fun ProgramLibrary.packageMissing(ids: Set<String>, archive: File, includeMedia: Boolean = true): String {
     val source = requireNotNull(file)
     require(source.isFile && ids.isNotEmpty())
     val subset = File.createTempFile("sync-programs-", ".db", source.parentFile)
@@ -41,7 +43,8 @@ internal fun ProgramLibrary.packageMissing(ids: Set<String>, archive: File): Str
             db.execSQL("COMMIT")
             db.animationKeys()
         }
-        require(subset.length() in 512..ProgramImport.MAX_BYTES)
+        require(subset.length() >= 512)
+        if (subset.length() > ProgramImport.MAX_BYTES) throw CatalogArchiveTooLarge()
         val digest = MessageDigest.getInstance("SHA-256")
         ZipOutputStream(DigestOutputStream(archive.outputStream().buffered(), digest)).use { zip ->
             zip.putNextEntry(ZipEntry("program-library.db"))
@@ -49,18 +52,20 @@ internal fun ProgramLibrary.packageMissing(ids: Set<String>, archive: File): Str
             zip.closeEntry()
             var size = subset.length()
             var count = 0
-            for (key in keys) {
+            for (key in keys.takeIf { includeMedia }.orEmpty()) {
                 if (key.length > 128 || !animationKey.matches(key)) continue
                 val file = mediaDir?.resolve("program-$key.mp4") ?: continue
                 if (!file.isFile) continue
+                if (file.length() !in 32..MAX_CLIP) continue
                 size += file.length()
-                require(++count <= MAX_ANIMATIONS && size <= ProgramImport.MAX_BYTES && file.length() in 32..MAX_CLIP)
+                if (++count > MAX_ANIMATIONS || size > ProgramImport.MAX_BYTES) throw CatalogArchiveTooLarge()
                 zip.putNextEntry(ZipEntry("animations/$key.mp4"))
                 file.inputStream().use { it.copyTo(zip, 65536) }
                 zip.closeEntry()
             }
         }
-        require(archive.length() in 512..ProgramImport.MAX_BYTES)
+        require(archive.length() >= 512)
+        if (archive.length() > ProgramImport.MAX_BYTES) throw CatalogArchiveTooLarge()
         return digest.digest().joinToString("") { "%02x".format(it) }
     } finally {
         subset.delete()

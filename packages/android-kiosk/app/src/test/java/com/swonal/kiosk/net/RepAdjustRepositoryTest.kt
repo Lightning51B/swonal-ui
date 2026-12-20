@@ -259,6 +259,25 @@ class RepAdjustRepositoryTest {
     private fun Harness.weightOff() = repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = false, repCount = 0))
 
     @Test
+    fun `Free Lift rest remains paused across timer ticks`() = withRepo {
+        val exercise = repo.uiStateFlow.value.exercises.first { it.id == calfId }
+        daemonSends("""{"type":"telemetry","weight_enabled":false,"rep_count":0,"accessory":"HANDLES"}""")
+        repo.selectFreeExercise(exercise)
+        withTimeout(5000) { while (repo.uiStateFlow.value.activeExerciseId != exercise.id) delay(20) }
+        repo.logCompletedSet(6)
+        withTimeout(5000) { while (repo.uiStateFlow.value.restSecondsRemaining <= 0) delay(20) }
+        repo.toggleRestPause()
+        withTimeout(5000) { while (!repo.uiStateFlow.value.restPaused) delay(20) }
+        val paused = repo.uiStateFlow.value.restSecondsRemaining
+        delay(1100)
+        assertTrue(repo.uiStateFlow.value.restPaused)
+        assertEquals(paused, repo.uiStateFlow.value.restSecondsRemaining)
+        repo.toggleRestPause()
+        withTimeout(5000) { while (repo.uiStateFlow.value.restPaused) delay(20) }
+        assertNotNull(repo.localEngine.getSessionState().restTimerEndsAt)
+    }
+
+    @Test
     fun `intervalExpiryWaitsForFreshRelease`() = withRepo {
         startRoutine(targetReps = 1, duration = 1)
         fun frame(on: Boolean, count: Int) {
@@ -272,6 +291,18 @@ class RepAdjustRepositoryTest {
         assertEquals(0,repo.uiStateFlow.value.intervalSeconds)
         assertTrue(loggedReps().isEmpty())
         assertEquals(0,repo.uiStateFlow.value.currentStepIdx)
+        val logMutex = SwonalRepository::class.java.getDeclaredField("logSetMutex")
+            .apply { isAccessible = true }.get(repo) as kotlinx.coroutines.sync.Mutex
+        val busy = AtomicBoolean(false)
+        repo.onLogSetBusyForTest = { busy.set(true) }
+        assertTrue(logMutex.tryLock())
+        try {
+            withTimeout(5000) { while (!busy.get()) { frame(false, 0); delay(100) } }
+            assertTrue(loggedReps().isEmpty())
+        } finally {
+            logMutex.unlock()
+            repo.onLogSetBusyForTest = null
+        }
         withTimeout(5000) {
             while (loggedReps().isEmpty()) { frame(false,0); delay(100) }
         }

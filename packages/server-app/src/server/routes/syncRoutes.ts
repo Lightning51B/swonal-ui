@@ -1,3 +1,4 @@
+import { requiresProgramTargets, requiresProgramTargetsJson } from '../../routineCompatibility';
 import { Router } from 'express';
 import { endDeletedActiveSession, sessionCoordinator } from '../services/sessionState';
 import { z } from 'zod';
@@ -358,6 +359,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
   router.post('/push', async (req, res, next) => {
     try {
       const bundle = SyncPushSchema.parse(req.body ?? {});
+      const supportsProgramTargets = req.get('X-Swonal-Program-Targets') === '1';
       const exerciseIdRemap: Record<string, string> = {};
       const acceptedCounts: Record<string, number> = {
         users: 0,
@@ -523,6 +525,8 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         for (const [tplIdx, tpl] of bundle.templates.entries()) {
           const existing = await tx.workoutTemplate.findUnique({ where: { id: tpl.id } });
           const cleanBlocks = rewriteBlocksExerciseIds(tpl.blocksJson, exerciseIdRemap);
+          if (!supportsProgramTargets && (requiresProgramTargetsJson(cleanBlocks) ||
+              (existing && requiresProgramTargetsJson(existing.blocksJson)))) continue;
           const scheduleStr = JSON.stringify(tpl.scheduleDays);
           const deletedAt = tpl.deletedAtMs ? new Date(tpl.deletedAtMs) : null;
           const archivedAt =
@@ -850,7 +854,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
     }
   });
 
-  async function buildPullPayload(sinceMs: number, includeParentTombstones: boolean) {
+  async function buildPullPayload(sinceMs: number, includeParentTombstones: boolean, supportsProgramTargets: boolean) {
     const sinceDate = sinceMs > 0 ? new Date(sinceMs) : null;
     const serverTimeMs = Date.now();
     // Always include parent tombstones on full pulls/restore bundles so foreign-key integrity
@@ -973,19 +977,23 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         updatedAtMs: e.updatedAt.getTime(),
         deletedAtMs: e.deletedAt ? e.deletedAt.getTime() : null,
       })),
-      templates: templates.map((t) => ({
-        id: t.id,
-        userId: t.userId,
-        name: t.name,
-        description: t.description,
-        blocksJson: t.blocksJson,
-        scheduleDays: parseScheduleDays(t.scheduleDays),
-        createdAt: t.createdAt.toISOString(),
-        updatedAt: t.updatedAt.toISOString(),
-        updatedAtMs: t.updatedAt.getTime(),
-        deletedAtMs: t.deletedAt ? t.deletedAt.getTime() : null,
-        archivedAtMs: t.archivedAt ? t.archivedAt.getTime() : null,
-      })),
+      templates: templates.map((t) => {
+        const incompatible = !supportsProgramTargets && requiresProgramTargetsJson(t.blocksJson);
+        // Keep a tombstone for history foreign keys and hide any previously synced copy on old kiosks.
+        return {
+          id: t.id,
+          userId: t.userId,
+          name: t.name,
+          description: t.description,
+          blocksJson: incompatible ? '[]' : t.blocksJson,
+          scheduleDays: parseScheduleDays(t.scheduleDays),
+          createdAt: t.createdAt.toISOString(),
+          updatedAt: t.updatedAt.toISOString(),
+          updatedAtMs: t.updatedAt.getTime(),
+          deletedAtMs: incompatible ? t.updatedAt.getTime() : t.deletedAt ? t.deletedAt.getTime() : null,
+          archivedAtMs: t.archivedAt ? t.archivedAt.getTime() : null,
+        };
+      }),
       sessions: sessions.map((s) => ({
         id: s.id,
         userId: s.userId,
@@ -1044,7 +1052,8 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         updatedAtMs: f.updatedAt.getTime(),
         deletedAtMs: f.deletedAt ? f.deletedAt.getTime() : null,
       })),
-      pendingQueuedWorkout,
+      pendingQueuedWorkout: supportsProgramTargets || !requiresProgramTargets(pendingQueuedWorkout?.blocks)
+        ? pendingQueuedWorkout : null,
     };
   }
 
@@ -1052,7 +1061,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
     try {
       const sinceRaw = typeof req.query.since === 'string' ? Number(req.query.since) : 0;
       const sinceMs = Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : 0;
-      const payload = await buildPullPayload(sinceMs, sinceMs > 0);
+      const payload = await buildPullPayload(sinceMs, sinceMs > 0, req.get('X-Swonal-Program-Targets') === '1');
       res.json(payload);
     } catch (err) {
       next(err);
@@ -1070,9 +1079,9 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
     }
   });
 
-  const handleRestoreBundle = async (_req: unknown, res: { json: (v: unknown) => void }, next: (e: unknown) => void) => {
+  const handleRestoreBundle = async (req: import('express').Request, res: { json: (v: unknown) => void }, next: (e: unknown) => void) => {
     try {
-      const bundle = await buildPullPayload(0, true);
+      const bundle = await buildPullPayload(0, true, req.method === 'GET' || req.get('X-Swonal-Program-Targets') === '1');
       res.json({
         version: 1,
         exportedAt: new Date().toISOString(),

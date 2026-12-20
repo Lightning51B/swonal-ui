@@ -52,7 +52,7 @@ internal class ProgramStrip(
             .collectLatest { state ->
                 if (state.user != current?.state?.user) {
                     current = null
-                    host.visibility = View.GONE
+                    if (host.visibility == View.VISIBLE) host.visibility = View.INVISIBLE
                 }
                 val result = try {
                     withContext(Dispatchers.IO) { load(state) }
@@ -61,7 +61,7 @@ internal class ProgramStrip(
                 } catch (_: Exception) {
                     null
                 }
-                if (repo.isWeightCurrentlyEngaged()) {
+                if (!repo.workoutScreenMayChange()) {
                     pending = true
                     deferred = result
                 } else applyModel(result)

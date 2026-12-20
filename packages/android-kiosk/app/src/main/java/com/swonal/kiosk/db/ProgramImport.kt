@@ -49,14 +49,25 @@ private fun SQLiteConnection.validatePackage() {
     }
 }
 
-internal suspend fun SwonalDatabase.addProgramMovements(entries: List<CatalogExercise>, dirty: Boolean, animation: (String, String?) -> String? = { _, _ -> null }, publish: () -> Unit = {}): Int {
+internal suspend fun SwonalDatabase.addProgramMovements(entries: List<CatalogExercise>, dirty: Boolean, animation: (String, String?) -> String? = { _, _ -> null }, validateKeys: Boolean = false, afterCommit: () -> Unit = {}, publish: () -> Unit = {}): Int {
     if (entries.isEmpty()) {
         publish()
+        afterCommit()
         return 0
     }
-    return withTx { c ->
+    return withTx(afterCommit = { afterCommit() }) { c ->
         val result = reconcileExerciseCatalogUnlocked(c, BuiltInExerciseCatalog(entries), dirty, insertOnly = true, animation = animation)
         require(result.errors.isEmpty())
+        if (validateKeys) {
+            c.prepare("SELECT 1 FROM exercises WHERE catalog_key = ? LIMIT 1").useStmt { stmt ->
+                for (entry in entries) {
+                    stmt.bindText(1, entry.key)
+                    // A keyed soft deletion must remain authoritative. A name collision without a key is not resolvable.
+                    require(stmt.step()) { "Unresolved movement: ${entry.name}" }
+                    stmt.reset()
+                }
+            }
+        }
         publish()
         result.inserted
     }
@@ -138,6 +149,8 @@ internal suspend fun SwonalDatabase.importPrograms(
     val clips = mutableMapOf<String, File>()
     val created = mutableListOf<File>()
     var published = false
+    var catalogReplaced = false
+    var previousCatalog: File? = null
     try {
         val digest = expectedSha256?.let { java.security.MessageDigest.getInstance("SHA-256") }
         upload.outputStream().use { out ->
@@ -201,14 +214,29 @@ internal suspend fun SwonalDatabase.importPrograms(
             }
             return "/media/${file.name}"
         }
-        val added = addProgramMovements(entries, true, ::installClip) {
+        // Keep the previous catalog until the movement transaction has committed. The commit
+        // callback runs under the DB lock, including when the caller is cancelled after COMMIT.
+        if (target.exists()) {
+            previousCatalog = File.createTempFile("previous-catalog-", ".db", target.parentFile)
+            target.copyTo(requireNotNull(previousCatalog), overwrite = true)
+        }
+        val added = addProgramMovements(entries, true, ::installClip, validateKeys = true, afterCommit = { published = true }) {
             require(unlocked())
             check(dest.renameTo(target))
+            catalogReplaced = true
         }
-        published = true
         CatalogResult(counts.first, counts.second, added)
     } finally {
-        if (!published) created.forEach { it.delete() }
+        if (!published) {
+            if (catalogReplaced) {
+                val previous = previousCatalog
+                check(if (previous != null) previous.renameTo(target) else target.delete()) {
+                    "Could not restore the previous catalog"
+                }
+            }
+            created.forEach { it.delete() }
+        }
+        previousCatalog?.delete()
         clips.values.forEach { it.delete() }
         upload.delete()
         extracted?.delete()
@@ -232,11 +260,15 @@ internal suspend fun SwonalDatabase.standaloneWorkout(userId: String, workoutId:
     val exercises = listExercises()
     val blocks = libraryBlocks(programLibrary.sets(workout.id, exercises), exercises.associateBy { it.id })
     withTx { c ->
+        liveTemplateUnlocked(c, id)?.let {
+            require(it.userId == userId)
+            return@withTx it
+        }
         require(listUsersUnlocked(c).any { it.id == userId })
         requireKnownExercisesUnlocked(c, blocks)
         val now = System.currentTimeMillis()
         insertTemplateUnlocked(c, id, userId, workout.title.take(120), workout.programs.take(2000),
             SwonalJson.encodeToString(blocks), "[]", now, com.swonal.kiosk.util.IsoTime.formatUtc(now), archived = true)
+        requireNotNull(liveTemplateUnlocked(c, id))
     }
-    requireNotNull(getTemplateById(id))
 }

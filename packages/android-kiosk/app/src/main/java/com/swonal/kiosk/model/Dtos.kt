@@ -333,8 +333,8 @@ data class RoutineStep(
     // Reduced and timed steps still load personalized weights, but don't train the saved
     // rep-goal weight or use up this exercise's First Set Only allowance.
     val progressionEligible: Boolean
-        get() = autoWeight && (programLoadPct == null ||
-            (programLoadPct == 100.0 && targetSeconds == null && blockType != "WARMUP"))
+        get() = autoWeight && targetSeconds == null && (programLoadPct == null ||
+            (programLoadPct == 100.0 && blockType != "WARMUP"))
 
     fun targetLabel(): String = when {
         targetSeconds == null -> "$targetReps reps"

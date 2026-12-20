@@ -4030,6 +4030,11 @@ class SwonalRepository(
         isSameRoutineStepAs(other) && activeUser?.id == other.activeUser?.id &&
         sessionState.activeSessionId == other.sessionState.activeSessionId && activeExerciseId == other.activeExerciseId
 
+    private fun KioskUiState.sameRest(other: KioskUiState?) = other != null &&
+        (isSameRoutineStepAs(other) || (currentStep == null && other.currentStep == null)) &&
+        activeUser?.id == other.activeUser?.id && sessionState.activeSessionId == other.sessionState.activeSessionId &&
+        activeExerciseId == other.activeExerciseId
+
     @Synchronized
     fun toggleInterval() {
         val ui = _uiStateFlow.value
@@ -4054,7 +4059,7 @@ class SwonalRepository(
     fun toggleRestPause() {
         val ui = _uiStateFlow.value
         if (ui.authRequired || ui.authChecking || isWeightCurrentlyEngaged()) return
-        if (frozenRest>0 && ui.sameInterval(restOwner)) {
+        if (frozenRest>0 && ui.sameRest(restOwner)) {
             val seconds=frozenRest
             frozenRest=0
             restOwner=null
@@ -4073,18 +4078,19 @@ class SwonalRepository(
         val duration = step?.targetSeconds
         val now = monotonicNowMs()
         val blocked = ui.authRequired || ui.authChecking || ui.safetyEvent!=null ||
-            ui.sessionState.activeSessionId==null || ui.activeExerciseId!=step?.exerciseId
-        if (blocked || !ui.sameInterval(restOwner) || ui.sessionState.restTimerEndsAt!=null || isWeightCurrentlyEngaged()) {
+            ui.sessionState.activeSessionId==null
+        if (blocked || !ui.sameRest(restOwner) || ui.sessionState.restTimerEndsAt!=null || isWeightCurrentlyEngaged()) {
             frozenRest=0
             restOwner=null
         }
-        if (blocked || !ui.sameInterval(intervalOwner) || duration==null) {
+        val intervalBlocked = blocked || ui.activeExerciseId != step?.exerciseId
+        if (intervalBlocked || !ui.sameInterval(intervalOwner) || duration==null) {
             intervalOwner=null
             intervalDeadline=0
             intervalPausedMs=0
         }
         val body = ui.activeExercise?.accessory=="BODYWEIGHT"
-        if (!blocked && duration!=null && intervalOwner==null && !body && isWeightCurrentlyEngaged() &&
+        if (!intervalBlocked && duration!=null && intervalOwner==null && !body && isWeightCurrentlyEngaged() &&
             ui.hardwareConnected && ui.restSecondsRemaining==0) {
             intervalOwner=ui
             intervalDeadline=now+duration*1000L
@@ -4107,19 +4113,27 @@ class SwonalRepository(
             return
         }
         if (!workoutScreenMayChange() || isWeightCurrentlyEngaged()) return
+        val expiredDeadline = intervalDeadline
+        val expiredOwner = intervalOwner
         intervalDeadline=-1L
         // Never infer a cable rep from time. With no count, leave the regular manual log action available.
         if (step?.targetReps!=1 || (!body && setRepCountFlow.value<=0)) return
         val tap=tapSet()
-        fun ready(): Boolean {
-            val current=_uiStateFlow.value
-            return current.sameInterval(ui) && current.currentStep===step && !current.authRequired &&
-                !current.authChecking && current.safetyEvent==null && isTapStillOpen(tap) &&
-                !isWeightCurrentlyEngaged() && workoutScreenMayChange()
+        fun sameOpenSet(): Boolean {
+            val current = _uiStateFlow.value
+            return current.sameInterval(ui) && current.currentStep === step && !current.authRequired &&
+                !current.authChecking && current.safetyEvent == null && isTapStillOpen(tap)
         }
+        fun ready(): Boolean = sameOpenSet() && !isWeightCurrentlyEngaged() && workoutScreenMayChange()
         scope.launch {
             logCompletedSetInternal(if(body) 1 else null, guard={ _,_->ready() },
-                stillValidAtSave=::ready,askIfNoneCounted=false)
+                stillValidAtSave=::ready,askIfNoneCounted=false, onBusy = {
+                    synchronized(this@SwonalRepository) {
+                        if (intervalDeadline == -1L && intervalOwner === expiredOwner && sameOpenSet()) {
+                            intervalDeadline = expiredDeadline
+                        }
+                    }
+                })
         }
     }
 

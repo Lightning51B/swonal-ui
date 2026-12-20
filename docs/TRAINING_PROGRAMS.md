@@ -21,7 +21,7 @@ Search by name and combine level, length, days per week, goal, training type, ma
 ## Build a program
 
 1. Select the lifter. Save their routines first.
-2. On the trainer, open **Calendar → Create Your Own**. On a phone, open **Builder** (or **Workouts** on a sync server) and choose **New program**. The web settings page also has a program builder.
+2. Prepare saved routines on the trainer or in the phone Builder or web Settings. On the trainer, open **Calendar → Create Your Own** to assemble them into a program.
 3. Enter a name, optionally add a description and level, then choose routines in training order. On the trainer, the preview updates as you add routines or choose preferred training days. Select a day and tap **View workout** to check its exercises. Add a new week or repeat the last week. Each week can have 1–7 training days. A program can span 1–52 weeks.
 4. Save and expand the program to review the weeks. **Start next** uses the normal workout flow. In Settings, **Queue next** sends the routine to the trainer. Saving alone never starts a workout.
 
@@ -37,7 +37,7 @@ Replace an exercise in a single upcoming workout or from that workout onward. Ch
 
 ## During and after a workout
 
-Tap the time target on the trainer to start, pause or resume an interval. Cable intervals can start with engagement. Timed-only sets wait for fresh disengagement before automatic logging. The countdown never switches resistance on or off. A cable interval without counted reps needs manual logging. A timed bodyweight effort counts as one interval. With both a rep goal and a time, the regular rep flow controls logging. Tap the rest countdown to pause or resume. The trainer and browser have separate countdown displays. The browser clock provides cues and leaves logging to the lifter. Use the trainer for automatic timed transitions.
+Tap the time target on the trainer to start, pause or resume an interval. Cable intervals can start with engagement. Timed-only sets wait for fresh disengagement before automatic logging. The countdown never switches resistance on or off. A cable interval without counted reps needs manual logging. A timed bodyweight effort counts as one interval. With both a rep goal and a time, the regular rep flow controls logging. Tap the rest countdown to pause or resume. Start and edit workouts containing program-specific set prescriptions on the trainer. The browser’s existing routine player and editor support ordinary routines.
 
 To resume an interrupted session on the trainer, open the active run with no other session running and choose **Resume interrupted workout**. The unfinished workout must have a matching sequence of logged steps and a fresh weight-off reading. Partner sessions are excluded from interrupted-session recovery. For Work In, both lifters should first enroll in the same imported program and reach the same unmodified day. Each lifter gets credit for their own logged sets in the owner's completed session.
 
@@ -73,7 +73,7 @@ GROUP BY matchMethod;
 
 When server sync is enabled and both peers support catalog transfers, install a catalog once on either side. The trainer compares the server’s SHA-256 of the sorted program IDs with its own after a successful pull. Matching libraries need no additional requests. If the checksums differ, the trainer requests the list of IDs and exchanges temporary ZIPs containing only the missing programs and their dependencies.
 
-Each side verifies the archive checksum before importing. Existing IDs keep their local versions, including any edits. This is an additive sync. It does not propagate removals or replace an existing program with a different version under the same ID. Transfer files are discarded after use. The trainer checks again after reconnecting or on the next sync if a transfer failed. Older peers still sync workout records independently.
+Each side verifies the archive checksum before importing. Existing IDs keep their local versions, including any edits. This is an additive sync. It does not propagate removals or replace an existing program with a different version under the same ID. Oversized exchanges are split into smaller archives; when a single program exceeds the optional media budget, its workout data can be transferred without those clips. Transfer files are discarded after use. The trainer checks again after reconnecting or on the next sync if a transfer failed. Older peers still sync ordinary workout records independently. The trainer retains native program prescriptions and their unsent workout sessions locally until the server advertises program-target support. Existing older kiosks cannot start or overwrite synced program-specific templates; after upgrading, the trainer performs a full pull to recover them. Local backup and restore preserve program runs and library preferences.
 
 ## Companion exercise search
 

@@ -88,12 +88,12 @@ internal fun Exercise.compatibleWith(other: Exercise) = id != other.id && access
     tracking == other.tracking && place == other.place
 
 suspend fun SwonalDatabase.changeProgram(q: ProgramChange): TrainingProgram {
-    val plan = listPrograms(q.userId).first { it.id == q.programId }
     val exercises = if (q.action == "replace") listExercises().associateBy { it.id } else emptyMap()
     val id = withTx { c ->
+        val plan = listProgramsUnlocked(c, q.userId).first { it.id == q.programId }
         val original = readPrograms(c,q.userId).first { it.id == plan.id }
         var run = original.state
-        require(run.revision == plan.state.revision && (q.revision == null || q.revision == run.revision)) { "Refresh this program." }
+        require(q.revision == null || q.revision == run.revision) { "Refresh this program." }
         val now = maxOf(System.currentTimeMillis(),run.revision+1)
         val days = plan.weeks.flatten()
         val at = q.index ?: plan.completed

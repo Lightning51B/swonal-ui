@@ -88,6 +88,15 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun preferredWeekdaysKeepSparseWorkoutsInTheirAuthoredWeeks() {
+        val zone = java.util.TimeZone.getTimeZone("UTC")
+        val monday = 4L
+        val plan = TrainingProgram("u", "Plan", listOf(listOf("a"), listOf("b")),
+            createdAtMs = monday * DAY_MS, run = ProgramRun("p", monday * DAY_MS, weekdays = listOf(1, 3, 5)))
+        assertEquals(listOf(4L, 11L), plan.calendarDays(monday, zone))
+    }
+
+    @Test
     fun missedDaysSlideAndCompletedDatesStayFixed() {
         val zone = java.util.TimeZone.getTimeZone("UTC")
         val plan = TrainingProgram("u", "Plan", List(2) { listOf("a","b","c") },
@@ -140,6 +149,8 @@ class TrainingProgramsTest {
         assertTrue(working.progressionEligible)
         assertTrue(!working.copy(blockType = "WARMUP").progressionEligible)
         assertTrue(!working.copy(targetSeconds = 20).progressionEligible)
+        assertTrue(!working.copy(targetSeconds = 20, programLoadPct = null).progressionEligible)
+        assertTrue(working.copy(programLoadPct = null).progressionEligible)
         val pref = ExercisePref("u", "x", 40.0, scope = ExercisePref.routineScope(8))
         for (on in listOf(false, true)) {
             assertEquals(36.0, ExerciseSettingsPolicy.routineStepWeightLb(loaded, pref, on, 90.0))

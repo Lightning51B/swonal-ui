@@ -7,6 +7,7 @@ import com.swonal.kiosk.db.collectSyncPushRequest
 import com.swonal.kiosk.db.markAllLocalDataDirtyForInitialPush
 import com.swonal.kiosk.db.countDirtySyncRows
 import com.swonal.kiosk.db.markPushedClean
+import com.swonal.kiosk.db.programTargetTemplateIds
 import com.swonal.kiosk.db.history.noteServerHistoryEditSync
 import com.swonal.kiosk.engine.LocalWorkoutEngine
 import com.swonal.kiosk.model.QueuedWorkoutPayload
@@ -27,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
@@ -78,7 +80,8 @@ class CloudSyncManager(
     // Catalog transfers run independently so a large download cannot delay workout or queue sync.
     private val catalogClient by lazy {
         client.newBuilder().followRedirects(false).followSslRedirects(false)
-            .readTimeout(90, TimeUnit.SECONDS).writeTimeout(90, TimeUnit.SECONDS).build()
+            .readTimeout(90, TimeUnit.SECONDS).writeTimeout(90, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.MINUTES).build()
     }
     @Volatile private var catalogJob: Job? = null
     private val syncMutex = Mutex()
@@ -99,6 +102,7 @@ class CloudSyncManager(
     private var debounceJob: Job? = null
     @Volatile
     private var checkedHealthBaseUrl: String? = null
+    @Volatile private var remoteProgramTargets = false
     @Volatile
     private var warnedProtocolVersion: Int? = null
 
@@ -153,6 +157,7 @@ class CloudSyncManager(
         syncWs?.close(1000, "Sync disabled")
         syncWs = null
         checkedHealthBaseUrl = null
+        remoteProgramTargets = false
         warnedProtocolVersion = null
     }
 
@@ -171,7 +176,7 @@ class CloudSyncManager(
         }
         val base = serverBaseUrl()
         val res = runCatching {
-            if (checkedHealthBaseUrl != base) {
+            if (checkedHealthBaseUrl != base || !remoteProgramTargets) {
                 checkRemoteHealthProtocol(base)
             }
 
@@ -189,14 +194,18 @@ class CloudSyncManager(
             if (db.noteServerHistoryEditSync(pushResp.historyEditSync) > 0) pushDirtyRows(base)
 
             // 2. Pull from server (full pull on initial sync, delta cursor thereafter)
-            val cursor = if (isInitialSync) {
+            val fullProgramPull = remoteProgramTargets && db.getSetting("program_targets_sync_base") != base
+            val cursor = if (isInitialSync || fullProgramPull) {
                 0L
             } else {
                 db.getSetting(LocalWorkoutEngine.SETTING_SYNC_CURSOR_MS)?.toLongOrNull() ?: 0L
             }
-            val pull = fetchPullBundle(base, sinceMs = cursor)
+            val pulled = fetchPullBundle(base, sinceMs = cursor)
+            val protectedIds = if (remoteProgramTargets) emptySet() else db.programTargetTemplateIds()
+            val pull = pulled.copy(templates = pulled.templates.filterNot { it.id in protectedIds })
             db.applyPulledSync(pull, preferRemoteOnInitialImport = false, inProgress = ::inProgressSessionIds)
             db.setSetting(LocalWorkoutEngine.SETTING_SYNC_CURSOR_MS, pull.serverTimeMs.toString())
+            if (fullProgramPull) db.setSetting("program_targets_sync_base", base)
             if (isInitialSync) {
                 db.setSetting(LocalWorkoutEngine.SETTING_INITIAL_SERVER_IMPORT_DONE, "true")
             }
@@ -239,7 +248,22 @@ class CloudSyncManager(
 
     /** Pushes every dirty row and marks the pushed ones clean. */
     private suspend fun pushDirtyRows(base: String): com.swonal.kiosk.db.SyncPushResponse {
-        val pushBundle = db.collectSyncPushRequest("tonal-kiosk")
+        val dirty = db.collectSyncPushRequest("tonal-kiosk")
+        val nativeIds = db.programTargetTemplateIds()
+        // A server can be downgraded at the same URL while this client is running.
+        if (remoteProgramTargets && nativeIds.isNotEmpty()) checkRemoteHealthProtocol(base)
+        val protectedIds = if (remoteProgramTargets) emptySet() else nativeIds
+        val deferredSessions = dirty.sessions.filter { it.templateId in protectedIds }.map { it.id }.toSet()
+        val pushBundle = dirty.copy(
+            templates = dirty.templates.filterNot { it.id in protectedIds },
+            programs = dirty.programs.filterNot { program ->
+                program.weeks.flatten().any { it in protectedIds } ||
+                    program.run?.overrides?.values.orEmpty().any { it in protectedIds } ||
+                    program.run?.extraTemplates?.values.orEmpty().any { it in protectedIds }
+            },
+            sessions = dirty.sessions.filterNot { it.id in deferredSessions },
+            setLogs = dirty.setLogs.filterNot { it.sessionId in deferredSessions }
+        )
         val pushReq = buildAuthedRequest("$base/api/sync/push")
             .post(SwonalJson.encodeToString(pushBundle).toRequestBody(jsonMediaType))
             .build()
@@ -272,6 +296,8 @@ class CloudSyncManager(
         }
         val base = serverBaseUrl()
         val res = runCatching {
+            checkRemoteHealthProtocol(base)
+            val protectedIds = if (remoteProgramTargets) emptySet() else db.programTargetTemplateIds()
             val req = buildAuthedRequest("$base/api/sync/restore-bundle")
                 .post("{}".toRequestBody(jsonMediaType))
                 .build()
@@ -291,7 +317,7 @@ class CloudSyncManager(
                     exercises = bundle.exercises,
                     programShelves = bundle.programShelves,
                     programs = bundle.programs,
-                    templates = bundle.templates,
+                    templates = bundle.templates.filterNot { it.id in protectedIds },
                     sessions = bundle.sessions,
                     setLogs = bundle.setLogs,
                     personalRecords = bundle.personalRecords,
@@ -396,6 +422,7 @@ class CloudSyncManager(
 
     private suspend fun checkRemoteHealthProtocol(base: String) {
         val req = buildAuthedRequest("$base/api/health").get().build()
+        remoteProgramTargets = false
         runCatching {
             withContext(Dispatchers.IO) {
                 client.newCall(req).execute().use { resp ->
@@ -405,6 +432,7 @@ class CloudSyncManager(
                     val obj = runCatching { SwonalJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return@use
                     val remoteVersion = obj["syncProtocolVersion"]?.jsonPrimitive?.intOrNull
                     checkRemoteProtocolVersion(remoteVersion)
+                    remoteProgramTargets = obj["programTargetsSync"]?.jsonPrimitive?.booleanOrNull == true
                 }
             }
         }
@@ -429,7 +457,7 @@ class CloudSyncManager(
     }
 
     private fun buildAuthedRequest(url: String): Request.Builder {
-        val b = Request.Builder().url(url)
+        val b = Request.Builder().url(url).header("X-Swonal-Program-Targets", "1")
         prefs.apiToken?.takeIf { it.isNotBlank() }?.let { tok ->
             b.header("Authorization", "Bearer $tok")
         }

@@ -66,7 +66,7 @@ Version 3 packages stay compatible. To supply a cue for a set, store e.g. `{"not
 
 Check that `PRAGMA quick_check` returns `ok`, `PRAGMA foreign_key_check` returns no rows and the shared `validate` query returns expected program and workout counts. Review `program_summary` and `set_details` in schedule order. Check lengths, setup keys, clip names and archive limits before transferring.
 
-In the companion, choose **Import catalog**. An authenticated client can also POST the raw bytes to `/api/program-library/import` with `Content-Type: application/octet-stream` and a fixed `Content-Length`. Use the configured authentication header and an unlocked trainer. Avoid multipart, chunked transfer and content encoding. Use the same endpoint for SQLite and ZIP.
+An authenticated client can POST the raw bytes to `/api/program-library/import` with `Content-Type: application/octet-stream` and a fixed `Content-Length`. Use the configured authentication header and an unlocked trainer. Avoid multipart, chunked transfer and content encoding. Use the same endpoint for SQLite and ZIP.
 
 A successful first upload of the example plan into a library that already has Bench Press would return the following counts.
 
