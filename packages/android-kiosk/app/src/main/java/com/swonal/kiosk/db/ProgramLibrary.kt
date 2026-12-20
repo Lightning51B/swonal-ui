@@ -33,6 +33,8 @@ data class LibrarySet(
 class ProgramLibrary(internal val file: File?) {
     internal var mediaDir = file?.parentFile?.resolve("media")
     internal val importing = Mutex()
+    internal val recoveryJournal get() = file?.parentFile?.resolve(".catalog-import-recovery")
+    internal val recoveryPending get() = recoveryJournal?.exists() == true
     internal var definitions: List<CatalogExercise> = emptyList()
 
     internal suspend fun programIds() = read("SELECT id FROM programs ORDER BY id COLLATE BINARY", null) { it.getText(0) }
@@ -71,9 +73,10 @@ class ProgramLibrary(internal val file: File?) {
 
     private suspend fun <T> read(sql: String, id: String?, row: (androidx.sqlite.SQLiteStatement) -> T): List<T> =
         withContext(Dispatchers.IO) {
-            if (file == null || !file.isFile) return@withContext emptyList()
+            if (file == null || recoveryPending || !file.isFile) return@withContext emptyList()
             val c = BundledSQLiteDriver().open(file.absolutePath)
             try {
+                if (recoveryPending) return@withContext emptyList()
                 c.execSQL("PRAGMA query_only=ON")
                 c.execSQL("PRAGMA trusted_schema=OFF")
                 val version = c.prepare("PRAGMA user_version").useStmt { it.step(); it.getInt(0) }

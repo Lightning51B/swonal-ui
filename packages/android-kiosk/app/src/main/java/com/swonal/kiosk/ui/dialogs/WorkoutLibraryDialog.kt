@@ -61,6 +61,7 @@ import com.swonal.kiosk.model.WorkoutBlock
 import com.swonal.kiosk.model.WorkoutTemplate
 import com.swonal.kiosk.theme.SwonalFonts
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -448,10 +449,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         for ((i,day) in run.extras) {
             val tpl=templates[run.extraTemplates[i]] ?: continue
             programRow(makePillButton("${date(day)} · Start ${tpl.name}") {
-                val live=repo.uiStateFlow.value
-                if(!live.authRequired && live.activeUser?.id==plan.userId && !repo.isWeightCurrentlyEngaged()) {
-                    repo.startWorkoutTemplate(tpl)
-                    dismiss()
+                val r = repo
+                if (r.canEditProgramForActiveLifter(plan.userId)) {
+                    val current = r.uiStateFlow.value.templates.firstOrNull { it.id == tpl.id && it.userId == plan.userId }
+                    if (current == null) renderContent()
+                    else {
+                        r.startWorkoutTemplate(current)
+                        dismiss()
+                    }
                 }
             })
         }
@@ -707,6 +712,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 (resumeId == null || canRecover(plan.userId))
         }
         if (!ready()) return
+        val generation = r.exerciseSelectionGeneration()
         viewLifecycleOwner.lifecycleScope.launch {
             val template = try {
                 r.localEngine.db.currentProgramTemplate(plan.userId, plan.id, expectedId)
@@ -717,10 +723,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             }
             if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
             if (template == null) renderContent()
-            else {
-                r.startWorkoutTemplate(template, resumeId)
-                dismiss()
-            }
+            else if (r.startWorkoutTemplateIfCurrent(template, generation, resumeId)) dismiss()
         }
     }
 
@@ -817,6 +820,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 if (isAdded) results.addView(makeSectionLabel("Could not load workouts"))
                 return@launch
             }
+            if (isAdded && results.isAttachedToWindow && repo.uiStateFlow.value.activeUser?.id == userId) {
+                repo.uiStateFlow.first { state ->
+                    !state.authChecking || state.authRequired || state.activeUser?.id != userId
+                }
+            }
             if (!ready()) return@launch
             var starting = false
             fun render() {
@@ -838,6 +846,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         row.addView(makePillButton("Start workout") {
                             if (starting || !ready()) return@makePillButton
                             starting = true
+                            val generation = repo.exerciseSelectionGeneration()
                             viewLifecycleOwner.lifecycleScope.launch {
                                 try {
                                     val r = repo
@@ -851,10 +860,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                                         r.emitLocalBroadcast("templates_updated")
                                         saved
                                     }
-                                    if (ready() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                                        repo.startWorkoutTemplate(tpl)
-                                        dismiss()
-                                    }
+                                    if (ready() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                                        r.startWorkoutTemplateIfCurrent(tpl, generation)) dismiss()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
@@ -1294,6 +1301,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (!ready()) return@setOnClickListener
                     start.isEnabled = false
                     start.text = "Preparing workouts…"
+                    val generation = r.exerciseSelectionGeneration()
                     viewLifecycleOwner.lifecycleScope.launch {
                         try {
                             val enrolled = withContext(NonCancellable) {
@@ -1314,8 +1322,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                             val next = r.localEngine.db.currentProgramTemplate(userId, enrolled.id, nextId)
                             if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
                             if (next == null) return@launch renderContent()
-                            r.startWorkoutTemplate(next)
-                            dismiss()
+                            if (r.startWorkoutTemplateIfCurrent(next, generation)) dismiss()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {

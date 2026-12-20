@@ -805,7 +805,7 @@ describe('Optional Server Sync, Tombstones, 24/7 MCP Queue & Backups', () => {
     const id = `recovered-session-${Date.now()}`;
     createdSessionIds.push(id);
     const session = {
-      id, userId: template.userId, templateId: null as string | null,
+      id, userId: DEFAULT_USERS.USER_TWO_ID, templateId: null as string | null,
       startedAt: new Date().toISOString(), totalVolume: 0, updatedAtMs: Date.now(),
     };
     const push = () => fetch(`${baseUrl}/api/sync/push`, {
@@ -816,10 +816,10 @@ describe('Optional Server Sync, Tombstones, 24/7 MCP Queue & Backups', () => {
     expect((await prisma.workoutSession.findUniqueOrThrow({ where: { id } })).templateId).toBeNull();
     // A reference supplied by a different owner cannot modify the existing session.
     session.templateId = template.id;
-    session.userId = DEFAULT_USERS.USER_TWO_ID;
+    session.userId = template.userId;
     expect((await push()).ok).toBe(true);
     expect((await prisma.workoutSession.findUniqueOrThrow({ where: { id } })).templateId).toBeNull();
-    session.userId = template.userId;
+    session.userId = DEFAULT_USERS.USER_TWO_ID;
     expect((await push()).ok).toBe(true);
     expect((await prisma.workoutSession.findUniqueOrThrow({ where: { id } })).templateId).toBe(template.id);
     session.templateId = null;

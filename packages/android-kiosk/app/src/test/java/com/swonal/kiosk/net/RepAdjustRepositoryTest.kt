@@ -346,6 +346,70 @@ class RepAdjustRepositoryTest {
     }
 
     @Test
+    fun `intervalExpiryDoesNotRetryAfterACommittedSetFollowUpFails`() = withRepo {
+        startRoutine(targetReps = 1, duration = 1)
+        fun frame(on: Boolean, count: Int) {
+            daemonSends("""{"type":"telemetry","weight_enabled":$on,"rep_count":$count,"accessory":"HANDLES"}""")
+        }
+        frame(false, 0)
+        delay(100)
+        frame(true, 0)
+        delay(100)
+        repeat(16) { frame(true, 3); delay(100) }
+        val failed = AtomicBoolean(false)
+        repo.localEngine.beforeWorkInRotationForTest = {
+            failed.set(true)
+            throw IllegalStateException("Injected post-commit failure")
+        }
+        withTimeout(5000) { while (!failed.get()) { frame(false, 0); delay(100) } }
+        repo.localEngine.beforeWorkInRotationForTest = null
+        repeat(15) { frame(false, 0); delay(100) }
+        assertEquals(listOf(3), loggedReps())
+        repo.logCompletedSet()
+        delay(300)
+        assertEquals(listOf(3), loggedReps())
+    }
+
+    @Test
+    fun `bodyweight interval never logs again after cancellation following commit`() = withRepo {
+        val exercise = repo.localDb.createExercise("Timed bodyweight", "Core", accessory = "BODYWEIGHT")
+        repo.refreshAppState()
+        repo.startWorkoutTemplate(WorkoutTemplate(id = "", userId = "u-alex", name = "Timed bodyweight",
+            blocks = listOf(WorkoutBlock(items = listOf(WorkoutBlockItem(exercise.id, sets = 2,
+                targetReps = 1, targetSeconds = 1))))))
+        fun off() { daemonSends("""{"type":"telemetry","weight_enabled":false,"rep_count":0,"accessory":"HANDLES"}""") }
+        withTimeout(5000) {
+            while (repo.uiStateFlow.value.activeExerciseId != exercise.id || repo.uiStateFlow.value.sessionState.activeSessionId == null) {
+                off(); delay(50)
+            }
+        }
+        val cancelled = AtomicBoolean(false)
+        repo.localEngine.beforeWorkInRotationForTest = {
+            cancelled.set(true)
+            throw kotlinx.coroutines.CancellationException("Injected cancellation after persistence")
+        }
+        repo.toggleInterval()
+        withTimeout(5000) { while (!cancelled.get()) { off(); delay(100) } }
+        repo.localEngine.beforeWorkInRotationForTest = null
+        repeat(15) { off(); delay(100) }
+        assertEquals(listOf(1), loggedReps())
+    }
+
+    @Test
+    fun `a delayed program lookup cannot replace a newer exercise selection`() = withRepo {
+        val ui = repo.uiStateFlow.value
+        val template = WorkoutTemplate(id = "", userId = "u-alex", name = "Late program",
+            blocks = listOf(WorkoutBlock(items = listOf(WorkoutBlockItem(calfId, sets = 1)))))
+        val generation = repo.exerciseSelectionGeneration()
+        repo.selectFreeExercise(ui.exercises.first { it.id == calfId })
+        assertTrue(repo.exerciseSelectionGeneration() != generation)
+        assertFalse(repo.startWorkoutTemplateIfCurrent(template, generation))
+        delay(300)
+        assertTrue(repo.uiStateFlow.value.routineSteps.isEmpty())
+        assertFalse(repo.uiStateFlow.value.activeTemplateName == "Late program")
+    }
+
+    @Test
     fun `taps that reach the target let the weight-off auto-log run with the corrected count`() = withRepo {
         startRoutine(targetReps = 5)
         lift(listOf(1, 2, 3)) // the board missed two reps

@@ -265,6 +265,8 @@ class EmbeddedApiRouter(
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (_: ProgramWriteDenied) {
+            return error(Status.FORBIDDEN, "Kiosk is locked or authorization changed")
         } catch (_: Exception) {
             return error(Status.BAD_REQUEST, "Could not import. Check the version 3 catalog and available storage.")
         } finally {

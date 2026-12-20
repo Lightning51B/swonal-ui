@@ -160,6 +160,23 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun sessionRecoveryPreservesSupportedCrossOwnerTemplateLinks() = runBlocking {
+        SwonalDatabase(":memory:").use { db ->
+            val owner = db.createUser("Routine owner")
+            val lifter = db.createUser("Other lifter")
+            val routine = db.createTemplate(owner.id, "Shared workout", null, emptyList())
+            val local = db.createSession(lifter.id, null)
+            val wire = db.exportRestoreBundle().sessions.single { it.id == local.id }
+            db.applyPulledSync(SyncPullResponse(sessions = listOf(wire.copy(userId = owner.id, templateId = routine.id))))
+            assertEquals(null, db.getSessionWithLogs(local.id)?.templateId)
+            db.applyPulledSync(SyncPullResponse(sessions = listOf(wire.copy(templateId = routine.id))))
+            assertEquals(routine.id, db.getSessionWithLogs(local.id)?.templateId)
+            db.applyPulledSync(SyncPullResponse(sessions = listOf(wire)))
+            assertEquals(routine.id, db.getSessionWithLogs(local.id)?.templateId)
+        }
+    }
+
+    @Test
     fun manageRunAndRepeat() = runBlocking {
         val db=SwonalDatabase(":memory:")
         try {

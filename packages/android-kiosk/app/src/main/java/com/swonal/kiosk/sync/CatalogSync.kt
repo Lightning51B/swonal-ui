@@ -5,6 +5,7 @@ import com.swonal.kiosk.db.CatalogResult
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.catalogFingerprint
 import com.swonal.kiosk.db.importPrograms
+import com.swonal.kiosk.db.recoverPendingCatalogImport
 import com.swonal.kiosk.db.packageMissing
 import com.swonal.kiosk.model.SwonalJson
 import java.io.File
@@ -52,6 +53,7 @@ internal suspend fun SwonalDatabase.syncCatalog(
     val target = programLibrary.file ?: return@withContext false
     if (!enabled() || !programLibrary.importing.tryLock()) return@withContext false
     try {
+        recoverPendingCatalogImport()
         val local = programLibrary.programIds()
         if (catalogFingerprint(local) == fingerprint) return@withContext false
         val remote = client.newCall(request("/api/sync/program-catalog").get().build()).useResponse {

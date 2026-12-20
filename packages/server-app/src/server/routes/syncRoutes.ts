@@ -575,7 +575,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
           const editAware = s.revisionMs != null;
           const existing = await tx.workoutSession.findUnique({ where: { id: s.id } });
           const validTemplate = s.templateId
-            ? await tx.workoutTemplate.findUnique({ where: { id: s.templateId }, select: { id: true, userId: true } })
+            ? await tx.workoutTemplate.findUnique({ where: { id: s.templateId }, select: { id: true } })
             : null;
           if (!existing) {
             await tx.workoutSession.create({
@@ -598,7 +598,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
               where: { id: s.id },
               data: {
                 // A legacy server could previously have stored this session without its native routine.
-                ...(existing.templateId === null && existing.userId === s.userId && validTemplate?.userId === s.userId
+                ...(existing.templateId === null && existing.userId === s.userId && validTemplate
                   ? { templateId: validTemplate.id } : {}),
                 completedAt:
                   existing.completedAt ??

@@ -1805,8 +1805,9 @@ class SwonalDatabase(
         plan: SetPlan = SetPlan.NONE,
         /** Lighter reps and their volume, already clamped ([com.swonal.kiosk.model.SetVolume]); null = not measured. */
         assistedReps: Int? = null,
-        assistedVolumeLb: Double? = null
-    ): DbLoggedSetOutcome? = withTx { c ->
+        assistedVolumeLb: Double? = null,
+        onCommitted: (DbLoggedSetOutcome) -> Unit = {}
+    ): DbLoggedSetOutcome? = withTx(afterCommit = { if (it != null) onCommitted(it) }) { c ->
         // A deleted workout takes no new sets (a stale session id), so it can't log a PR either.
         val sessionOwner = c.prepare("SELECT user_id FROM workout_sessions WHERE id = ? AND deleted_at_ms IS NULL").useStmt { s ->
             s.bindText(1, sessionId)

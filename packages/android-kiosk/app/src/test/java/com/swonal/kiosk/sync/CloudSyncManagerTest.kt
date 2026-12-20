@@ -8,6 +8,8 @@ import com.swonal.kiosk.db.StoredPrSyncRecord
 import com.swonal.kiosk.db.StoredSessionSyncRecord
 import com.swonal.kiosk.db.StoredSetLogSyncRecord
 import com.swonal.kiosk.db.StoredUserSyncRecord
+import com.swonal.kiosk.db.StoredTemplateSyncRecord
+import com.swonal.kiosk.db.exportRestoreBundle
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.SyncPullResponse
 import com.swonal.kiosk.db.applyPulledSync
@@ -192,6 +194,8 @@ class CloudSyncManagerTest {
         val programHeader = java.util.concurrent.atomic.AtomicReference("")
         val pulledCursor = java.util.concurrent.atomic.AtomicReference("")
         val restoreSupportsPrograms = AtomicBoolean(false)
+        val beforePull = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+        val remoteTemplate = java.util.concurrent.atomic.AtomicReference<StoredTemplateSyncRecord?>(null)
 
         val mockServer = object : NanoHTTPD("127.0.0.1", 0) {
             override fun serve(session: IHTTPSession): Response {
@@ -216,6 +220,10 @@ class CloudSyncManagerTest {
                     "/api/sync/pull" -> {
                         callOrder.add("pull")
                         pulledCursor.set(session.parms["since"].orEmpty())
+                        beforePull.getAndSet(null)?.invoke()
+                        val update = remoteTemplate.get()
+                        if (update != null) return newFixedLengthResponse(Response.Status.OK, "application/json",
+                            SwonalJson.encodeToString(SyncPullResponse.serializer(), SyncPullResponse(serverTimeMs = 3000500, templates = listOf(update))))
                         // Even if a legacy server returns an untouched dummy user, it must be ignored
                         newFixedLengthResponse(
                             Response.Status.OK,
@@ -270,8 +278,14 @@ class CloudSyncManagerTest {
                 assertEquals(null, db.getSetting("program_targets_sync_base"))
                 assertEquals("3000500", pulledCursor.get())
                 capable.set(true)
+                val wire = db.exportRestoreBundle().templates.single { it.id == native.id }
+                remoteTemplate.set(wire.copy(name = "Updated during full pull", updatedAtMs = wire.updatedAtMs + 1))
+                beforePull.set { syncManager.stop() } // Reconfiguration while the HTTP pull is pending.
                 assertTrue(syncManager.syncNow().isSuccess)
                 assertEquals("0", pulledCursor.get())
+                assertEquals("Updated during full pull", db.getTemplateById(native.id)?.name)
+                assertEquals(prefs.syncServerUrl, db.getSetting("program_targets_sync_base"))
+                remoteTemplate.set(null)
                 assertEquals(false, syncManager.restoreFromServer().getOrThrow().includesProgramState)
                 restoreSupportsPrograms.set(true)
                 assertEquals(true, syncManager.restoreFromServer().getOrThrow().includesProgramState)

@@ -1145,7 +1145,7 @@ suspend fun SwonalDatabase.applyPulledSync(
             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 template_id = CASE WHEN workout_sessions.user_id = excluded.user_id AND EXISTS (
-                    SELECT 1 FROM workout_templates WHERE id = excluded.template_id AND user_id = excluded.user_id
+                    SELECT 1 FROM workout_templates WHERE id = excluded.template_id
                 ) THEN COALESCE(workout_sessions.template_id, excluded.template_id) ELSE workout_sessions.template_id END,
                 completed_at = COALESCE(workout_sessions.completed_at, excluded.completed_at),
                 total_volume = MAX(workout_sessions.total_volume, excluded.total_volume),

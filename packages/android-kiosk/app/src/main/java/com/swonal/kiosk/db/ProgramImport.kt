@@ -146,7 +146,7 @@ private const val CATALOG_COMMIT_ID = "program_catalog_import_commit_id"
 // A process restart can therefore distinguish a completed import from an interrupted publication.
 internal suspend fun SwonalDatabase.recoverPendingCatalogImport() {
     val target = programLibrary.file ?: return
-    val journal = File(target.parentFile, ".catalog-import-recovery")
+    val journal = requireNotNull(programLibrary.recoveryJournal)
     // Retired journals have no live files and may remain if the process died during cleanup.
     target.parentFile?.listFiles()?.filter { it.name.startsWith(".catalog-import-cleanup-") }?.forEach { retired ->
         val suffix = retired.name.removePrefix(".catalog-import-cleanup-")
@@ -190,7 +190,7 @@ internal suspend fun SwonalDatabase.importPrograms(
     require(size in 512..ProgramImport.MAX_BYTES)
     val target = requireNotNull(programLibrary.file)
     recoverPendingCatalogImport()
-    val journal = File(target.parentFile, ".catalog-import-recovery")
+    val journal = requireNotNull(programLibrary.recoveryJournal)
     val importId = UUID.randomUUID().toString()
     // Keep all staging files inside the journal, including during download and validation.
     // Without a marker, recovery can discard the entire unpublished staging directory.
@@ -240,7 +240,7 @@ internal suspend fun SwonalDatabase.importPrograms(
             }
         }
         val entries = ProgramLibrary(dest).movementEntries(programLibrary.definitions)
-        require(authorized())
+        if (!authorized()) throw ProgramWriteDenied()
         // Record every new destination before it can be published. No existing clip is replaced.
         val hadCatalog = target.exists()
         if (hadCatalog) target.copyTo(File(journal, "previous.db"))
@@ -262,7 +262,7 @@ internal suspend fun SwonalDatabase.importPrograms(
             return "/media/${file.name}"
         }
         val added = addProgramMovements(entries, true, ::installClip, validateKeys = true, commitId = importId) {
-            require(unlocked())
+            requireProgramWrite(unlocked)
             check(dest.renameTo(target))
         }
         CatalogResult(counts.first, counts.second, added)

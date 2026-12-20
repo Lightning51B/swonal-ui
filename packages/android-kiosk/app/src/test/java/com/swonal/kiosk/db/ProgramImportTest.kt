@@ -285,6 +285,59 @@ class ProgramImportTest {
     }
 
     @Test
+    fun failedCatalogRecoveryKeepsCoreStartupAvailableAndHidesCatalog() = runBlocking {
+        val root = Files.createTempDirectory("failed-catalog-recovery").toFile()
+        val db = SwonalDatabase(File(root, "personal.db").path)
+        try {
+            val catalog = requireNotNull(db.programLibrary.file)
+            BundledSQLiteDriver().open(catalog.path).use { c ->
+                ProgramImport.rules.schema.forEach { c.execSQL(it) }
+                c.execSQL("PRAGMA user_version=3")
+                File("../../catalog/program-import-test.sql").readLines().forEach { c.execSQL(it) }
+            }
+            assertTrue(db.programLibrary.programIds().isNotEmpty())
+            val lifter = db.createUser("Standalone lifter")
+            val journal = requireNotNull(db.programLibrary.recoveryJournal).apply { mkdir() }
+            File(journal, "marker").writeText("interrupted\ntrue\n")
+            // A missing previous.db reliably reproduces a failed recovery copy.
+            val engine = com.swonal.kiosk.engine.LocalWorkoutEngine(db)
+            engine.initialize("{}", includeDemoUsersAndRoutines = false)
+            assertEquals(lifter.id, engine.getSessionState().activeUserId)
+            assertTrue(db.programLibrary.programIds().isEmpty())
+            assertTrue(db.programLibrary.list().isEmpty())
+            assertTrue(journal.exists())
+            assertTrue(runCatching { db.programLibrary.packageMissing(setOf("p"), File(root, "export.zip")) }.isFailure)
+            catalog.copyTo(File(journal, "previous.db"))
+            db.recoverPendingCatalogImport()
+            assertFalse(journal.exists())
+            assertTrue(db.programLibrary.programIds().isNotEmpty())
+        } finally { db.close(); root.deleteRecursively() }
+    }
+
+    @Test
+    fun authorizationDenialsAreDistinctFromCatalogValidationFailures() = runBlocking {
+        val root = Files.createTempDirectory("catalog-auth-denial").toFile()
+        val db = SwonalDatabase(File(root, "personal.db").path)
+        try {
+            db.programLibrary.definitions = ExerciseCatalog.parse(File("../../catalog/exercises.json").readText())
+            val input = File(root, "upload.db")
+            BundledSQLiteDriver().open(input.path).use { c ->
+                ProgramImport.rules.schema.forEach { c.execSQL(it) }
+                c.execSQL("PRAGMA user_version=3")
+                File("../../catalog/program-import-test.sql").readLines().forEach { c.execSQL(it) }
+            }
+            val before = runCatching { input.inputStream().use { db.importPrograms(it, input.length()) { false } } }
+            assertTrue(before.exceptionOrNull() is ProgramWriteDenied)
+            val atCommit = runCatching { input.inputStream().use {
+                db.importPrograms(it, input.length(), unlocked = { false }) { true }
+            } }
+            assertTrue(atCommit.exceptionOrNull() is ProgramWriteDenied)
+            assertFalse(requireNotNull(db.programLibrary.file).exists())
+            assertTrue(db.listExercises().isEmpty())
+        } finally { db.close(); root.deleteRecursively() }
+    }
+
+    @Test
     fun startupRecoveryWaitsForAnActiveCatalogPublication() = runBlocking {
         val root = Files.createTempDirectory("catalog-startup-lock").toFile()
         val db = SwonalDatabase(File(root, "personal.db").path)

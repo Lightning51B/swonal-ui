@@ -10225,16 +10225,25 @@ class SwonalRepository(
     // --- Workouts, Routines, Sets & Rest Timer ---
 
     fun startWorkoutTemplate(template: WorkoutTemplate, resumeId: String? = null) {
-        if (_uiStateFlow.value.authRequired) return
+        startWorkoutTemplateInternal(template, resumeId, null)
+    }
+
+    internal fun exerciseSelectionGeneration(): Long = exerciseChangeSeq.get()
+
+    internal fun startWorkoutTemplateIfCurrent(template: WorkoutTemplate, generation: Long, resumeId: String? = null): Boolean =
+        startWorkoutTemplateInternal(template, resumeId, generation)
+
+    private fun startWorkoutTemplateInternal(template: WorkoutTemplate, resumeId: String?, generation: Long?): Boolean {
+        if (_uiStateFlow.value.let { it.authRequired || (generation != null && it.authChecking) }) return false
         val blocks = template.blocks.ifEmpty {
             runCatching { SwonalJson.decodeFromString<List<WorkoutBlock>>(template.blocksJson) }
                 .getOrDefault(emptyList())
         }
-        startWorkoutFromBlocks(
+        return startWorkoutFromBlocks(
             templateId = template.id.takeIf { it.isNotBlank() },
             templateName = template.name,
             blocks = blocks,
-            preferredUserId = template.userId.takeIf { it.isNotBlank() }, resumeId=resumeId
+            preferredUserId = template.userId.takeIf { it.isNotBlank() }, resumeId = resumeId, expectedGeneration = generation
         )
     }
 
@@ -10508,28 +10517,33 @@ class SwonalRepository(
         preferredUserId: String?,
         disengage: Boolean = true,
         queued: QueuedWorkoutPayload? = null,
-        resumeId: String? = null
-    ) {
+        resumeId: String? = null,
+        expectedGeneration: Long? = null
+    ): Boolean {
         if (!Units.validProgramTargets(blocks)) {
             _effectsFlow.tryEmit(KioskEffect.ShowMessage("Routine has invalid program targets"))
-            return
+            return false
         }
         val steps = Units.flattenTemplateBlocks(blocks)
         if (steps.isEmpty()) {
             _effectsFlow.tryEmit(KioskEffect.ShowMessage("Routine has no exercise steps"))
-            return
+            return false
         }
-        val uid = preferredUserId ?: _uiStateFlow.value.activeUser?.id ?: return
+        val uid = preferredUserId ?: _uiStateFlow.value.activeUser?.id ?: return false
         // A remote start can't take the weight shown as off while a motor is expected and its frames
         // went stale (a stalled stream, or none yet this run), or report the board link down. The
         // kiosk's own start is unchanged.
         val remoteBlocked = { !disengage && (heldForBoardLink() || motorFramesStale(monotonicNowMs())) }
-        if (!disengage && (loadBlockedNow() || remoteBlocked())) return
+        if (!disengage && (loadBlockedNow() || remoteBlocked())) return false
         // A queued workout's start claims its request in one step with the check that this workout
         // hasn't started already: a repeat tap refused only later would still have superseded a
         // start asked for meanwhile (another queued workout's), and neither would apply.
-        val request = if (queued == null) exerciseChangeSeq.incrementAndGet() else synchronized(telemetryLock) {
-            if (queuedStartTakenLocked(queued)) return
+        val request = if (queued == null) {
+            if (expectedGeneration == null) exerciseChangeSeq.incrementAndGet()
+            else if (exerciseChangeSeq.compareAndSet(expectedGeneration, expectedGeneration + 1)) expectedGeneration + 1
+            else return false
+        } else synchronized(telemetryLock) {
+            if (queuedStartTakenLocked(queued)) return false
             exerciseChangeSeq.incrementAndGet()
         }
         scope.launch {
@@ -10702,6 +10716,7 @@ class SwonalRepository(
             notifyDirtySync()
             afterWorkoutStartedForTest?.invoke()
         }
+        return true
     }
 
     /**
@@ -11509,6 +11524,15 @@ class SwonalRepository(
                 }
             }
             beforeSetSaveForTest?.invoke()
+            loggedSetKey = setKeyOf(ui)
+            var savedOutcome: SwonalDatabase.DbLoggedSetOutcome? = null
+            fun publishSavedSet(setLog: SetLog, newPr: Boolean, totalVolume: Double) {
+                emitLocalBroadcast("set_logged") {
+                    put("setLog", SwonalJson.encodeToJsonElement(SetLog.serializer(), setLog.copy(userId = user.id)))
+                    put("newPr", newPr)
+                    put("totalVolume", totalVolume)
+                }
+            }
             val resp = runCatching {
                 localEngine.logSet(
                     sessionId = sessionId,
@@ -11530,18 +11554,33 @@ class SwonalRepository(
                     },
                     partnerNextStep = partnerNextStep,
                     // What the routine planned for this set (none in a free lift).
-                    plan = SetPlan.forStep(step, ui.currentStepIdx, exercise.id)
+                    plan = SetPlan.forStep(step, ui.currentStepIdx, exercise.id),
+                    onCommitted = { outcome ->
+                        savedOutcome = outcome
+                        committed = true
+                    }
                 )
             }.getOrElse { err ->
-                // The set may be saved even so: the engine's work after the save (rest timer, Work-In
-                // weight, the set_logged event) can still fail. A refresh too many costs one lookup.
+                if (committed) {
+                    // The set exists even if rotation, rep reset or notification failed. Hold the
+                    // same routine step as logged so neither a timer nor a manual retry duplicates it.
+                    synchronized(telemetryLock) {
+                        if (setRepTracker.generation == genAtLog) endLoggedSetCountLocked()
+                        if (loggedSteps.isNotEmpty()) {
+                            holdStepAsLogged(loggedSteps, loggedIdx, loggedExerciseId, user.id,
+                                changeSeqAtLog, SET_LOGGED_TAP_NEXT)
+                        }
+                        countCommitted()
+                    }
+                    savedOutcome?.let { publishSavedSet(it.setLog, it.newPr, it.totalVolume) }
+                    notifyDirtySync()
+                }
                 _setsLoggedFlow.update { it + 1 }
-                _effectsFlow.tryEmit(KioskEffect.ShowMessage(err.message ?: "Failed to log set"))
+                if (err is CancellationException) throw err
+                _effectsFlow.tryEmit(KioskEffect.ShowMessage(if (committed) "Set saved. Follow-up failed." else err.message ?: "Failed to log set"))
                 return
             }
-            committed = true
             _setsLoggedFlow.update { it + 1 }
-            loggedSetKey = setKeyOf(ui)
             var notedLift: RememberedLift? = null
             synchronized(telemetryLock) {
                 // The lift this log recorded, and no other: a released lift it didn't log (another
@@ -11564,13 +11603,8 @@ class SwonalRepository(
             // covers a log that didn't reach it.
             synchronized(telemetryLock) { if (setRepTracker.generation == genAtLog) endLoggedSetCountLocked() }
 
-            emitLocalBroadcast("set_logged") {
-                // Who lifted (the row's userId is the session owner, not a Work-In partner or a
-                // lifter who switched in), as the server's broadcast names them.
-                put("setLog", SwonalJson.encodeToJsonElement(SetLog.serializer(), resp.setLog.copy(userId = user.id)))
-                put("newPr", resp.newPr)
-                put("totalVolume", resp.totalVolume)
-            }
+            // Publish the lifter of the set (rather than the session owner) in both paths.
+            publishSavedSet(resp.setLog, resp.newPr, resp.totalVolume)
             resp.partnerRotation?.takeIf { localEngine.workInRevision() == pairAtLog }?.let { prRot ->
                 emitLocalBroadcast("partner_rotated") {
                     put("userId", prRot.rotatedToUserId)

@@ -132,6 +132,7 @@ internal class ProgramStrip(
             openProgram = { if (ready(m)) open(plan.id, null) },
             startWorkout = {
                 val id = plan.nextActiveTemplateId()
+                val generation = repo.exerciseSelectionGeneration()
                 if (id != null && ready(m)) host.findViewTreeLifecycleOwner()?.lifecycleScope?.launch {
                     val template = try {
                         repo.localEngine.db.currentProgramTemplate(plan.userId, plan.id, id)
@@ -143,7 +144,7 @@ internal class ProgramStrip(
                     val live = repo.uiStateFlow.value
                     if (template == null) invalidate()
                     else if (ready(m) && live.sessionState.activeSessionId == null && live.routineSteps.isEmpty()) {
-                        repo.startWorkoutTemplate(template)
+                        repo.startWorkoutTemplateIfCurrent(template, generation)
                     }
                 }
             }

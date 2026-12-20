@@ -150,13 +150,20 @@ class LocalWorkoutEngine(
         catalogInsertsDirty: Boolean = false
     ): CatalogReconcileReport? {
         val report = db.programLibrary.importing.withLock {
-            db.recoverPendingCatalogImport()
+            try {
+                db.recoverPendingCatalogImport()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the journal for retry. ProgramLibrary hides the interrupted catalog;
+                // core exercises and standalone sessions must still initialize.
+            }
             val core = catalog?.let {
                 db.programLibrary.definitions = it.entries
                 BuiltInExerciseCatalog(it.entries.filterNot { e -> e.key in ProgramImport.rules.programKeys }, it.legacy)
             }
             val seeded = db.seedIfEmpty(seedJson, includeDemoUsersAndRoutines, core, catalogInsertsDirty)
-            if (catalog != null) {
+            if (catalog != null && !db.programLibrary.recoveryPending) {
                 try {
                     db.addProgramMovements(db.programLibrary.movementEntries(), catalogInsertsDirty)
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -165,7 +172,7 @@ class LocalWorkoutEngine(
                     // An unavailable optional catalog must never block lifting.
                 }
             }
-            db.upgradeLibrarySlots(db.listTemplates(archived = ArchivedFilter.ONLY))
+            if (!db.programLibrary.recoveryPending) db.upgradeLibrarySlots(db.listTemplates(archived = ArchivedFilter.ONLY))
             seeded
         }
         val users = db.listUsers()
@@ -886,7 +893,9 @@ class LocalWorkoutEngine(
          * [repsCompleted] alone, the volume counts both.
          */
         assistedReps: Int? = null,
-        assistedVolumeLb: Double? = null
+        assistedVolumeLb: Double? = null,
+        /** Called once the set transaction commits, before rotation or other follow-up work. */
+        onCommitted: (SwonalDatabase.DbLoggedSetOutcome) -> Unit = {}
     ): SetLogResponse {
         val safeWeight = Units.clampWeightForDynamicMode(weightLb, mode, modifierPct)
         val safeReps = repsCompleted.coerceIn(0, SetRepsPolicy.MAX_REPS)
@@ -931,7 +940,8 @@ class LocalWorkoutEngine(
             oneRepMaxEst = oneRepMaxEst,
             plan = plan.sanitized(),
             assistedReps = safeAssistedReps,
-            assistedVolumeLb = safeAssistedVolumeLb
+            assistedVolumeLb = safeAssistedVolumeLb,
+            onCommitted = onCommitted
         ) ?: throw IllegalArgumentException("Workout session not found: $sessionId")
         val effectiveUserId = outcome.setLog.userId
 

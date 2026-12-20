@@ -21,7 +21,7 @@ internal class CatalogArchiveTooLarge : IllegalArgumentException("Catalog archiv
 
 internal fun ProgramLibrary.packageMissing(ids: Set<String>, archive: File, includeMedia: Boolean = true): String {
     val source = requireNotNull(file)
-    require(source.isFile && ids.isNotEmpty())
+    require(!recoveryPending && source.isFile && ids.isNotEmpty())
     val subset = File.createTempFile("sync-programs-", ".db", source.parentFile)
     try {
         val keys = BundledSQLiteDriver().open(subset.path).use { db ->
