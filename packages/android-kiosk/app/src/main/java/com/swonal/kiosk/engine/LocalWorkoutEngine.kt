@@ -39,6 +39,8 @@ import com.swonal.kiosk.model.RoutineSort
 import com.swonal.kiosk.util.CryptoCompat
 import com.swonal.kiosk.util.IsoTime
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1415,13 +1417,17 @@ class LocalWorkoutEngine(
             db.setSetting(SETTING_AUTH_TRUST_LOCALHOST, if (trustLocalhost) "true" else "false")
         }
         if (enabled == false) {
-            db.deleteSetting(SETTING_AUTH_HASH)
-            authGeneration.incrementAndGet()
+            withContext(NonCancellable) {
+                db.deleteSetting(SETTING_AUTH_HASH)
+                authGeneration.incrementAndGet()
+            }
         } else if (!passcode.isNullOrBlank()) {
             val clean = passcode.trim()
             require(clean.length in 4..200) { "Passcode must be 4..200 characters" }
-            db.setSetting(SETTING_AUTH_HASH, CryptoCompat.hashPasscode(clean))
-            authGeneration.incrementAndGet()
+            withContext(NonCancellable) {
+                db.setSetting(SETTING_AUTH_HASH, CryptoCompat.hashPasscode(clean))
+                authGeneration.incrementAndGet()
+            }
         } else if (enabled == true && db.getSetting(SETTING_AUTH_HASH).isNullOrBlank()) {
             throw IllegalArgumentException("Provide a 4+ character passcode to enable lock")
         }

@@ -288,9 +288,45 @@ class EmbeddedSwonalServerTest {
             assertFalse("192.168.0.140" in sans)
             assertCameraAccess(secureHeader, 204)
 
-            // The trainer can rotate or disable its passcode. A replacement listener must
-            // not restore a cookie issued under the previous passcode.
-            repo.localEngine.configureAuth(passcode = "1357")
+            // Login cookies also authorize established WebSockets on both listeners.
+            fun connectSocket(client: OkHttpClient, base: String, header: String): Pair<WebSocket, CountDownLatch> {
+                val initialFrames = CountDownLatch(3)
+                val disconnected = CountDownLatch(1)
+                val socket = client.newWebSocket(
+                    request("$base/ws").header("x-swonal-test-remote-ip", "192.168.0.142")
+                        .header("Cookie", header).build(),
+                    object : WebSocketListener() {
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            initialFrames.countDown()
+                        }
+
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                            disconnected.countDown()
+                        }
+
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                            disconnected.countDown()
+                        }
+                    }
+                )
+                assertTrue(initialFrames.await(5, TimeUnit.SECONDS), "Expected authenticated initial frames")
+                return socket to disconnected
+            }
+            val (httpSocket, httpDisconnected) = connectSocket(plain, httpBase, plainHeader)
+            val (httpsSocket, httpsDisconnected) = connectSocket(https, httpsBase, secureHeader)
+            try {
+                // Revocation must reject both outbound broadcasts and inbound commands.
+                repo.localEngine.configureAuth(passcode = "1357")
+                http.broadcastRawWsFrame("""{"type":"revocation_probe"}""")
+                httpsSocket.send("""{"type":"ping"}""")
+                assertTrue(httpDisconnected.await(5, TimeUnit.SECONDS), "HTTP WebSocket was not revoked")
+                assertTrue(httpsDisconnected.await(5, TimeUnit.SECONDS), "HTTPS WebSocket was not revoked")
+            } finally {
+                httpSocket.cancel()
+                httpsSocket.cancel()
+            }
+
+            // A replacement listener must not restore a cookie issued under the previous passcode.
             assertCameraAccess(secureHeader, 401)
             listener.refresh(true, setOf("192.168.0.142"))
             assertCameraAccess(secureHeader, 401)

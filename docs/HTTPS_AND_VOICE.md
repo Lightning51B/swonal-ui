@@ -40,7 +40,7 @@ To let you use the **Mic** toggle in the Phone Companion (great for wearing AirP
 ### Step-by-Step Setup
 
 #### Step 1: Enable On-Device HTTPS on the Tonal
-1. On the Tonal Kiosk, tap **Settings (⚙️) → Application Settings → Network / System**.
+1. On the Tonal Kiosk, tap **Settings (⚙️) → Application Settings → Network & TLS**.
 2. Tap **Enable On-Device HTTPS (:53443)**.
 3. Note the two URLs displayed in the status card:
    - **Root CA Cert:** `http://<TONAL_IP>:53013/api/tls/ca.crt`

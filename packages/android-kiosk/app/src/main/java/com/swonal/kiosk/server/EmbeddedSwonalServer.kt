@@ -733,9 +733,38 @@ class EmbeddedSwonalServer(
     /** Unit tests only: [activeReplyWriters]. */
     internal val activeReplyWritersForTest: Int get() = activeReplyWriters.get()
 
-    override fun openWebSocket(handshake: IHTTPSession): WebSocket = SwonalWsClient(handshake)
+    override fun openWebSocket(handshake: IHTTPSession): WebSocket {
+        // Recheck at construction in case credentials changed after serve approved the upgrade.
+        val generation = repo.localEngine.authSessionGeneration
+        val auth = runBlocking { checkRequestAuth(handshake) }
+        val sessionId = extractSessionCookie(handshake).takeIf { auth.hasValidSessionCookie }
+        return SwonalWsClient(handshake, generation, auth.authenticated, sessionId)
+    }
 
-    private inner class SwonalWsClient(handshake: IHTTPSession) : WebSocket(handshake) {
+    private inner class SwonalWsClient(
+        handshake: IHTTPSession,
+        private val generation: Long,
+        private val authenticated: Boolean,
+        private val sessionId: String?
+    ) : WebSocket(handshake) {
+        private fun checkSocketAuth(): Boolean {
+            val cookie = sessionId?.let { authSessions[it] }
+            val valid = authenticated && generation == repo.localEngine.authSessionGeneration &&
+                (sessionId == null || (cookie != null && cookie.generation == generation &&
+                    cookie.expiresAt > System.currentTimeMillis()))
+            if (!valid) {
+                // Close the transport directly so a stalled send cannot block revocation.
+                // NanoWSD's reader invokes onClose, including the disconnect safety handling.
+                runCatching { handshakeRequest.inputStream.close() }
+            }
+            return valid
+        }
+
+        override fun send(payload: String) {
+            if (!checkSocketAuth()) throw IOException("WebSocket authentication expired")
+            super.send(payload)
+        }
+
         /**
          * This client's own replies that the repository makes under its locks (step_load_status), sent
          * in order from one coroutine: queueing never blocks, and a slow phone never holds a lock. Bounded: a
@@ -755,6 +784,7 @@ class EmbeddedSwonalServer(
         }
 
         override fun onOpen() {
+            if (!checkSocketAuth()) return
             sockets.add(this)
             val ui = repo.uiStateFlow.value
             val frame = repo.latestTelemetryFrame()
@@ -826,6 +856,14 @@ class EmbeddedSwonalServer(
             val rawText = message?.textPayload ?: return
             val obj = runCatching { SwonalJson.parseToJsonElement(rawText).jsonObject }.getOrNull() ?: return
             val type = obj["type"]?.jsonPrimitive?.contentOrNull
+            // Emergency WEIGHT OFF remains permitted even if the session was just revoked.
+            if (type == "disable_weight") {
+                IdleActivityTracker.noteActivity()
+                repo.disableWeight()
+                checkSocketAuth()
+                return
+            }
+            if (!checkSocketAuth()) return
             // Companion commands count as activity for the screen sleep timeout; keep-alive pings don't.
             if (type != null && type != "ping") IdleActivityTracker.noteActivity()
             when (type) {
@@ -861,7 +899,6 @@ class EmbeddedSwonalServer(
                         if (experimentalModeRefused(profile)) sendExperimentalModesOff("set_weight") else sendRefusal("set_weight")
                     }
                 }
-                "disable_weight" -> repo.disableWeight()
                 "enable_weight" -> {
                     if (repo.isUiAliveForWatchdog() && repo.uiStateFlow.value.safetyEvent == null) {
                         repo.setWeightEnabled(true)
