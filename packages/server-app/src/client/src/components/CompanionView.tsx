@@ -315,7 +315,8 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   const showInitialBootstrapState = shouldShowBootstrapScreen(bootstrapState);
   const cameraProfile = activeUser?.id ?? '';
   const cameraEnabled = cameraOwner === cameraProfile && tab === 'remote' && !isSyncHub && !showInitialBootstrapState;
-  const cameraUsesTonalReps = !!activeExercise && activeExercise.place !== 'off-tonal' && activeExercise.tracking !== 'time';
+  const cameraUsesTonalReps = !!activeExercise && activeExercise.place !== 'off-tonal' &&
+    activeExercise.tracking !== 'time' && !(currentStep?.targetSeconds && currentStep.targetReps === 1);
   const setCameraEnabled = useCallback((enabled: boolean) => {
     setCameraOwner(enabled ? cameraProfile : null);
   }, [cameraProfile]);
