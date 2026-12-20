@@ -34,6 +34,14 @@ it('credits the next routine early while unrelated sessions and calendar extras 
   for (const id of [null, unrelated, later, scheduled.run.extraTemplates[0]]) {
     expect(await finish(id)).toMatchObject({ completed: 0, run: { status: 'active' } });
   }
+  const beforeCompletion = (await listPrograms(userId))[0];
   expect(await finish(next)).toMatchObject({ completed: 1, history: [{ exercises: [expect.any(String)] }] });
+  // A session changes progress without changing the run revision. A stale explicit slot
+  // from the calendar must not be skipped or replaced after the completion commits.
+  await expect(changeProgram({ userId, programId: plan.id, action: 'skip', index: 0,
+    revision: beforeCompletion.run.revision })).rejects.toThrow('Choose an upcoming workout');
+  const after = (await listPrograms(userId))[0];
+  expect(after.completed).toBe(1);
+  expect(after.run.skips).toEqual({});
   expect(await prisma.workoutSession.count({ where: { userId } })).toBe(5);
 });

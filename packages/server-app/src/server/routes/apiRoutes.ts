@@ -1,3 +1,4 @@
+import { snapshotProgramLibrary } from '../services/backupService';
 import { Response, Router } from 'express';
 import { programWeight } from '../../programModes';
 import { importCatalog, programWorkouts } from '../services/programImport';
@@ -1591,6 +1592,22 @@ const PUBLIC_USER_SELECT = {
       res.json({ ok: true, enabled });
     } catch (err) {
       next(err);
+    }
+  });
+
+  // Download the optional catalog separately to retain the existing primary SQLite format.
+  router.get('/admin/backup/program-library', (_req, res, next) => {
+    const tmpPath = path.join(os.tmpdir(), `swonal-program-library-${crypto.randomUUID()}.db`);
+    const cleanup = () => { fs.promises.unlink(tmpPath).catch(() => {}); };
+    try {
+      if (!snapshotProgramLibrary(tmpPath)) return res.status(404).json({ error: 'No program library installed.' });
+      return res.download(tmpPath, 'program-library.db', (error) => {
+        cleanup();
+        if (error && !res.headersSent) next(error);
+      });
+    } catch (error) {
+      cleanup();
+      return next(error);
     }
   });
 

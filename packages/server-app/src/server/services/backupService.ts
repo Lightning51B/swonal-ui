@@ -1,9 +1,28 @@
 import fs from 'fs';
+import { randomUUID } from 'node:crypto';
 import path from 'path';
 import type { PrismaClient } from '@prisma/client';
+import { DatabaseSync } from 'node:sqlite';
+import { programLibraryPath } from './programLibrary';
 
 const BACKUP_PREFIX = 'swonal-backup-';
 const MAX_BACKUPS = 7;
+const isPrimaryBackup = (name: string) => /^swonal-backup-\d{8}-\d{6}(?:-[a-f0-9]{8})?\.db$/.test(name);
+const catalogSnapshotPath = (primary: string) => primary.replace(/\.db$/, '.program-library.db');
+
+/** Snapshot the optional catalog independently, including data in its SQLite WAL. */
+export function snapshotProgramLibrary(destination: string): boolean {
+  const source = programLibraryPath();
+  if (!fs.existsSync(source)) return false;
+  const db = new DatabaseSync(source, { readOnly: true });
+  try {
+    db.exec('PRAGMA trusted_schema=OFF');
+    db.prepare('VACUUM INTO ?').run(destination);
+    return true;
+  } finally {
+    db.close();
+  }
+}
 
 export function getDefaultBackupDir(): string {
   const custom = process.env.SWONAL_BACKUP_DIR?.trim();
@@ -42,7 +61,8 @@ export async function createRotatingSqliteBackup(
   backupDir = getDefaultBackupDir()
 ): Promise<string> {
   fs.mkdirSync(backupDir, { recursive: true });
-  const stamp = formatUtcStamp();
+  // New snapshots never overwrite a previous pair if two backups start in the same second.
+  const stamp = `${formatUtcStamp()}-${randomUUID().slice(0, 8)}`;
   const targetPath = path.join(backupDir, `${BACKUP_PREFIX}${stamp}.db`);
   const tmpPath = path.join(
     backupDir,
@@ -60,16 +80,26 @@ export async function createRotatingSqliteBackup(
     }
   }
 
+  const catalogPath = catalogSnapshotPath(targetPath);
+  const catalogTemp = tmpPath + '.catalog';
+  let catalogPublished = false;
   try {
     await prisma.$executeRaw`VACUUM INTO ${tmpPath}`;
     const stat = fs.statSync(tmpPath);
     if (stat.size <= 0) {
       throw new Error('SQLite backup produced an empty file');
     }
+    if (snapshotProgramLibrary(catalogTemp)) {
+      fs.renameSync(catalogTemp, catalogPath);
+      catalogPublished = true;
+    }
+    // Publish the primary last so scheduled age checks cannot count an incomplete pair.
     fs.renameSync(tmpPath, targetPath);
   } catch (err) {
     try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      fs.rmSync(tmpPath, { force: true });
+      fs.rmSync(catalogTemp, { force: true });
+      if (catalogPublished) fs.rmSync(catalogPath, { force: true });
     } catch {
       // ignore cleanup error
     }
@@ -78,7 +108,7 @@ export async function createRotatingSqliteBackup(
 
   const entries = fs
     .readdirSync(backupDir)
-    .filter((f) => f.startsWith(BACKUP_PREFIX) && f.endsWith('.db'))
+    .filter(isPrimaryBackup)
     .map((name) => {
       const fullPath = path.join(backupDir, name);
       const stat = fs.statSync(fullPath);
@@ -89,6 +119,7 @@ export async function createRotatingSqliteBackup(
       // Remove corrupted/0-byte snapshots without letting them count toward retention.
       try {
         fs.unlinkSync(entry.fullPath);
+        fs.rmSync(catalogSnapshotPath(entry.fullPath), { force: true });
       } catch {
         // ignore cleanup error
       }
@@ -99,6 +130,7 @@ export async function createRotatingSqliteBackup(
   for (const stale of entries.slice(MAX_BACKUPS)) {
     try {
       fs.unlinkSync(stale.fullPath);
+      fs.rmSync(catalogSnapshotPath(stale.fullPath), { force: true });
     } catch {
       // ignore cleanup error
     }
@@ -125,7 +157,7 @@ export function newestBackupAgeMs(backupDir: string, nowMs = Date.now()): number
   }
   let newest: number | null = null;
   for (const name of names) {
-    if (!name.startsWith(BACKUP_PREFIX) || !name.endsWith('.db')) continue;
+    if (!isPrimaryBackup(name)) continue;
     try {
       const stat = fs.statSync(path.join(backupDir, name));
       if (stat.size <= 0) continue;

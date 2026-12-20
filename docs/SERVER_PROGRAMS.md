@@ -114,3 +114,9 @@ Each side verifies the archive checksum before importing. Existing IDs keep thei
 `GET /api/program-library/shelf?userId=…` returns the profile's starred program IDs, 20 most recent distinct program IDs, saved filters and revision time. POST to the same endpoint with `action` set to `favorite` (id and enabled), `view` (id), `filter` (changed filters only), `reset` (all filters) or `merge` (legacy browser preferences). Clearing one filter uses an empty string. An enrolled run's favorite flag stays separate.
 
 Home Server sync and restore bundles carry optional `programShelves` records. Newer profile preferences win by `updatedAtMs` when offline edits conflict. Older peers can omit this field.
+
+### Backing up and restoring the program library
+
+Scheduled SQLite backups include a sibling `swonal-backup-<timestamp>.program-library.db` when a catalog is installed. Keep the matching primary database and catalog snapshot together. The existing authenticated `GET /api/admin/backup/db` download retains its primary SQLite format; use `GET /api/admin/backup/program-library` to download the optional catalog as well (404 when none is installed).
+
+To restore on a replacement server, stop the server, restore the primary database using the existing database restore procedure, and copy its matching catalog snapshot to the configured `SWONAL_PROGRAM_LIBRARY_DB` location (or `packages/server-app/data/program-library.db`). Restore the media directory from its filesystem backup as well if your catalog included animations. Start the server and verify the library and enrolled workouts.

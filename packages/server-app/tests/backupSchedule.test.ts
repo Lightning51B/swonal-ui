@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { DatabaseSync } from 'node:sqlite';
 import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -80,6 +81,26 @@ describe('Scheduled backups survive restarts', () => {
     const later = Date.now() + DAY + HOUR;
     const second = await runBackupIfDue(prisma, { backupDir: dir, nowMs: later });
     expect(second).not.toBeNull();
+  });
+
+  it('retains the optional catalog alongside the primary snapshot without affecting its age', async () => {
+    const source = path.join(dir, 'source-catalog.sqlite');
+    const catalog = new DatabaseSync(source);
+    catalog.exec("PRAGMA journal_mode=WAL; CREATE TABLE programs(id TEXT); INSERT INTO programs VALUES('p')");
+    vi.stubEnv('SWONAL_PROGRAM_LIBRARY_DB', source);
+    try {
+      const primary = await runBackupIfDue(prisma, { backupDir: dir });
+      expect(primary).not.toBeNull();
+      const snapshot = primary!.replace(/\.db$/, '.program-library.db');
+      const restored = new DatabaseSync(snapshot, { readOnly: true });
+      try { expect(restored.prepare('SELECT id FROM programs').all()).toEqual([{ id: 'p' }]); }
+      finally { restored.close(); }
+      fs.rmSync(primary!);
+      expect(newestBackupAgeMs(dir)).toBeNull();
+    } finally {
+      catalog.close();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('checks soon after start-up and hourly, not only 24 h after start', async () => {

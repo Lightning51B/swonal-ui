@@ -95,15 +95,15 @@ export async function createProgram(input: z.infer<typeof programInput>) {
   return (await listPrograms(record.userId)).find((p) => p.id === record.id)!;
 }
 
-export async function listPrograms(userId: string) {
-  const rows = await prisma.trainingProgram.findMany({
+export async function listPrograms(userId: string, db: Prisma.TransactionClient = prisma) {
+  const rows = await db.trainingProgram.findMany({
     include: withDays,
     where: { userId, user: { deletedAt: null } },
     orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
   });
   if (!rows.length) return [];
   const logged = { deletedAtMs: null, OR: [{ userId }, { userId: null, session: { userId } }] };
-  const sessions = await prisma.workoutSession.findMany({
+  const sessions = await db.workoutSession.findMany({
     where: {
       deletedAtMs: null,
       startedAt: { gte: rows[rows.length - 1].createdAt },
@@ -209,13 +209,14 @@ async function pauseOthers(tx: Prisma.TransactionClient, userId: string, now: nu
 
 export async function changeProgram(input: unknown) {
   const q = changeSchema.parse(input);
-  const plan = (await listPrograms(q.userId)).find((p) => p.id === q.programId);
-  if (!plan) throw new InvalidProgram('Program unavailable.');
-  const days = plan.weeks.flat();
-  const at = q.index ?? plan.completed;
-  const action = q.action;
-  let id = plan.id;
+  let id = q.programId;
   await prisma.$transaction(async (tx) => {
+    // Progress depends on sessions as well as the run revision; read both in the write transaction.
+    const plan = (await listPrograms(q.userId, tx)).find((p) => p.id === q.programId);
+    if (!plan) throw new InvalidProgram('Program unavailable.');
+    const days = plan.weeks.flat();
+    const at = q.index ?? plan.completed;
+    const action = q.action;
     const row = await tx.trainingProgram.findUniqueOrThrow({ where: { id }, include: withDays });
     const run = unpackRun(row);
     if (run.revision !== (q.revision ?? plan.run.revision) || run.revision !== plan.run.revision)
