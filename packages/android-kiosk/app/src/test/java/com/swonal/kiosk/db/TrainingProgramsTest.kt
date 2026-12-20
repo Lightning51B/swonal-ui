@@ -183,7 +183,12 @@ class TrainingProgramsTest {
     }
 
     @Test
-    fun legacyImportUpgradesInPlaceAndLeavesAnEditedSlotAlone() = runBlocking {
+    fun legacyImportUpgradesInPlaceAndLeavesAnEditedSlotAlone() = checkUpgrade(legacy = true)
+
+    @Test
+    fun previouslyEnrolledSetsRegroupWithoutChangingEditedWorkouts() = checkUpgrade(legacy = false)
+
+    private fun checkUpgrade(legacy: Boolean) = runBlocking {
         val root = java.nio.file.Files.createTempDirectory("program-upgrade").toFile()
         val db = SwonalDatabase(File(root, "local.db").absolutePath)
         try {
@@ -207,6 +212,8 @@ class TrainingProgramsTest {
                     CREATE VIEW set_details AS SELECT 'w' workoutId,1 position,1 block,'Press' movement,
                     8 reps,NULL seconds,NULL side,'eccentric, spotter' modes,84 weightPercentage,
                     0 warmUp,'press' catalogKey,'name' matchMethod
+                    UNION ALL SELECT 'w',2,1,'Rest',NULL,45,NULL,NULL,NULL,0,NULL,'rest'
+                    UNION ALL SELECT 'w',3,1,'Press',6,NULL,NULL,'eccentric, spotter',95,0,'press','name'
                 """.trimIndent())
             } finally {
                 catalog.close()
@@ -215,10 +222,18 @@ class TrainingProgramsTest {
             assertEquals(plan.weeks.first().first(), plan.nextActiveTemplateId())
             val ids = plan.weeks.single()
             val original = db.getTemplateById(ids.first())!!.blocks
-            val old = original.single().items.single().copy(mode = "standard", modifierPct = 0,
-                autoWeight = false, sourceSet = null, programLoadPct = null)
+            val item = original.single().items.single()
+            assertEquals(listOf(8, 6), item.setTargets?.map { it.reps })
+            val first = item.copy(sets = 1, setTargets = null)
+            val second = first.copy(targetReps = 6, programLoadPct = 95.0)
             for ((i, id) in ids.withIndex()) {
-                val blocks = listOf(original.single().copy(items = listOf(old.copy(targetWeightLb = if (i == 0) 5.0 else 15.0))))
+                // Before grouping, a rest placed each set in a separate block.
+                val blocks = listOf(first, second).mapIndexed { n, set ->
+                    val old = if (legacy) set.copy(mode = "standard", modifierPct = 0,
+                        autoWeight = false, sourceSet = null, programLoadPct = null) else set
+                    val saved = if (i == 1 && n == 1) old.copy(targetReps = 15) else old
+                    original.single().copy(restSeconds = if (n == 0) 45 else 0, items = listOf(saved))
+                }
                 db.withTx { c ->
                     c.prepare("UPDATE workout_templates SET blocks_json=? WHERE id=?").useStmt { s ->
                         s.bindText(1, com.swonal.kiosk.model.SwonalJson.encodeToString(blocks))
@@ -229,7 +244,9 @@ class TrainingProgramsTest {
             }
             repeat(2) { db.upgradeLibrarySlots(db.listTemplates()) }
             assertEquals(original, db.getTemplateById(ids.first())!!.blocks)
-            assertEquals(15.0, db.getTemplateById(ids.last())!!.blocks.single().items.single().targetWeightLb)
+            assertEquals(listOf(45, 0), Units.flattenTemplateBlocks(original).map { it.restSeconds })
+            val edited = db.getTemplateById(ids.last())!!.blocks
+            assertEquals(listOf(8, 15), edited.map { it.items.single().targetReps })
             assertEquals(plan, db.listPrograms(user.id).single())
             db.changeProgram(ProgramChange(user.id, plan.id, "leave"))
             val left = db.enrollLibraryProgram(user.id, "p")
