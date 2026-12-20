@@ -1,3 +1,4 @@
+import { requiresProgramTargets, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../../routineCompatibility';
 import { ProgramInterval } from './ProgramInterval';
 import { WorkInControl } from './WorkInControl';
 import { ProfileSwitcher } from './ProfileSwitcher';
@@ -45,7 +46,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { useSwonalState } from '../hooks/useSwonalState';
+import { flattenTemplateBlocks, hasCompleteProgramTargets, useSwonalState } from '../hooks/useSwonalState';
 import { LiveRepAnalysis } from './LiveRepAnalysis';
 import { tracksLegs } from '../utils/poseOverlay';
 import { MusicPickerDialog } from './MusicPickerDialog';
@@ -1173,6 +1174,10 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   };
 
   const loadTemplateIntoBuilder = (tpl: WorkoutTemplate) => {
+    if (requiresProgramTargets(tpl.blocks)) {
+      showToast(PROGRAM_TARGETS_TRAINER_NOTICE);
+      return;
+    }
     setEditingTemplateId(tpl.id);
     setRoutineName(tpl.name);
     setRoutineDesc(tpl.description ?? '');
@@ -1301,6 +1306,11 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
   const saveRoutine = async (andQueue: boolean) => {
     if (!activeUser) return;
+    const currentTemplate = templates.find(template => template.id === editingTemplateId);
+    if (requiresProgramTargets(currentTemplate?.blocks) || requiresProgramTargets(blocks)) {
+      showToast(PROGRAM_TARGETS_TRAINER_NOTICE);
+      return;
+    }
     const validBlocks = blocks.filter((b) => b.items.length > 0);
     if (!routineName.trim() || validBlocks.length === 0) {
       showToast('Enter a routine name and add at least one exercise.');
@@ -2591,6 +2601,10 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                             // Queued to the kiosk only once the start has been answered: a start that goes ahead
                             // clears the kiosk's queued workout, which must not wipe this one. A start that failed
                             // is still queued, so the lifter can start it from the kiosk.
+                            if (!hasCompleteProgramTargets(tpl.blocks)) {
+                              showToast('This workout has incomplete per-set targets. Refresh the program before starting.');
+                              return;
+                            }
                             void startWorkoutTemplate(tpl).then(() => queueTemplateToTonal(tpl.id, tpl.name));
                             workoutPickerDialogRef.current?.close();
                           }}
@@ -2717,6 +2731,8 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                   }
                   return visibleTemplates.map((tpl) => {
                   const owner = users.find((u) => u.id === tpl.userId);
+                  const nativeTargets = requiresProgramTargets(tpl.blocks);
+                  const targetsComplete = hasCompleteProgramTargets(tpl.blocks);
                   return (
                     <div
                       key={tpl.id}
@@ -2733,17 +2749,35 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                         <p className="text-xs opacity-70 truncate mt-0.5">
                           {owner?.name} • {tpl.blocks.length} blocks
                         </p>
+                        {nativeTargets && (
+                          <details className="mt-2 text-xs break-words">
+                            <summary className="cursor-pointer font-bold">View set targets</summary>
+                            {targetsComplete ? flattenTemplateBlocks(tpl.blocks).map(step => (
+                              <p key={step.stepIndex} className="mt-1">
+                                {exercises.find(ex => ex.id === step.exerciseId)?.name ?? 'Exercise'} · Set {step.setNumber} · {[
+                                  step.targetSeconds && `${step.targetSeconds} sec`,
+                                  (!step.targetSeconds || step.targetReps > 1) && `${step.targetReps} reps`,
+                                  step.programLoadPct != null && `${step.programLoadPct}%`,
+                                  step.mode,
+                                  `${step.restSeconds} sec rest`,
+                                  step.note,
+                                ].filter(Boolean).join(' · ')}
+                              </p>
+                            )) : <p>Incomplete set targets. Refresh the program.</p>}
+                          </details>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        <button
+                        {!nativeTargets && <button
                           type="button"
                           onClick={() => loadTemplateIntoBuilder(tpl)}
                           className="surface-card px-3 py-2 rounded-xl text-xs font-bold"
                         >
                           Edit
-                        </button>
+                        </button>}
                         <button
                           type="button"
+                          disabled={!targetsComplete}
                           onClick={() => void queueTemplateToTonal(tpl.id, tpl.name)}
                           className="px-3 py-2 rounded-xl text-xs font-extrabold text-slate-950 flex items-center gap-1"
                           style={{ backgroundColor: 'var(--accent-primary)' }}
@@ -2901,19 +2935,6 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                     <div className="space-y-2">
                       {block.items.map((item, iIdx) => {
                         const ex = exercises.find((e) => e.id === item.exerciseId);
-                        if (item.setTargets?.length) return (
-                          <div key={iIdx} className="surface-card rounded-xl p-3 space-y-2 text-sm">
-                            <b>{ex?.name ?? 'Exercise'} · {item.sets} sets</b>
-                            {item.setTargets.map((target, n) => (
-                              <div key={n} className="break-words">
-                                {n + 1}. {[
-                                  target.seconds ? `${target.seconds} sec` : `${target.reps ?? item.targetReps} reps`,
-                                  target.programLoadPct && `${target.programLoadPct}%`, target.mode, target.note,
-                                ].filter(Boolean).join(' · ')}
-                              </div>
-                            ))}
-                          </div>
-                        );
                         const shownItemWeight = formatDisplayWeight(
                           item.targetWeightLb,
                           activeUnit

@@ -7,6 +7,8 @@
 3. Review the added counts. Existing program and workout IDs keep their saved versions. Shared workouts appear once. Only workouts linked to programs and missing movements used by those workouts are added. The package can include new exercises, including their instructions and a compatible V1 setup. User edits and deleted movements are preserved. If a movement is unavailable, check for a deleted exercise or a conflicting name.
 4. Select **Program library** to browse and enroll or **Workouts** to search by title, program, area or difficulty. On the trainer, choose **Browse standalone workouts**. Choosing the next scheduled catalog workout uses the active program’s routine and earns credit on completion, even early. Other selections use a separate archived routine and leave progress unchanged. Neither action enrolls you.
 
+Imported workouts with individual set prescriptions can be viewed from **Saved Routines → View set targets** and started in the companion. The generic routine editor remains available for ordinary routines. The companion refuses incomplete per-set arrays before starting and advertises its per-set playback capability when requesting a session.
+
 The database is supplied separately. You can always use **Create Your Own** without it.
 
 ## Browse the library

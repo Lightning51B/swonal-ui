@@ -1,5 +1,7 @@
 import { it, expect } from 'vitest';
-import { flattenTemplateBlocks } from '../src/client/src/hooks/useSwonalState';
+import { requiresProgramTargets } from '../src/routineCompatibility';
+import type { WorkoutBlock } from '../src/client/src/types';
+import { flattenTemplateBlocks, hasCompleteProgramTargets } from '../src/client/src/hooks/useSwonalState';
 
 it('uses each target once in a superset alongside a legacy item', () => {
   const item = {
@@ -40,4 +42,24 @@ it('uses each target once in a superset alongside a legacy item', () => {
     modifierPct: 25,
     programLoadPct: 100,
   });
+});
+
+it('recognizes native prescriptions while allowing complete and legacy templates to execute', () => {
+  const item = { exerciseId: 'row', sets: 2, targetReps: 10, targetSeconds: 30,
+    mode: 'standard' as const, modifierPct: 0, targetWeightLb: 5, programLoadPct: 70, note: 'Hold' };
+  const blocks: WorkoutBlock[] = [{ blockType: 'STRAIGHT_SET', restSeconds: 60, items: [
+    { ...item, setTargets: [{ seconds: 20, restSeconds: 0 }, { reps: 8, mode: 'eccentric' }] },
+  ] }];
+  expect(requiresProgramTargets(blocks)).toBe(true);
+  expect(hasCompleteProgramTargets(blocks)).toBe(true);
+  expect(flattenTemplateBlocks(blocks)).toMatchObject([
+    { targetSeconds: 20, targetReps: 1, restSeconds: 0, programLoadPct: 70, note: 'Hold' },
+    { targetSeconds: null, targetReps: 8, restSeconds: 60, programLoadPct: 70, mode: 'eccentric', modifierPct: 25 },
+  ]);
+  const incomplete = [{ ...blocks[0], items: [{ ...item, setTargets: [{ reps: 8 }] }] }];
+  expect(requiresProgramTargets(incomplete)).toBe(true);
+  expect(hasCompleteProgramTargets(incomplete)).toBe(false);
+  const legacy = [{ ...blocks[0], items: [{ ...item, targetSeconds: undefined, programLoadPct: undefined, note: undefined }] }];
+  expect(requiresProgramTargets(legacy)).toBe(false);
+  expect(hasCompleteProgramTargets(legacy)).toBe(true);
 });

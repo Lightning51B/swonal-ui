@@ -1,3 +1,4 @@
+import { requiresProgramTargets } from '../../../routineCompatibility';
 import { programWeight } from '../../../programModes';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -184,6 +185,13 @@ const DEFAULT_TELEMETRY: TelemetryFrame = {
     angle: { left: 1, right: 1 },
   },
 };
+
+/** Imported set arrays must describe every set before a browser may start the routine. */
+export function hasCompleteProgramTargets(blocks: WorkoutBlock[]): boolean {
+  return blocks.every(block => block.items.every(item => item.setTargets == null ||
+    (Array.isArray(item.setTargets) && item.setTargets.length === item.sets &&
+      item.setTargets.every(target => target != null && typeof target === 'object' && !Array.isArray(target)))));
+}
 
 export function flattenTemplateBlocks(blocks: WorkoutBlock[]): RoutineStep[] {
   const steps: RoutineStep[] = [];
@@ -2177,6 +2185,10 @@ export function useSwonalState() {
 
   const startWorkoutTemplate = useCallback(
     async (template: Pick<WorkoutTemplate, 'id' | 'name' | 'blocks'> & { userId?: string }): Promise<WorkoutStartOutcome> => {
+      if (requiresProgramTargets(template.blocks) && !hasCompleteProgramTargets(template.blocks)) {
+        showMotorNotice('This workout has incomplete per-set targets. Refresh the program before starting.');
+        return 'failed';
+      }
       const targetUserId = template.userId || activeUser?.id;
       if (!targetUserId) return 'failed';
       // With the socket closed the first step's load can't be asked for (nothing resends it): start nothing
@@ -2208,7 +2220,7 @@ export function useSwonalState() {
       try {
         resp = await fetch('/api/sessions', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Swonal-Program-Targets': '1' },
           body: JSON.stringify({ userId: targetUserId, templateId: template.id }),
         });
         body = await resp.json().catch(() => null);
