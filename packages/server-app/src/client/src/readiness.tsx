@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { MuscleRecoveryMap, type MuscleReadinessResult } from './components/MuscleRecoveryMap';
+import { MuscleRecoveryMap, ReadinessBusyError, type MuscleReadinessResult } from './components/MuscleRecoveryMap';
 import { hexToRgba } from './utils/units';
 import './index.css';
 
@@ -40,11 +40,15 @@ function loadReadiness(signal: AbortSignal): Promise<MuscleReadinessResult> {
     function receive(event: Event) {
       const response = JSON.parse((event as CustomEvent<string>).detail) as {
         id: number;
-        data?: MuscleReadinessResult;
+        data?: MuscleReadinessResult | { retryAfterMs: number };
       };
       if (response.id !== id) return;
       if (!response.data) {
         fail(new Error('Readiness request failed'));
+        return;
+      }
+      if ('retryAfterMs' in response.data) {
+        fail(new ReadinessBusyError(response.data.retryAfterMs));
         return;
       }
       cleanUp();

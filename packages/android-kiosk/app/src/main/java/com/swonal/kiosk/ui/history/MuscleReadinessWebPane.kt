@@ -10,7 +10,7 @@ import com.swonal.kiosk.SwonalApp
 import com.swonal.kiosk.db.history.muscleReadiness
 import com.swonal.kiosk.history.toJson
 import com.swonal.kiosk.model.Units
-import com.swonal.kiosk.server.EmbeddedSwonalServer
+import com.swonal.kiosk.server.ReadinessAssetServer
 import com.swonal.kiosk.theme.SwonalFonts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -58,8 +58,8 @@ internal class MuscleReadinessWebPane(private val host: HistoryHost, private val
             uri.port == endpoint.port && uri.path == endpoint.path && uri.userInfo == null
     }
 
-    private fun isServing(server: EmbeddedSwonalServer, endpoint: Uri): Boolean =
-        app.embeddedServer === server && server.runningWebPort == endpoint.port
+    private fun isServing(server: ReadinessAssetServer, endpoint: Uri): Boolean =
+        server.isAlive && server.listeningPort == endpoint.port
 
     private fun open() {
         status.visibility = View.VISIBLE
@@ -77,13 +77,22 @@ internal class MuscleReadinessWebPane(private val host: HistoryHost, private val
                 return@launch
             }
 
-            val server = app.embeddedServer
-            val port = server?.runningWebPort
-            if (server == null || port == null) {
-                status.text = "The local Swonal web server is unavailable."
+            val assets = app.assets
+            val server = try {
+                withContext(Dispatchers.IO) {
+                    ReadinessAssetServer.getOrStart { path ->
+                        try {
+                            assets.open("web/$path")
+                        } catch (_: IOException) {
+                            null
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                status.text = "The local muscle readiness dashboard is unavailable."
                 return@launch
             }
-            val endpoint = Uri.parse("http://127.0.0.1:$port/readiness.html")
+            val endpoint = Uri.parse("http://127.0.0.1:${server.listeningPort}/readiness.html")
             val runtime = try {
                 ReadinessWebRuntime.getOrCreateRuntime(app, palette.isDark)
             } catch (cancelled: CancellationException) {
@@ -96,7 +105,7 @@ internal class MuscleReadinessWebPane(private val host: HistoryHost, private val
         }
     }
 
-    private fun openSession(runtime: GeckoRuntime, server: EmbeddedSwonalServer, endpoint: Uri) {
+    private fun openSession(runtime: GeckoRuntime, server: ReadinessAssetServer, endpoint: Uri) {
         val session = GeckoSession()
         activeSession = session
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
@@ -119,7 +128,7 @@ internal class MuscleReadinessWebPane(private val host: HistoryHost, private val
                 if (extension != null) web.post {
                     if (activeSession !== session) return@post
                     if (!isServing(server, endpoint)) {
-                        status.text = "The local Swonal web server is unavailable."
+                        status.text = "The local muscle readiness dashboard is unavailable."
                         return@post
                     }
                     session.webExtensionController.setMessageDelegate(
@@ -156,7 +165,7 @@ internal class MuscleReadinessWebPane(private val host: HistoryHost, private val
 
     private fun readinessDelegate(
         session: GeckoSession,
-        server: EmbeddedSwonalServer,
+        server: ReadinessAssetServer,
         endpoint: Uri
     ) = object : WebExtension.MessageDelegate {
         override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any> {
@@ -170,7 +179,7 @@ internal class MuscleReadinessWebPane(private val host: HistoryHost, private val
             }
             val permit = host.repo.readinessReadMutex
             if (!permit.tryLock()) {
-                response.completeExceptionally(IllegalStateException("Muscle readiness is busy"))
+                response.complete("""{"retryAfterMs":1000}""")
                 return response
             }
             host.scope.launch {

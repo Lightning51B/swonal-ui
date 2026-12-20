@@ -112,8 +112,39 @@ function exposure(muscle?: Muscle) {
 const REFRESH_INTERVAL_MS = 60_000;
 const dateLabel = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 
+export class ReadinessBusyError extends Error {
+  constructor(readonly retryAfterMs: number) { super('Muscle readiness is busy'); }
+}
+
+async function loadWithRetry(load: () => Promise<MuscleReadinessResult>, signal: AbortSignal) {
+  for (let attempt = 0; ; attempt++) {
+    if (signal.aborted) throw new DOMException('Readiness request cancelled', 'AbortError');
+    try {
+      return await load();
+    } catch (error) {
+      if (!(error instanceof ReadinessBusyError) || attempt >= 2) throw error;
+      await new Promise<void>(resolve => {
+        const timer = window.setTimeout(done, error.retryAfterMs);
+        function done() {
+          window.clearTimeout(timer);
+          signal.removeEventListener('abort', done);
+          resolve();
+        }
+        signal.addEventListener('abort', done, { once: true });
+        if (signal.aborted) done();
+      });
+    }
+  }
+}
+
 async function fetchReadiness(userId: string, signal: AbortSignal): Promise<MuscleReadinessResult> {
   const response = await fetch(`/api/readiness/${encodeURIComponent(userId)}`, { signal });
+  if (response.status === 503 && response.headers.has('Retry-After')) {
+    const seconds = Number(response.headers.get('Retry-After'));
+    if (Number.isFinite(seconds) && seconds > 0) {
+      throw new ReadinessBusyError(Math.min(seconds, 5) * 1000);
+    }
+  }
   if (!response.ok) throw new Error('Readiness request failed');
   return response.json();
 }
@@ -125,6 +156,7 @@ export function MuscleRecoveryMap({ userId, history, unit, loadReadiness }: Read
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   useEffect(() => {
     const request = new AbortController();
@@ -133,9 +165,10 @@ export function MuscleRecoveryMap({ userId, history, unit, loadReadiness }: Read
       if (loading) return;
       loading = true;
       try {
-        const data = loadReadiness
-          ? await loadReadiness(request.signal)
-          : await fetchReadiness(userId, request.signal);
+        const data = await loadWithRetry(
+          () => loadReadiness ? loadReadiness(request.signal) : fetchReadiness(userId, request.signal),
+          request.signal,
+        );
         if (!request.signal.aborted) {
           setResult(data);
           setError(false);
@@ -213,14 +246,32 @@ export function MuscleRecoveryMap({ userId, history, unit, loadReadiness }: Read
           </div>
           <div className="recovery-content">
             <div className="recovery-figures surface-card">
-              <label className="recovery-muscle-picker">
+              {loadReadiness ? (
+                <div className="recovery-muscle-picker">
+                  <span>Inspect a muscle</span>
+                  <button type="button" className="recovery-picker-trigger" aria-expanded={pickerOpen} aria-label="Inspect a muscle"
+                    onClick={() => setPickerOpen(open => !open)}>
+                    {selectedGroup && thumbnailPaths.has(selectedGroup) ? regionName(selectedGroup) : 'Select a muscle'} ▾
+                  </button>
+                  {pickerOpen && (
+                    <div className="recovery-picker-options" role="group" aria-label="Muscle options">
+                      {anatomicalGroups.map(group => (
+                        <button type="button" key={group} aria-pressed={selectedGroup === group}
+                          onClick={() => { setSelected(group); setPickerOpen(false); }}>
+                          {regionName(group)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : <label className="recovery-muscle-picker">
                 Inspect a muscle
                 <select value={selectedGroup && thumbnailPaths.has(selectedGroup) ? selectedGroup : ''}
                   onChange={event => setSelected(event.target.value)}>
                   <option value="" disabled>Select a muscle</option>
                   {anatomicalGroups.map(group => <option key={group} value={group}>{regionName(group)}</option>)}
                 </select>
-              </label>
+              </label>}
               <p className="recovery-detail" role="status">{selectedGroup && <>
                 {selectedGroup} · {selectedMuscle ? `Last trained ${dateLabel.format(selectedMuscle.lastTrainedMs)}` : 'No mapped load in the last 72 hours'}
                 {!!selectedMuscle?.inferredSets && ' · Includes sets attributed from the workout owner'}
