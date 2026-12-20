@@ -169,7 +169,9 @@ data class StoredTemplateSyncRecord(
      * local value is kept (applyPulledSync), so a round trip through such a peer never drops it.
      * Records built from this database always carry the stored value, never [ARCHIVED_UNKNOWN].
      */
-    val archivedAtMs: Long? = ARCHIVED_UNKNOWN
+    val archivedAtMs: Long? = ARCHIVED_UNKNOWN,
+    /** JSON backups store native prescriptions separately so legacy readers see an empty routine. */
+    val nativeBlocksJson: String? = null
 ) {
     companion object {
         /** "The sender didn't say": the server also reads a negative value as absent. */

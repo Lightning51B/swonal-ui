@@ -4,6 +4,9 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import com.swonal.kiosk.db.currentProgramTemplate
 import com.swonal.kiosk.R
 import com.swonal.kiosk.db.TrainingProgram
 import com.swonal.kiosk.db.calendarDays
@@ -21,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 /** The calendar and the dashboard use the same session-derived dates. */
 internal class ProgramStrip(
@@ -45,7 +49,7 @@ internal class ProgramStrip(
 
     suspend fun observe() {
         val states = repo.uiStateFlow.map { ui ->
-            State(ui.activeUser?.id?.takeUnless { ui.authRequired },
+            State(ui.activeUser?.id?.takeUnless { ui.authRequired || ui.authChecking },
                 ui.sessionState.activeSessionId != null || ui.routineSteps.isNotEmpty(), ui.activeThemeMode, ui.activeAccentHex)
         }.distinctUntilChanged()
         combine(states, repo.setsLoggedFlow, StreakFlame.dayTicks(), refresh) { state, _, _, _ -> state }
@@ -100,7 +104,7 @@ internal class ProgramStrip(
 
     private fun ready(m: Model): Boolean {
         val ui = repo.uiStateFlow.value
-        return current === m && !ui.authRequired && ui.activeUser?.id == m.state.user && !repo.isWeightCurrentlyEngaged()
+        return current === m && !ui.authRequired && !ui.authChecking && ui.activeUser?.id == m.state.user && !repo.isWeightCurrentlyEngaged()
     }
 
     private fun draw(m: Model) {
@@ -127,10 +131,20 @@ internal class ProgramStrip(
             ui.exercises.associate { it.id to it.muscleGroup }, minutes = m.minutes,
             openProgram = { if (ready(m)) open(plan.id, null) },
             startWorkout = {
-                val live = repo.uiStateFlow.value
-                if (ready(m) && live.sessionState.activeSessionId == null && live.routineSteps.isEmpty()) {
-                    val id = plan.nextActiveTemplateId()
-                    live.templates.find { it.id == id && it.userId == plan.userId }?.let(repo::startWorkoutTemplate)
+                val id = plan.nextActiveTemplateId()
+                if (id != null && ready(m)) host.findViewTreeLifecycleOwner()?.lifecycleScope?.launch {
+                    val template = try {
+                        repo.localEngine.db.currentProgramTemplate(plan.userId, plan.id, id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val live = repo.uiStateFlow.value
+                    if (template == null) invalidate()
+                    else if (ready(m) && live.sessionState.activeSessionId == null && live.routineSteps.isEmpty()) {
+                        repo.startWorkoutTemplate(template)
+                    }
                 }
             }
         ) { date -> if (ready(m)) open(plan.id, date) }, LinearLayout.LayoutParams(-1, -2))

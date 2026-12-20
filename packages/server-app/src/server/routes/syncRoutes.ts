@@ -575,7 +575,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
           const editAware = s.revisionMs != null;
           const existing = await tx.workoutSession.findUnique({ where: { id: s.id } });
           const validTemplate = s.templateId
-            ? await tx.workoutTemplate.findUnique({ where: { id: s.templateId }, select: { id: true } })
+            ? await tx.workoutTemplate.findUnique({ where: { id: s.templateId }, select: { id: true, userId: true } })
             : null;
           if (!existing) {
             await tx.workoutSession.create({
@@ -597,6 +597,9 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
             await tx.workoutSession.update({
               where: { id: s.id },
               data: {
+                // A legacy server could previously have stored this session without its native routine.
+                ...(existing.templateId === null && existing.userId === s.userId && validTemplate?.userId === s.userId
+                  ? { templateId: validTemplate.id } : {}),
                 completedAt:
                   existing.completedAt ??
                   (s.completedAt ? toSafeDate(null, s.completedAt) : null),
@@ -854,7 +857,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
     }
   });
 
-  async function buildPullPayload(sinceMs: number, includeParentTombstones: boolean, supportsProgramTargets: boolean) {
+  async function buildPullPayload(sinceMs: number, includeParentTombstones: boolean, supportsProgramTargets: boolean, portableBackup = false) {
     const sinceDate = sinceMs > 0 ? new Date(sinceMs) : null;
     const serverTimeMs = Date.now();
     // Always include parent tombstones on full pulls/restore bundles so foreign-key integrity
@@ -979,18 +982,20 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
       })),
       templates: templates.map((t) => {
         const incompatible = !supportsProgramTargets && requiresProgramTargetsJson(t.blocksJson);
-        // Keep a tombstone for history foreign keys and hide any previously synced copy on old kiosks.
+        // A portable JSON backup can carry native targets without exposing them to older readers.
+        // A legacy sync pull still hides the template with a tombstone for history foreign keys.
         return {
           id: t.id,
           userId: t.userId,
           name: t.name,
           description: t.description,
           blocksJson: incompatible ? '[]' : t.blocksJson,
+          ...(portableBackup && incompatible ? { nativeBlocksJson: t.blocksJson } : {}),
           scheduleDays: parseScheduleDays(t.scheduleDays),
           createdAt: t.createdAt.toISOString(),
           updatedAt: t.updatedAt.toISOString(),
           updatedAtMs: t.updatedAt.getTime(),
-          deletedAtMs: incompatible ? t.updatedAt.getTime() : t.deletedAt ? t.deletedAt.getTime() : null,
+          deletedAtMs: incompatible && !portableBackup ? t.updatedAt.getTime() : t.deletedAt ? t.deletedAt.getTime() : null,
           archivedAtMs: t.archivedAt ? t.archivedAt.getTime() : null,
         };
       }),
@@ -1081,7 +1086,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
 
   const handleRestoreBundle = async (req: import('express').Request, res: { json: (v: unknown) => void }, next: (e: unknown) => void) => {
     try {
-      const bundle = await buildPullPayload(0, true, req.method === 'GET' || req.get('X-Swonal-Program-Targets') === '1');
+      const bundle = await buildPullPayload(0, true, req.get('X-Swonal-Program-Targets') === '1', req.method === 'GET');
       res.json({
         version: 1,
         exportedAt: new Date().toISOString(),

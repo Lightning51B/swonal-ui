@@ -99,13 +99,14 @@ private fun groupedLibraryBlocks(rows: List<LibrarySet>, exercises: Map<String, 
     return blocks
 }
 
-internal suspend fun SwonalDatabase.enrollLibraryProgram(userId: String, sourceId: String, preferred: List<Int> = emptyList()): TrainingProgram =
+internal suspend fun SwonalDatabase.enrollLibraryProgram(userId: String, sourceId: String, preferred: List<Int> = emptyList(), authorized: () -> Boolean = { true }): TrainingProgram =
     withContext(Dispatchers.IO) {
+        requireProgramWrite(authorized)
         require(userId.isNotBlank() && sourceId.isNotBlank() && sourceId.length <= 128)
         val id = libraryPlanId(userId, sourceId)
         listPrograms(userId).firstOrNull { it.state.root == id }?.let {
             return@withContext if (it.state.status == "paused" && it.completed < it.weeks.flatten().size)
-                changeProgram(ProgramChange(userId,it.id,"resume")) else it
+                changeProgram(ProgramChange(userId,it.id,"resume"), authorized) else it
         }
         val source = requireNotNull(programLibrary.list().singleOrNull { it.id == sourceId }) { "Program unavailable." }
         val days = programLibrary.days(sourceId)
@@ -125,6 +126,7 @@ internal suspend fun SwonalDatabase.enrollLibraryProgram(userId: String, sourceI
         plan.validate()
         val iso = IsoTime.formatUtc(now)
         withTx { c ->
+            requireProgramWrite(authorized)
             if (readPrograms(c, userId).none { it.id == id }) {
                 require(listUsersUnlocked(c).any { it.id == userId })
                 for (day in days) {
@@ -136,8 +138,10 @@ internal suspend fun SwonalDatabase.enrollLibraryProgram(userId: String, sourceI
                 }
                 insertProgram(c, plan, true)
             }
+            val enrolled = listProgramsUnlocked(c, userId).single { it.id == id }
+            requireProgramWrite(authorized)
+            enrolled
         }
-        listPrograms(userId).single { it.id == id }
     }
 
 // Upgrade only archived, deterministic library slots whose entire prescription still matches
@@ -172,16 +176,16 @@ internal suspend fun SwonalDatabase.upgradeLibrarySlots(templates: List<com.swon
                 if (old.blocks != grouped.splitTrailingRests() && old.blocks != grouped && old.blocks != legacy && old.blocks != grouped.map { b -> b.copy(items=b.items.map { it.copy(sourceSet=null) }) }) continue
                 withTx { c ->
                     c.prepare("""
-                        UPDATE workout_templates SET blocks_json=?, updated_at=?, updated_at_ms=?, dirty_sync=1
-                        WHERE id=? AND user_id=? AND blocks_json=? AND archived_at_ms IS NOT NULL AND deleted_at_ms IS NULL
+                        UPDATE workout_templates SET blocks_json=?, native_blocks_json=?, updated_at=?, updated_at_ms=?, dirty_sync=1
+                        WHERE id=? AND user_id=? AND COALESCE(native_blocks_json, blocks_json)=? AND archived_at_ms IS NOT NULL AND deleted_at_ms IS NULL
                     """.trimIndent()).useStmt { s ->
                         val now = System.currentTimeMillis()
-                        s.bindText(1, SwonalJson.encodeToString(blocks))
-                        s.bindText(2, IsoTime.formatUtc(now))
-                        s.bindLong(3, now)
-                        s.bindText(4, id)
-                        s.bindText(5, plan.userId)
-                        s.bindText(6, old.blocksJson)
+                        bindTemplateBlocks(s, 1, 2, SwonalJson.encodeToString(blocks))
+                        s.bindText(3, IsoTime.formatUtc(now))
+                        s.bindLong(4, now)
+                        s.bindText(5, id)
+                        s.bindText(6, plan.userId)
+                        s.bindText(7, old.blocksJson)
                         s.step()
                     }
                 }

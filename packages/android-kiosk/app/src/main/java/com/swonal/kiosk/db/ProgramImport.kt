@@ -11,6 +11,7 @@ import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -49,8 +50,8 @@ private fun SQLiteConnection.validatePackage() {
     }
 }
 
-internal suspend fun SwonalDatabase.addProgramMovements(entries: List<CatalogExercise>, dirty: Boolean, animation: (String, String?) -> String? = { _, _ -> null }, validateKeys: Boolean = false, afterCommit: () -> Unit = {}, publish: () -> Unit = {}): Int {
-    if (entries.isEmpty()) {
+internal suspend fun SwonalDatabase.addProgramMovements(entries: List<CatalogExercise>, dirty: Boolean, animation: (String, String?) -> String? = { _, _ -> null }, validateKeys: Boolean = false, afterCommit: () -> Unit = {}, commitId: String? = null, publish: () -> Unit = {}): Int {
+    if (entries.isEmpty() && commitId == null) {
         publish()
         afterCommit()
         return 0
@@ -69,6 +70,7 @@ internal suspend fun SwonalDatabase.addProgramMovements(entries: List<CatalogExe
             }
         }
         publish()
+        if (commitId != null) setSettingUnlocked(c, CATALOG_COMMIT_ID, commitId)
         result.inserted
     }
 }
@@ -138,19 +140,63 @@ internal fun SQLiteConnection.animationKeys() = prepare(ProgramImport.rules.anim
     buildSet { while (s.step()) add(s.getText(0)) }
 }
 
+private const val CATALOG_COMMIT_ID = "program_catalog_import_commit_id"
+
+// The marker is committed in the same database transaction as the catalog's movements.
+// A process restart can therefore distinguish a completed import from an interrupted publication.
+internal suspend fun SwonalDatabase.recoverPendingCatalogImport() {
+    val target = programLibrary.file ?: return
+    val journal = File(target.parentFile, ".catalog-import-recovery")
+    // Retired journals have no live files and may remain if the process died during cleanup.
+    target.parentFile?.listFiles()?.filter { it.name.startsWith(".catalog-import-cleanup-") }?.forEach { retired ->
+        val suffix = retired.name.removePrefix(".catalog-import-cleanup-")
+        if (runCatching { UUID.fromString(suffix).toString() == suffix }.getOrDefault(false)) retired.deleteRecursively()
+    }
+    if (!journal.exists()) return
+    val marker = File(journal, "marker")
+    if (marker.isFile) {
+        val (id, hadCatalog) = marker.readLines()
+        if (getSetting(CATALOG_COMMIT_ID) != id) {
+            if (hadCatalog == "true") {
+                val recovery = File.createTempFile("recover-catalog-", ".db", target.parentFile)
+                try {
+                    File(journal, "previous.db").copyTo(recovery, overwrite = true)
+                    check(recovery.renameTo(target)) { "Could not recover the previous catalog" }
+                } finally {
+                    recovery.delete()
+                }
+            } else {
+                check(!target.exists() || target.delete())
+            }
+            val mediaDir = programLibrary.mediaDir
+            for (entry in journal.listFiles().orEmpty()) {
+                if (!entry.name.startsWith("installed-clip-")) continue
+                val key = entry.name.removePrefix("installed-clip-")
+                check(animationKey.matches(key))
+                val clip = File(requireNotNull(mediaDir), "program-$key.mp4")
+                check(!clip.exists() || clip.delete())
+            }
+        }
+    }
+    // Preserve the journal until recovery is complete, including when interrupted during cleanup.
+    val retired = File(journal.parentFile, ".catalog-import-cleanup-${UUID.randomUUID()}")
+    check(journal.renameTo(retired))
+    retired.deleteRecursively()
+}
+
 internal suspend fun SwonalDatabase.importPrograms(
     input: InputStream, size: Long, expectedSha256: String? = null, unlocked: () -> Boolean = { true }, authorized: suspend () -> Boolean
 ): CatalogResult = withContext(Dispatchers.IO) {
     require(size in 512..ProgramImport.MAX_BYTES)
     val target = requireNotNull(programLibrary.file)
-    val upload = File.createTempFile("catalog-", ".db", target.parentFile)
-    var extracted: File? = null
-    var staged: File? = null
+    recoverPendingCatalogImport()
+    val journal = File(target.parentFile, ".catalog-import-recovery")
+    val importId = UUID.randomUUID().toString()
+    // Keep all staging files inside the journal, including during download and validation.
+    // Without a marker, recovery can discard the entire unpublished staging directory.
+    check(journal.mkdir())
+    val upload = File(journal, "upload.db")
     val clips = mutableMapOf<String, File>()
-    val created = mutableListOf<File>()
-    var published = false
-    var catalogReplaced = false
-    var previousCatalog: File? = null
     try {
         val digest = expectedSha256?.let { java.security.MessageDigest.getInstance("SHA-256") }
         upload.outputStream().use { out ->
@@ -167,18 +213,14 @@ internal suspend fun SwonalDatabase.importPrograms(
         if (digest != null) require(digest.digest().joinToString("") { "%02x".format(it) } == expectedSha256)
         val zipped = upload.inputStream().use { it.read() == 0x50 && it.read() == 0x4b }
         val source = if (zipped) {
-            File.createTempFile("unpacked-", ".db", target.parentFile).also {
-                extracted = it
-                unpackCatalog(upload, it, clips)
-            }
+            File(journal, "unpacked.db").also { unpackCatalog(upload, it, clips) }
         } else upload
         val driver = BundledSQLiteDriver()
         driver.open(source.path).use {
             it.validatePackage()
             if (clips.isNotEmpty()) require(it.animationKeys().containsAll(clips.keys))
         }
-        val dest = File.createTempFile("merged-", ".db", target.parentFile)
-        staged = dest
+        val dest = File(journal, "merged.db")
         if (target.exists()) target.copyTo(dest, overwrite = true)
         val counts = driver.open(dest.path).use { db ->
             db.execSQL("PRAGMA trusted_schema=OFF")
@@ -199,7 +241,12 @@ internal suspend fun SwonalDatabase.importPrograms(
         }
         val entries = ProgramLibrary(dest).movementEntries(programLibrary.definitions)
         require(authorized())
-        // Roll back movement inserts if the kiosk locks or publication fails.
+        // Record every new destination before it can be published. No existing clip is replaced.
+        val hadCatalog = target.exists()
+        if (hadCatalog) target.copyTo(File(journal, "previous.db"))
+        val pendingMarker = File(journal, "marker.tmp")
+        pendingMarker.writeText("$importId\n$hadCatalog\n")
+        check(pendingMarker.renameTo(File(journal, "marker")))
         fun installClip(key: String, protectedUrl: String?): String? {
             val clip = clips[key] ?: return null
             val dir = requireNotNull(programLibrary.mediaDir)
@@ -209,43 +256,24 @@ internal suspend fun SwonalDatabase.importPrograms(
             dir.mkdirs()
             val file = File(dir, "program-$key.mp4")
             if (!file.exists()) {
+                check(File(journal, "installed-clip-$key").createNewFile())
                 check(clip.renameTo(file))
-                created.add(file)
             }
             return "/media/${file.name}"
         }
-        // Keep the previous catalog until the movement transaction has committed. The commit
-        // callback runs under the DB lock, including when the caller is cancelled after COMMIT.
-        if (target.exists()) {
-            previousCatalog = File.createTempFile("previous-catalog-", ".db", target.parentFile)
-            target.copyTo(requireNotNull(previousCatalog), overwrite = true)
-        }
-        val added = addProgramMovements(entries, true, ::installClip, validateKeys = true, afterCommit = { published = true }) {
+        val added = addProgramMovements(entries, true, ::installClip, validateKeys = true, commitId = importId) {
             require(unlocked())
             check(dest.renameTo(target))
-            catalogReplaced = true
         }
         CatalogResult(counts.first, counts.second, added)
     } finally {
-        if (!published) {
-            if (catalogReplaced) {
-                val previous = previousCatalog
-                check(if (previous != null) previous.renameTo(target) else target.delete()) {
-                    "Could not restore the previous catalog"
-                }
-            }
-            created.forEach { it.delete() }
-        }
-        previousCatalog?.delete()
-        clips.values.forEach { it.delete() }
-        upload.delete()
-        extracted?.delete()
-        staged?.delete()
+        withContext(NonCancellable) { recoverPendingCatalogImport() }
     }
 }
 
 // Reuse the exact next slot for progress credit. Other starts have a separate stable identity.
-internal suspend fun SwonalDatabase.standaloneWorkout(userId: String, workoutId: String) = withContext(Dispatchers.IO) {
+internal suspend fun SwonalDatabase.standaloneWorkout(userId: String, workoutId: String, authorized: () -> Boolean = { true }) = withContext(Dispatchers.IO) {
+    requireProgramWrite(authorized)
     val workout = programLibrary.workouts().first { it.id == workoutId }
     for (plan in listPrograms(userId)) {
         val next = plan.nextActiveTemplateId() ?: continue
@@ -260,6 +288,7 @@ internal suspend fun SwonalDatabase.standaloneWorkout(userId: String, workoutId:
     val exercises = listExercises()
     val blocks = libraryBlocks(programLibrary.sets(workout.id, exercises), exercises.associateBy { it.id })
     withTx { c ->
+        requireProgramWrite(authorized)
         liveTemplateUnlocked(c, id)?.let {
             require(it.userId == userId)
             return@withTx it
@@ -269,6 +298,7 @@ internal suspend fun SwonalDatabase.standaloneWorkout(userId: String, workoutId:
         val now = System.currentTimeMillis()
         insertTemplateUnlocked(c, id, userId, workout.title.take(120), workout.programs.take(2000),
             SwonalJson.encodeToString(blocks), "[]", now, com.swonal.kiosk.util.IsoTime.formatUtc(now), archived = true)
+        requireProgramWrite(authorized)
         requireNotNull(liveTemplateUnlocked(c, id))
     }
 }

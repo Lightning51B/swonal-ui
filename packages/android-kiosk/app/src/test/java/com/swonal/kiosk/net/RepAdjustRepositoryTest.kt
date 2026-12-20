@@ -313,6 +313,39 @@ class RepAdjustRepositoryTest {
     }
 
     @Test
+    fun `intervalExpiryRetriesWhenWeightReengagesBeforeSave`() = withRepo {
+        startRoutine(targetReps = 1, duration = 1)
+        fun frame(on: Boolean, count: Int) {
+            daemonSends("""{"type":"telemetry","weight_enabled":$on,"rep_count":$count,"accessory":"HANDLES"}""")
+        }
+        frame(false, 0)
+        delay(100)
+        frame(true, 0)
+        delay(100)
+        repeat(16) { frame(true, 3); delay(100) }
+        val guardRejected = AtomicBoolean(false)
+        repo.beforeConfirmedCountSaveForTest = {
+            repo.beforeConfirmedCountSaveForTest = null
+            withTimeout(5000) {
+                while (!repo.isWeightCurrentlyEngaged()) { frame(true, 3); delay(50) }
+            }
+            guardRejected.set(true)
+        }
+        withTimeout(5000) {
+            while (!guardRejected.get()) { frame(false, 0); delay(100) }
+        }
+        repeat(5) { frame(true, 3); delay(100) }
+        assertTrue(loggedReps().isEmpty())
+        withTimeout(5000) {
+            while (loggedReps().isEmpty()) { frame(false, 0); delay(100) }
+        }
+        assertEquals(listOf(3), loggedReps())
+        withTimeout(5000) { while (repo.uiStateFlow.value.currentStepIdx != 1) delay(20) }
+        delay(300)
+        assertEquals(listOf(3), loggedReps())
+    }
+
+    @Test
     fun `taps that reach the target let the weight-off auto-log run with the corrected count`() = withRepo {
         startRoutine(targetReps = 5)
         lift(listOf(1, 2, 3)) // the board missed two reps

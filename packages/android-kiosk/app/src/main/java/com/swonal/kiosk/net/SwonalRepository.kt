@@ -575,7 +575,7 @@ class SwonalRepository(
     var syncNowHandler: (suspend () -> Result<Unit>)? = null
 
     @Volatile
-    var restoreFromServerHandler: (suspend () -> Result<Unit>)? = null
+    var restoreFromServerHandler: (suspend () -> Result<com.swonal.kiosk.sync.ServerRestoreResult>)? = null
 
     suspend fun triggerSyncNow(): Result<Unit> {
         val handler = syncNowHandler
@@ -583,7 +583,7 @@ class SwonalRepository(
         return handler()
     }
 
-    suspend fun restoreFromSyncServer(): Result<Unit> {
+    suspend fun restoreFromSyncServer(): Result<com.swonal.kiosk.sync.ServerRestoreResult> {
         val handler = restoreFromServerHandler
             ?: return Result.failure(IllegalStateException("Configure Home/Cloud Server Sync URL first"))
         return handler()
@@ -988,8 +988,15 @@ class SwonalRepository(
         _uiStateFlow.value.activeExercise?.id?.let { refreshOverload(uid, it) }
     }
 
-    internal suspend fun programShelf(user: String, edit: ShelfEdit? = null) =
-        localEngine.db.shelf(user, edit) { prefs.legacyShelf(user) }.also {
+    internal fun canEditProgramForActiveLifter(userId: String): Boolean {
+        val state = uiStateFlow.value
+        return !state.authRequired && !state.authChecking && state.activeUser?.id == userId && !isWeightCurrentlyEngaged()
+    }
+
+    internal suspend fun programShelf(user: String, edit: ShelfEdit? = null, authorized: () -> Boolean = {
+        val state = uiStateFlow.value
+        !state.authRequired && !state.authChecking
+    }) = localEngine.db.shelf(user, edit, authorized) { prefs.legacyShelf(user) }.also {
             if (edit != null) notifyDirtySync()
         }
 
@@ -998,9 +1005,12 @@ class SwonalRepository(
         scope.launch {
             previous?.join()
             val state = uiStateFlow.value
-            if (!state.authRequired && state.activeUser?.id == user) {
+            if (!state.authRequired && !state.authChecking && state.activeUser?.id == user) {
                 try {
-                    programShelf(user, edit)
+                    programShelf(user, edit) {
+                        val live = uiStateFlow.value
+                        !live.authRequired && !live.authChecking && live.activeUser?.id == user
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -1080,7 +1090,7 @@ class SwonalRepository(
             refreshAppState()
             syncMotorAccessoryAfterHydration()
         },
-        catalogUnlocked = { !_uiStateFlow.value.authRequired },
+        catalogUnlocked = { _uiStateFlow.value.let { !it.authRequired && !it.authChecking } },
         onWorkoutQueued = { payload -> deliverSyncedQueuedWorkout(payload) }
     )
 
@@ -2351,8 +2361,8 @@ class SwonalRepository(
                     activeExerciseId = it.activeExerciseId
                         ?: state.sessionState.activeExerciseId
                         ?: state.exercises.firstOrNull()?.id,
-                    pendingSyncCount = dirty,
-                    authRequired = false
+                    // Data refreshes (including background sync) do not authorize an unlock.
+                    pendingSyncCount = dirty
                 )
             }
             // A refresh follows sync pulls, restores and imports, which can bring in sets.
@@ -4135,15 +4145,15 @@ class SwonalRepository(
                 !current.authChecking && current.safetyEvent == null && isTapStillOpen(tap)
         }
         fun ready(): Boolean = sameOpenSet() && !isWeightCurrentlyEngaged() && workoutScreenMayChange()
+        fun retryUncommitted(): Unit = synchronized(this@SwonalRepository) {
+            if (intervalDeadline == -1L && intervalOwner === expiredOwner && sameOpenSet()) {
+                intervalDeadline = expiredDeadline
+            }
+        }
         scope.launch {
-            logCompletedSetInternal(if(body) 1 else null, guard={ _,_->ready() },
-                stillValidAtSave=::ready,askIfNoneCounted=false, onBusy = {
-                    synchronized(this@SwonalRepository) {
-                        if (intervalDeadline == -1L && intervalOwner === expiredOwner && sameOpenSet()) {
-                            intervalDeadline = expiredDeadline
-                        }
-                    }
-                })
+            logCompletedSetInternal(if (body) 1 else null, guard = { _, _ -> ready() },
+                stillValidAtSave = ::ready, askIfNoneCounted = false,
+                onBusy = ::retryUncommitted, onUncommitted = ::retryUncommitted)
         }
     }
 
@@ -10500,6 +10510,10 @@ class SwonalRepository(
         queued: QueuedWorkoutPayload? = null,
         resumeId: String? = null
     ) {
+        if (!Units.validProgramTargets(blocks)) {
+            _effectsFlow.tryEmit(KioskEffect.ShowMessage("Routine has invalid program targets"))
+            return
+        }
         val steps = Units.flattenTemplateBlocks(blocks)
         if (steps.isEmpty()) {
             _effectsFlow.tryEmit(KioskEffect.ShowMessage("Routine has no exercise steps"))
@@ -11179,6 +11193,7 @@ class SwonalRepository(
         stillValidAtSave: (() -> Boolean)? = null,
         waitIfBusy: Boolean = false,
         onBusy: (() -> Unit)? = null,
+        onUncommitted: (() -> Unit)? = null,
         tellIfAwaitingAdvance: Boolean = false,
         askIfNoneCounted: Boolean = true,
         rearmIfNoneCounted: Boolean = false,
@@ -11978,6 +11993,7 @@ class SwonalRepository(
             // Not counted yet (the workout finished, or an error): counted now, with whatever shows.
             synchronized(telemetryLock) { countCommitted() }
             logSetMutex.unlock()
+            if (!committed) onUncommitted?.invoke()
             // Off the hot path: its own coroutine, after the set's follow-up work and the unlock.
             awardSet?.let { awardCelebrations.afterSetLogged(it) }
         }

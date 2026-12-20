@@ -87,9 +87,33 @@ internal fun ensureProgramTables(c: SQLiteConnection) {
     c.execSQL("CREATE INDEX IF NOT EXISTS idx_program_days_template ON training_program_days(template_id)")
 }
 
+internal class ProgramWriteDenied : IllegalStateException("Kiosk is locked or the active lifter changed")
+
+internal fun requireProgramWrite(authorized: () -> Boolean) {
+    if (!authorized()) throw ProgramWriteDenied()
+}
+
+// Plan records and run overrides may arrive through sync or a JSON restore, bypassing the UI.
+// Soft-deleted templates still belong to their original owner and can retain historical progress.
+internal fun requireProgramTemplateOwners(c: SQLiteConnection, plan: TrainingProgram, run: ProgramRun = plan.state) {
+    val ids = (plan.weeks.flatten() + run.overrides.values + run.extraTemplates.values).toSet()
+    c.prepare("SELECT user_id FROM workout_templates WHERE id=?").useStmt { stmt ->
+        for (id in ids) {
+            stmt.bindText(1, id)
+            require(stmt.step() && stmt.getText(0) == plan.userId) { "Program workouts must belong to its lifter." }
+            stmt.reset()
+        }
+    }
+}
+
 internal fun insertProgram(c: SQLiteConnection, plan: TrainingProgram, dirty: Boolean) {
     plan.validate()
     require(UUID.fromString(plan.id).toString() == plan.id && plan.createdAtMs > 0)
+    requireProgramTemplateOwners(c, plan)
+    c.prepare("SELECT user_id FROM training_programs WHERE id=?").useStmt { stmt ->
+        stmt.bindText(1, plan.id)
+        require(!stmt.step() || stmt.getText(0) == plan.userId) { "Program owner does not match." }
+    }
     c.prepare("""
         INSERT INTO training_programs(id,user_id,name,description,level,created_at_ms,dirty_sync,cadence)
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING id
@@ -151,7 +175,8 @@ internal fun readPrograms(c: SQLiteConnection, userId: String? = null, dirtyOnly
     return plans
 }
 
-suspend fun SwonalDatabase.createProgram(input: TrainingProgram): TrainingProgram = withTx { c ->
+suspend fun SwonalDatabase.createProgram(input: TrainingProgram, authorized: () -> Boolean = { true }): TrainingProgram = withTx { c ->
+    requireProgramWrite(authorized)
     val id = UUID.randomUUID().toString()
     val now = System.currentTimeMillis()
     val plan = input.copy(id=id,createdAtMs=now,run=ProgramRun(id,now,weekdays=input.weekdays),
@@ -161,11 +186,22 @@ suspend fun SwonalDatabase.createProgram(input: TrainingProgram): TrainingProgra
     val ids = listTemplatesUnlocked(c, plan.userId).map { it.id }.toSet()
     require(plan.weeks.flatten().all { it in ids }) { "Choose saved workouts belonging to this lifter." }
     insertProgram(c, plan, true)
+    requireProgramWrite(authorized)
     plan
 }
 
 suspend fun SwonalDatabase.listPrograms(userId: String): List<TrainingProgram> = withDb { c ->
     listProgramsUnlocked(c, userId)
+}
+
+/** Resolve the action shown by a program card against current progress and template ownership. */
+internal suspend fun SwonalDatabase.currentProgramTemplate(
+    userId: String, programId: String, expectedTemplateId: String
+): com.swonal.kiosk.model.WorkoutTemplate? = withDb { c ->
+    if (!liveUserExistsUnlocked(c, userId)) return@withDb null
+    val plan = listProgramsUnlocked(c, userId).find { it.id == programId } ?: return@withDb null
+    if (plan.nextActiveTemplateId() != expectedTemplateId) return@withDb null
+    liveTemplateUnlocked(c, expectedTemplateId)?.takeIf { it.userId == userId }
 }
 
 internal fun listProgramsUnlocked(c: SQLiteConnection, userId: String): List<TrainingProgram> {

@@ -36,6 +36,7 @@ import com.swonal.kiosk.db.LibraryProgram
 import com.swonal.kiosk.db.standaloneWorkout
 import com.swonal.kiosk.db.TrainingProgram
 import com.swonal.kiosk.db.createProgram
+import com.swonal.kiosk.db.currentProgramTemplate
 import com.swonal.kiosk.db.enrollLibraryProgram
 import com.swonal.kiosk.db.libraryPlanId
 import com.swonal.kiosk.db.history.strengthReportFor
@@ -288,7 +289,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     private fun canRecover(userId: String): Boolean {
         val state = repo.uiStateFlow.value
-        return state.activeUser?.id == userId && !state.authRequired &&
+        return state.activeUser?.id == userId && !state.authRequired && !state.authChecking &&
             !state.sessionState.partnerModeEnabled && state.sessionState.activeSessionId == null &&
             state.routineSteps.isEmpty() && repo.workoutScreenMayChange()
     }
@@ -411,15 +412,19 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val request=ProgramChange(plan.userId,plan.id,"",run.revision)
         fun change(action: String, fields:ProgramChange=request) {
             val live=repo.uiStateFlow.value
-            if (pending || live.authRequired || live.activeUser?.id!=plan.userId || repo.isWeightCurrentlyEngaged()) return
+            if (pending || live.authRequired || live.authChecking || live.activeUser?.id!=plan.userId || repo.isWeightCurrentlyEngaged()) return
             pending=true
             val r=repo
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    r.localEngine.db.changeProgram(fields.copy(action=action))
-                    r.notifyDirtySync()
-                    r.refreshAppState()
-                    r.emitLocalBroadcast("templates_updated")
+                    withContext(NonCancellable) {
+                        r.localEngine.db.changeProgram(fields.copy(action=action)) {
+                            r.canEditProgramForActiveLifter(plan.userId)
+                        }
+                        r.notifyDirtySync()
+                        r.refreshAppState()
+                        r.emitLocalBroadcast("templates_updated")
+                    }
                     if (isAdded && isAttachedToWindow) renderContent()
                 } catch(e:CancellationException){throw e}
                 catch(_:Exception){
@@ -508,7 +513,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val user = r.uiStateFlow.value.activeUser ?: return
         val host = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         contentContainer.addView(host)
-        val templates = r.uiStateFlow.value.templates.filter { it.userId == user.id }.associateBy { it.id }
         host.addView(makeSectionLabel("Loading programs…"))
         viewLifecycleOwner.lifecycleScope.launch {
             val plans = try {
@@ -528,10 +532,22 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 r.localEngine.db.muscleReadiness(user.id,System.currentTimeMillis()).muscles
                     .filter { it.recentExposure>=3 }.sortedByDescending { it.recentExposure }.map { it.group }
             } catch(e:CancellationException) { throw e } catch(_:Exception) { emptyList() }
-            scores = if (plans.any { it.completed>0 }) r.localEngine.db.strengthReportFor(user.id)?.history.orEmpty() else emptyList()
+            scores = try {
+                if (plans.any { it.completed > 0 }) r.localEngine.db.strengthReportFor(user.id)?.history.orEmpty() else emptyList()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
             if(!isAdded || host.parent==null || r.uiStateFlow.value.activeUser?.id!=user.id) return@launch
             val activePlan=plans.firstOrNull { it.state.status=="active" }
-            val resumeId=activePlan?.let { r.localEngine.db.interruptedSession(it) }
+            val resumeId = try {
+                activePlan?.let { r.localEngine.db.interruptedSession(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if(!isAdded || host.parent==null || r.uiStateFlow.value.activeUser?.id!=user.id) return@launch
             shelfSave?.join()
             val shelf = try {
@@ -556,36 +572,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             enrollmentHistory=plans
             val focus = plans.find { it.id == arguments?.getString("planId") }
             if (showingDay && focus != null) {
-                val date = requireArguments().getLong("date")
-                val label = java.text.SimpleDateFormat("EEEE, MMM d", java.util.Locale.getDefault()).apply {
-                    timeZone = java.util.TimeZone.getTimeZone("UTC")
-                }.format(java.util.Date(date * DAY_MS))
-                host.programRow(makePillButton("View program") { showingDay = false; renderContent() })
-                host.addView(makeCardHeading(label, focus.name))
-                val names = r.uiStateFlow.value.exercises.associate { it.id to it.name }
-                for ((i,extraDate) in focus.state.extras) if (extraDate==date) {
-                    val tpl=templates[focus.state.extraTemplates[i]] ?: continue
-                    host.programRow(makePillButton("Standalone · ${tpl.name}") {
-                        if (!r.uiStateFlow.value.authRequired && r.uiStateFlow.value.activeUser?.id==user.id && !r.isWeightCurrentlyEngaged()) {
-                            r.startWorkoutTemplate(tpl)
-                            dismiss()
-                        }
-                    })
-                }
-                val ids = focus.weeks.flatten()
-                focus.calendarDays(localDay(System.currentTimeMillis())).forEachIndexed { index, slot ->
-                    if (slot == date) {
-                        val done = focus.history.getOrNull(index)
-                        val template = templates[ids[index]]
-                        val steps = done?.exercises ?: Units.flattenTemplateBlocks(template?.blocks.orEmpty()).map { item ->
-                                val target = item.targetSeconds?.let { "$it sec" } ?: "${item.targetReps} reps"
-                                listOfNotNull(item.sourceSet, item.note, names[item.exerciseId] ?: "Unavailable",target,
-                                    item.accessory ?: r.uiStateFlow.value.exercises.find { it.id==item.exerciseId }?.accessory,item.mode).joinToString(" · ")
-                            }
-                        host.addView(makeCardHeading(if (done == null) "Workout ${index + 1}" else if(done.skipped) "Skipped" else "✓ Completed", template?.name))
-                        steps.forEachIndexed { i, step -> host.addView(makeSectionLabel("${i + 1}. $step")) }
-                    }
-                }
+                val templates = r.uiStateFlow.value.templates.filter { it.userId == user.id }.associateBy { it.id }
+                renderProgramDay(host, focus, requireArguments().getLong("date"), templates)
                 return@launch
             }
             val library = try {
@@ -614,63 +602,124 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     }
                 })
             }
-            for (plan in plans.sortedByDescending { if(it.id==focus?.id) 3 else if(it.state.status=="active") 2 else if(it.state.favorite) 1 else 0 }) {
-                val card = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+            val templates = r.uiStateFlow.value.templates.filter { it.userId == user.id }.associateBy { it.id }
+            val selected = focus ?: plans.firstOrNull { it.nextActiveTemplateId() != null } ?: plans.firstOrNull()
+            for (plan in plans.sortedByDescending { if (it.id == focus?.id) 3 else if (it.state.status == "active") 2 else if (it.state.favorite) 1 else 0 }) {
+                val card = programCard(plan, plans, templates, plan == selected, resumeId.takeIf { plan.id == activePlan?.id })
                 cards.add(plan to card)
                 host.addView(card)
-                val days = plan.weeks.flatten()
-                val details = LinearLayout(requireContext()).apply {
-                    orientation = LinearLayout.VERTICAL
-                    visibility = View.GONE
-                }
-                card.programRow(makePillButton("${plan.name}\n${plan.level} · ${plan.weeks.size} wk · ${plan.history.count { !it.skipped }}/${days.size} complete · ${if(plan.completed==days.size) "Finished" else plan.state.status}") {
-                    details.visibility = if (details.visibility == View.GONE) View.VISIBLE else View.GONE
-                })
-                card.addView(details)
-                if (plan == (focus ?: plans.firstOrNull { it.state.status=="active" && it.completed < it.weeks.sumOf { w -> w.size } } ?: plans.first())) {
-                    details.visibility = View.VISIBLE
-                }
-                details.programRow(programCalendar(plan, templates))
-                details.runControls(plan,plans,templates)
-                val next = templates[days.getOrNull(plan.completed)]
-                if (next != null && plan.state.status=="active") {
-                    if (resumeId != null && plan.id == activePlan?.id) {
-                        val button = makeAccentButton("Resume interrupted workout") {
-                            if (canRecover(user.id)) {
-                                r.startWorkoutTemplate(next, resumeId)
-                                dismiss()
-                            }
-                        }.apply {
-                            isEnabled = canRecover(user.id)
-                            alpha = if (isEnabled) 1f else 0.5f
-                        }
-                        recoveryAction = user.id to button
-                        details.programRow(button)
-                    }
-                    details.programRow(makeAccentButton("Start next · ${next.name}") {
-                        val state = r.uiStateFlow.value
-                        if (state.authRequired || state.activeUser?.id != user.id || r.isWeightCurrentlyEngaged()) return@makeAccentButton
-                        val current = state.templates.firstOrNull { it.id == next.id && it.userId == user.id }
-                            ?: return@makeAccentButton renderContent()
+            }
+        }
+    }
+
+    private fun renderProgramDay(host: LinearLayout, focus: TrainingProgram, date: Long, templates: Map<String, WorkoutTemplate>) {
+        val r = repo
+        val label = java.text.SimpleDateFormat("EEEE, MMM d", java.util.Locale.getDefault()).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date(date * DAY_MS))
+        host.programRow(makePillButton("View program") { showingDay = false; renderContent() })
+        host.addView(makeCardHeading(label, focus.name))
+        val exercises = r.uiStateFlow.value.exercises.associateBy { it.id }
+        for ((i,extraDate) in focus.state.extras) if (extraDate==date) {
+            val tpl=templates[focus.state.extraTemplates[i]] ?: continue
+            host.programRow(makePillButton("Standalone · ${tpl.name}") {
+                if (r.canEditProgramForActiveLifter(focus.userId)) {
+                    val current = r.uiStateFlow.value.templates.firstOrNull { it.id == tpl.id && it.userId == focus.userId }
+                    if (current == null) renderContent()
+                    else {
                         r.startWorkoutTemplate(current)
                         dismiss()
-                    })
-                } else details.addView(makeSectionLabel(if (plan.completed == days.size) "Program complete" else plan.state.status))
-                if (plan.description.isNotEmpty()) details.addView(makeCardHeading("About", plan.description))
-                var day = 0
-                plan.weeks.forEachIndexed { i, week ->
-                    val lines = week.mapIndexed { j, id ->
-                        val status = when {
-                            plan.history.getOrNull(day)?.skipped==true -> " · Skipped"
-                            day < plan.completed -> " ✓"
-                            day == plan.completed -> " · Next"
-                            else -> ""
-                        }
-                        day++
-                        "D${j + 1}   ${templates[id]?.name ?: "Unavailable"}$status"
                     }
-                    details.addView(makeCardHeading("Week ${i + 1}", lines.joinToString("\n")))
                 }
+            })
+        }
+        val ids = focus.weeks.flatten()
+        focus.calendarDays(localDay(System.currentTimeMillis())).forEachIndexed { index, slot ->
+            if (slot == date) {
+                val done = focus.history.getOrNull(index)
+                val template = templates[ids[index]]
+                val steps = done?.exercises ?: Units.flattenTemplateBlocks(template?.blocks.orEmpty()).map { item ->
+                    val exercise = exercises[item.exerciseId]
+                    listOfNotNull(item.sourceSet, item.note, exercise?.name ?: "Unavailable", item.targetLabel(),
+                        item.accessory ?: exercise?.accessory, item.mode).joinToString(" · ")
+                }
+                host.addView(makeCardHeading(if (done == null) "Workout ${index + 1}" else if(done.skipped) "Skipped" else "✓ Completed", template?.name))
+                steps.forEachIndexed { i, step -> host.addView(makeSectionLabel("${i + 1}. $step")) }
+            }
+        }
+    }
+
+    private fun programCard(plan: TrainingProgram, plans: List<TrainingProgram>, templates: Map<String, WorkoutTemplate>,
+                            expanded: Boolean, resumeId: String?): LinearLayout {
+        val card = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val days = plan.weeks.flatten()
+        val details = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        card.programRow(makePillButton("${plan.name}\n${plan.level} · ${plan.weeks.size} wk · ${plan.history.count { !it.skipped }}/${days.size} complete · ${if(plan.completed==days.size) "Finished" else plan.state.status}") {
+            details.visibility = if (details.visibility == View.GONE) View.VISIBLE else View.GONE
+        })
+        card.addView(details)
+        if (expanded) {
+            details.visibility = View.VISIBLE
+        }
+        details.programRow(programCalendar(plan, templates))
+        details.runControls(plan,plans,templates)
+        val next = templates[days.getOrNull(plan.completed)]
+        if (next != null && plan.state.status=="active") {
+            if (resumeId != null) {
+                val button = makeAccentButton("Resume interrupted workout") {
+                    if (canRecover(plan.userId)) startCurrentProgramWorkout(plan, next.id, resumeId)
+                }.apply {
+                    isEnabled = canRecover(plan.userId)
+                    alpha = if (isEnabled) 1f else 0.5f
+                }
+                recoveryAction = plan.userId to button
+                details.programRow(button)
+            }
+            details.programRow(makeAccentButton("Start next · ${next.name}") {
+                startCurrentProgramWorkout(plan, next.id)
+            })
+        } else details.addView(makeSectionLabel(if (plan.completed == days.size) "Program complete" else plan.state.status))
+        if (plan.description.isNotEmpty()) details.addView(makeCardHeading("About", plan.description))
+        var day = 0
+        plan.weeks.forEachIndexed { i, week ->
+            val lines = week.mapIndexed { j, id ->
+                val status = when {
+                    plan.history.getOrNull(day)?.skipped==true -> " · Skipped"
+                    day < plan.completed -> " ✓"
+                    day == plan.completed -> " · Next"
+                    else -> ""
+                }
+                day++
+                "D${j + 1}   ${templates[id]?.name ?: "Unavailable"}$status"
+            }
+            details.addView(makeCardHeading("Week ${i + 1}", lines.joinToString("\n")))
+        }
+        return card
+    }
+
+    private fun startCurrentProgramWorkout(plan: TrainingProgram, expectedId: String, resumeId: String? = null) {
+        val r = repo
+        fun ready(): Boolean {
+            return isAdded && r.canEditProgramForActiveLifter(plan.userId) &&
+                (resumeId == null || canRecover(plan.userId))
+        }
+        if (!ready()) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val template = try {
+                r.localEngine.db.currentProgramTemplate(plan.userId, plan.id, expectedId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+            if (template == null) renderContent()
+            else {
+                r.startWorkoutTemplate(template, resumeId)
+                dismiss()
             }
         }
     }
@@ -758,7 +807,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val results = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         host.addView(results)
         fun ready() = isAdded && results.isAttachedToWindow && repo.uiStateFlow.value.activeUser?.id == userId &&
-            !repo.uiStateFlow.value.authRequired && !repo.isWeightCurrentlyEngaged()
+            !repo.uiStateFlow.value.authRequired && !repo.uiStateFlow.value.authChecking && !repo.isWeightCurrentlyEngaged()
         viewLifecycleOwner.lifecycleScope.launch {
             val workouts = try {
                 repo.localEngine.db.programLibrary.workouts()
@@ -791,8 +840,17 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                             starting = true
                             viewLifecycleOwner.lifecycleScope.launch {
                                 try {
-                                    val tpl = repo.localEngine.db.standaloneWorkout(userId, workout.id)
-                                    repo.notifyDirtySync()
+                                    val r = repo
+                                    val tpl = withContext(NonCancellable) {
+                                        check(ready())
+                                        val saved = r.localEngine.db.standaloneWorkout(userId, workout.id) {
+                                            r.canEditProgramForActiveLifter(userId)
+                                        }
+                                        r.notifyDirtySync()
+                                        r.refreshAppState()
+                                        r.emitLocalBroadcast("templates_updated")
+                                        saved
+                                    }
                                     if (ready() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                                         repo.startWorkoutTemplate(tpl)
                                         dismiss()
@@ -840,7 +898,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         dialog?.window?.setLayout(-1, -1)
         catalog.requestFocus()
         fun ready() = isAdded && catalog.isAttachedToWindow && repo.uiStateFlow.value.activeUser?.id == user &&
-            !repo.uiStateFlow.value.authRequired && !repo.isWeightCurrentlyEngaged()
+            !repo.uiStateFlow.value.authRequired && !repo.uiStateFlow.value.authChecking && !repo.isWeightCurrentlyEngaged()
         val header = LinearLayout(requireContext()).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(makePillButton("← My programs") { if (ready()) renderContent() }, LinearLayout.LayoutParams(-2, dp(50)))
         header.addView(TextView(requireContext()).apply {
@@ -1230,7 +1288,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     val r = repo
                     fun ready(): Boolean {
                         val ui = r.uiStateFlow.value
-                        return isAdded && start.isAttachedToWindow && !ui.authRequired &&
+                        return isAdded && start.isAttachedToWindow && !ui.authRequired && !ui.authChecking &&
                             ui.activeUser?.id == userId && !r.isWeightCurrentlyEngaged()
                     }
                     if (!ready()) return@setOnClickListener
@@ -1238,16 +1296,23 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     start.text = "Preparing workouts…"
                     viewLifecycleOwner.lifecycleScope.launch {
                         try {
-                            val enrolled = r.localEngine.db.enrollLibraryProgram(userId, plan.id, preferred.sorted())
-                            r.notifyDirtySync()
-                            r.refreshAppState()
-                            r.emitLocalBroadcast("templates_updated")
+                            val enrolled = withContext(NonCancellable) {
+                                check(ready())
+                                val saved = r.localEngine.db.enrollLibraryProgram(userId, plan.id, preferred.sorted()) {
+                                    r.canEditProgramForActiveLifter(userId)
+                                }
+                                r.notifyDirtySync()
+                                r.refreshAppState()
+                                r.emitLocalBroadcast("templates_updated")
+                                saved
+                            }
                             if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
                             val today=localDay(System.currentTimeMillis())
                             if(preferred.isNotEmpty() && enrolled.calendarDays(today).getOrNull(enrolled.completed)?.let { it>today }==true)
                                 return@launch renderContent()
                             val nextId = enrolled.nextActiveTemplateId() ?: return@launch renderContent()
-                            val next = r.uiStateFlow.value.templates.firstOrNull { it.id == nextId && it.userId == userId }
+                            val next = r.localEngine.db.currentProgramTemplate(userId, enrolled.id, nextId)
+                            if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
                             if (next == null) return@launch renderContent()
                             r.startWorkoutTemplate(next)
                             dismiss()
@@ -1433,7 +1498,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         host.addView(controls)
         renderSchedule()
         save.setOnClickListener {
-            if (r.uiStateFlow.value.authRequired || r.uiStateFlow.value.activeUser?.id != userId || r.isWeightCurrentlyEngaged()) return@setOnClickListener
+            if (r.uiStateFlow.value.authRequired || r.uiStateFlow.value.authChecking || r.uiStateFlow.value.activeUser?.id != userId || r.isWeightCurrentlyEngaged()) return@setOnClickListener
             val plan = TrainingProgram(userId, name.text.toString().trim(), weeks.map { it.toList() },
                 description.text.toString().trim(), levels[level],weekdays=preferred.sorted())
             if (runCatching { plan.validate() }.isFailure) {
@@ -1444,8 +1509,12 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     withContext(NonCancellable) {
-                        r.localEngine.db.createProgram(plan)
+                        r.localEngine.db.createProgram(plan) {
+                            r.canEditProgramForActiveLifter(userId)
+                        }
                         r.notifyDirtySync()
+                        r.refreshAppState()
+                        r.emitLocalBroadcast("templates_updated")
                     }
                     if (isAdded && save.parent != null) renderContent()
                 } catch (e: CancellationException) {

@@ -306,7 +306,28 @@ object Units {
         return round(raw * 10.0) / 10.0
     }
 
+    /** Invalid native prescriptions must fail closed instead of running item-level defaults. */
+    internal fun validProgramTargets(blocks: List<WorkoutBlock>): Boolean = blocks.all { block ->
+        block.items.all itemValid@{ item ->
+            val targets = item.setTargets
+            val native = targets != null || item.targetSeconds != null || item.programLoadPct != null
+            if (!native) return@itemValid true
+            item.sets in 1..100 && item.targetReps in 1..500 &&
+                item.targetSeconds?.let { it in 1..3600 } != false &&
+                validProgramLoad(item.programLoadPct) &&
+                (targets == null || (targets.size == item.sets && targets.all { target ->
+                    target.reps?.let { it in 1..500 } != false &&
+                        target.seconds?.let { it in 1..3600 } != false &&
+                        target.restSeconds?.let { it >= 0 } != false &&
+                        validProgramLoad(target.programLoadPct)
+                }))
+        }
+    }
+
+    private fun validProgramLoad(pct: Double?) = pct == null || pct.isFinite() && pct in 1.0..100.0
+
     fun flattenTemplateBlocks(blocks: List<WorkoutBlock>): List<RoutineStep> {
+        if (!validProgramTargets(blocks)) return emptyList()
         val result = mutableListOf<RoutineStep>()
         blocks.forEachIndexed { bIdx, block ->
             fun append(iIdx: Int, item: WorkoutBlockItem, s: Int) {

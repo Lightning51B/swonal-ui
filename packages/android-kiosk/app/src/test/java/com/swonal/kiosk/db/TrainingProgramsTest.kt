@@ -15,6 +15,151 @@ import org.junit.jupiter.api.Test
 
 class TrainingProgramsTest {
     @Test
+    fun nativeTemplatesAreInertForLegacyDatabaseReadersAndSurviveRoundTrips() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("native-template").toFile()
+        val path = File(root, "personal.db").path
+        val db = SwonalDatabase(path)
+        try {
+            val user = db.createUser("Lifter")
+            val exercise = db.createExercise("Press", "Chest")
+            val blocks = listOf(com.swonal.kiosk.model.WorkoutBlock(items = listOf(
+                com.swonal.kiosk.model.WorkoutBlockItem(exercise.id, sets = 2, setTargets = listOf(
+                    com.swonal.kiosk.model.SetTarget(reps = 8), com.swonal.kiosk.model.SetTarget(reps = 6)))
+            )))
+            val native = db.createTemplate(user.id, "Native", null, blocks)
+            val ordinary = db.createTemplate(user.id, "Ordinary", null, listOf(
+                com.swonal.kiosk.model.WorkoutBlock(items = listOf(com.swonal.kiosk.model.WorkoutBlockItem(exercise.id)))
+            ))
+            db.withDb { c ->
+                c.prepare("SELECT blocks_json FROM workout_templates WHERE id=?").useStmt { stmt ->
+                    stmt.bindText(1, native.id)
+                    assertTrue(stmt.step())
+                    assertEquals("[]", stmt.getText(0))
+                    stmt.reset()
+                    stmt.bindText(1, ordinary.id)
+                    assertTrue(stmt.step())
+                    assertTrue(stmt.getText(0) != "[]")
+                }
+            }
+            assertEquals(blocks, db.getTemplateById(native.id)?.blocks)
+            val bundle = db.exportRestoreBundle()
+            val nativeBackup = bundle.templates.single { it.id == native.id }
+            assertEquals("[]", nativeBackup.blocksJson)
+            assertEquals(native.blocksJson, nativeBackup.nativeBlocksJson)
+            val replica = SwonalDatabase(":memory:")
+            try {
+                replica.applyPulledSync(SyncPullResponse(users = bundle.users, exercises = bundle.exercises, templates = bundle.templates))
+                assertEquals(blocks, replica.getTemplateById(native.id)?.blocks)
+                assertEquals(setOf(native.id), replica.programTargetTemplateIds())
+            } finally { replica.close() }
+            // Simulate a database written before the compatibility column was introduced.
+            db.withTx { c ->
+                c.prepare("UPDATE workout_templates SET blocks_json=native_blocks_json, native_blocks_json=NULL WHERE id=?").useStmt {
+                    it.bindText(1, native.id)
+                    it.step()
+                }
+            }
+            db.close()
+            SwonalDatabase(path).use { reopened ->
+                assertEquals(blocks, reopened.getTemplateById(native.id)?.blocks)
+                reopened.withDb { c ->
+                    c.prepare("SELECT blocks_json FROM workout_templates WHERE id=?").useStmt {
+                        it.bindText(1, native.id)
+                        assertTrue(it.step())
+                        assertEquals("[]", it.getText(0))
+                    }
+                }
+            }
+        } finally { db.close(); root.deleteRecursively() }
+    }
+
+    @Test
+    fun lockedRestoreRollsBackProgramsAndShelves() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val template = db.createTemplate(user.id, "Workout", null, emptyList())
+            val plan = TrainingProgram(user.id, "Plan", listOf(listOf(template.id)),
+                id = java.util.UUID.randomUUID().toString(), createdAtMs = 10)
+            val source = SyncPullResponse(programs = listOf(plan), programShelves = listOf(
+                ProgramShelf(user.id, stars = listOf("favorite"), updatedAtMs = 10)))
+            assertTrue(runCatching { db.applyPulledSync(source, authorized = { false }) }.isFailure)
+            var checks = 0
+            assertTrue(runCatching { db.applyPulledSync(source, authorized = { checks++ == 0 }) }.isFailure)
+            assertEquals(2, checks)
+            assertTrue(db.listPrograms(user.id).isEmpty())
+            assertTrue(db.exportRestoreBundle().programShelves.isEmpty())
+            db.applyPulledSync(source)
+            assertEquals(1, db.listPrograms(user.id).size)
+            assertEquals(listOf("favorite"), db.exportRestoreBundle().programShelves.single().stars)
+        } finally { db.close() }
+    }
+
+    @Test
+    fun invalidNativeSetTargetsCannotFallBackToLegacyResistance() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val exercise = db.createExercise("Press", "Chest")
+            val item = com.swonal.kiosk.model.WorkoutBlockItem(exercise.id, sets = 2,
+                targetWeightLb = 100.0, setTargets = listOf(com.swonal.kiosk.model.SetTarget(reps = 8)))
+            val blocks = listOf(com.swonal.kiosk.model.WorkoutBlock(items = listOf(item)))
+            assertTrue(Units.flattenTemplateBlocks(blocks).isEmpty())
+            assertTrue(runCatching { db.createTemplate(user.id, "Invalid", null, blocks) }.isFailure)
+            val invalidLoad = item.copy(setTargets = listOf(com.swonal.kiosk.model.SetTarget(programLoadPct = 200.0),
+                com.swonal.kiosk.model.SetTarget(reps = 6)))
+            assertTrue(Units.flattenTemplateBlocks(listOf(com.swonal.kiosk.model.WorkoutBlock(items = listOf(invalidLoad)))).isEmpty())
+            assertTrue(db.listTemplates(user.id).isEmpty())
+        } finally { db.close() }
+    }
+
+    @Test
+    fun programWritesRecheckAuthorizationBeforeCommit() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val routine = db.createTemplate(user.id, "Workout", null, emptyList())
+            val input = TrainingProgram(user.id, "Plan", listOf(listOf(routine.id)))
+            var checks = 0
+            assertTrue(runCatching { db.createProgram(input) { checks++ == 0 } }.exceptionOrNull() is ProgramWriteDenied)
+            assertTrue(db.listPrograms(user.id).isEmpty())
+            val plan = db.createProgram(input)
+            checks = 0
+            assertTrue(runCatching {
+                db.changeProgram(ProgramChange(user.id, plan.id, "skip")) { checks++ == 0 }
+            }.exceptionOrNull() is ProgramWriteDenied)
+            assertEquals(0, db.listPrograms(user.id).single().completed)
+            checks = 0
+            assertTrue(runCatching {
+                db.shelf(user.id, ShelfEdit("favorite", "program", true), authorized = { checks++ == 0 })
+            }.exceptionOrNull() is ProgramWriteDenied)
+            assertTrue(db.shelf(user.id).stars.isEmpty())
+        } finally { db.close() }
+    }
+
+    @Test
+    fun syncRejectsAnotherLiftersProgramTemplatesAndOverrides() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val first = db.createUser("First")
+            val second = db.createUser("Second")
+            val own = db.createTemplate(first.id, "Mine", null, emptyList())
+            val foreign = db.createTemplate(second.id, "Other", null, emptyList())
+            val plan = db.createProgram(TrainingProgram(first.id, "Plan", listOf(listOf(own.id))))
+            val incoming = plan.copy(id = java.util.UUID.randomUUID().toString(), weeks = listOf(listOf(foreign.id)))
+            assertTrue(runCatching { db.applyPulledSync(SyncPullResponse(programs = listOf(incoming))) }.isFailure)
+            val maliciousRun = plan.copy(run = plan.state.copy(revision = plan.state.revision + 1,
+                overrides = mapOf(0 to foreign.id)))
+            assertTrue(runCatching { db.applyPulledSync(SyncPullResponse(programs = listOf(maliciousRun))) }.isFailure)
+            assertEquals(listOf(listOf(own.id)), db.listPrograms(first.id).single().weeks)
+            // Tombstones still support historical program references.
+            db.deleteTemplate(own.id)
+            db.applyPulledSync(SyncPullResponse(programs = listOf(plan)))
+            assertEquals(plan.id, db.listPrograms(first.id).single().id)
+        } finally { db.close() }
+    }
+
+    @Test
     fun manageRunAndRepeat() = runBlocking {
         val db=SwonalDatabase(":memory:")
         try {
@@ -37,6 +182,22 @@ class TrainingProgramsTest {
             db.markPushedClean(push)
             assertTrue(db.collectSyncPushRequest().programs.single().state.favorite)
         } finally { db.close() }
+    }
+
+    @Test
+    fun staleProgramStartActionCannotStartThePreviousSlot() = runBlocking {
+        SwonalDatabase(":memory:").use { db ->
+            val user = db.createUser("Lifter")
+            val first = db.createTemplate(user.id, "First", null, emptyList())
+            val second = db.createTemplate(user.id, "Second", null, emptyList())
+            val plan = db.createProgram(TrainingProgram(user.id, "Plan", listOf(listOf(first.id, second.id))))
+            assertEquals(first.id, db.currentProgramTemplate(user.id, plan.id, first.id)?.id)
+            db.changeProgram(ProgramChange(user.id, plan.id, "skip"))
+            assertEquals(null, db.currentProgramTemplate(user.id, plan.id, first.id))
+            assertEquals(second.id, db.currentProgramTemplate(user.id, plan.id, second.id)?.id)
+            db.changeProgram(ProgramChange(user.id, plan.id, "pause"))
+            assertEquals(null, db.currentProgramTemplate(user.id, plan.id, second.id))
+        }
     }
 
     @Test
@@ -246,7 +407,7 @@ class TrainingProgramsTest {
                     original.single().copy(restSeconds = if (n == 0) 45 else 0, items = listOf(saved))
                 }
                 db.withTx { c ->
-                    c.prepare("UPDATE workout_templates SET blocks_json=? WHERE id=?").useStmt { s ->
+                    c.prepare("UPDATE workout_templates SET blocks_json=?, native_blocks_json=NULL WHERE id=?").useStmt { s ->
                         s.bindText(1, com.swonal.kiosk.model.SwonalJson.encodeToString(blocks))
                         s.bindText(2, id)
                         s.step()

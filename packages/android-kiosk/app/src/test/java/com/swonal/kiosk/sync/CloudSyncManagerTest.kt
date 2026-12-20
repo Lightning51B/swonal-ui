@@ -190,6 +190,8 @@ class CloudSyncManagerTest {
         val pushedBody = java.util.concurrent.atomic.AtomicReference("")
         val capable = AtomicBoolean(false)
         val programHeader = java.util.concurrent.atomic.AtomicReference("")
+        val pulledCursor = java.util.concurrent.atomic.AtomicReference("")
+        val restoreSupportsPrograms = AtomicBoolean(false)
 
         val mockServer = object : NanoHTTPD("127.0.0.1", 0) {
             override fun serve(session: IHTTPSession): Response {
@@ -213,12 +215,18 @@ class CloudSyncManagerTest {
                     }
                     "/api/sync/pull" -> {
                         callOrder.add("pull")
+                        pulledCursor.set(session.parms["since"].orEmpty())
                         // Even if a legacy server returns an untouched dummy user, it must be ignored
                         newFixedLengthResponse(
                             Response.Status.OK,
                             "application/json",
                             """{"serverTimeMs":3000500,"users":[{"id":"11111111-1111-4111-8111-111111111111","name":"Alex","avatarColor":"#3B82F6","preferredMusicProvider":"spotify","themeMode":"dark","accentColor":"#00F0FF","weightUnit":"LB","createdAt":"1970-01-01T00:00:00Z","updatedAt":"1970-01-01T00:00:00Z","updatedAtMs":0}],"exercises":[],"templates":[],"sessions":[],"setLogs":[],"personalRecords":[],"friends":[]}"""
                         )
+                    }
+                    "/api/sync/restore-bundle" -> {
+                        val programFields = if (restoreSupportsPrograms.get()) ",\"programs\":[],\"programShelves\":[]" else ""
+                        newFixedLengthResponse(Response.Status.OK, "application/json",
+                            "{\"version\":1,\"users\":[],\"exercises\":[],\"templates\":[],\"sessions\":[],\"setLogs\":[],\"personalRecords\":[],\"friends\":[]$programFields}")
                     }
                     else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "application/json", "{}")
                 }
@@ -239,6 +247,8 @@ class CloudSyncManagerTest {
                 val native = db.createTemplate(user.id, "Native program", null, listOf(WorkoutBlock(items = listOf(
                     WorkoutBlockItem(exercise.id, sets = 2, setTargets = listOf(SetTarget(reps = 12), SetTarget(reps = 10)))
                 ))))
+                val session = db.createSession(user.id, native.id)
+                db.insertSetAndEvaluatePr(session.id, user.id, exercise.id, 1, "standard", 0, 20.0, 8, 160.0, null, 25.0)
                 val res = syncManager.syncNow()
                 assertTrue(res.isSuccess) { "Expected syncNow() to succeed, got: ${res.exceptionOrNull()}" }
                 assertEquals(listOf("push", "pull"), callOrder)
@@ -247,10 +257,24 @@ class CloudSyncManagerTest {
                 assertEquals(listOf("Rob"), users.map { it.name })
                 assertTrue(!pushedBody.get().contains(native.id), "Legacy server must not receive native set targets")
                 assertEquals("1", programHeader.get())
+                assertTrue(pushedBody.get().contains(session.id), "Legacy history still syncs")
+                assertEquals(native.id, db.getSessionWithLogs(session.id)?.templateId)
                 capable.set(true)
                 assertTrue(syncManager.syncNow().isSuccess)
                 assertTrue(pushedBody.get().contains(native.id))
                 assertTrue(pushedBody.get().contains("setTargets"))
+                assertTrue(pushedBody.get().contains(session.id), "Recovered server receives the native link")
+                assertEquals("0", pulledCursor.get())
+                capable.set(false)
+                assertTrue(syncManager.syncNow().isSuccess)
+                assertEquals(null, db.getSetting("program_targets_sync_base"))
+                assertEquals("3000500", pulledCursor.get())
+                capable.set(true)
+                assertTrue(syncManager.syncNow().isSuccess)
+                assertEquals("0", pulledCursor.get())
+                assertEquals(false, syncManager.restoreFromServer().getOrThrow().includesProgramState)
+                restoreSupportsPrograms.set(true)
+                assertEquals(true, syncManager.restoreFromServer().getOrThrow().includesProgramState)
             }
             syncManager.stop()
         } finally {

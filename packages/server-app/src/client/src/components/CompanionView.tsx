@@ -2579,6 +2579,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                           type="button"
                           onClick={() => {
                             if (requiresProgramTargets(tpl.blocks)) {
+                              workoutPickerDialogRef.current?.close();
                               showToast(PROGRAM_TARGETS_TRAINER_NOTICE);
                               return;
                             }

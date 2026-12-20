@@ -64,6 +64,9 @@ internal fun resolveRunWindows(plans: List<TrainingProgram>): List<ProgramRun> {
 
 internal fun saveRun(c: SQLiteConnection, plan: TrainingProgram, run: ProgramRun, dirty: Boolean) {
     run.validate()
+    val slots = plan.weeks.sumOf { it.size }
+    require((run.moves.keys + run.skips.keys + run.overrides.keys).all { it in 0 until slots })
+    requireProgramTemplateOwners(c, plan, run)
     c.prepare("UPDATE training_programs SET run_json=?,run_revision=?,dirty_sync=? WHERE id=? AND user_id=? AND run_revision < ?").useStmt {
         it.bindText(1, SwonalJson.encodeToString(run))
         it.bindLong(2,run.revision)
@@ -87,91 +90,98 @@ internal fun Exercise.compatibleWith(other: Exercise) = id != other.id && access
     muscleGroup == other.muscleGroup && sides == other.sides && unilateral == other.unilateral &&
     tracking == other.tracking && place == other.place
 
-suspend fun SwonalDatabase.changeProgram(q: ProgramChange): TrainingProgram {
-    val exercises = if (q.action == "replace") listExercises().associateBy { it.id } else emptyMap()
-    val id = withTx { c ->
-        val plan = listProgramsUnlocked(c, q.userId).first { it.id == q.programId }
-        val original = readPrograms(c,q.userId).first { it.id == plan.id }
-        var run = original.state
-        require(q.revision == null || q.revision == run.revision) { "Refresh this program." }
-        val now = maxOf(System.currentTimeMillis(),run.revision+1)
-        val days = plan.weeks.flatten()
-        val at = q.index ?: plan.completed
-        if (q.action == "repeat") {
-            val id = UUID.randomUUID().toString()
-            insertProgram(c,original.copy(id=id,createdAtMs=now,run=ProgramRun(run.root,now,
-                libraryId=run.libraryId,weekdays=run.weekdays,favorite=run.favorite,remind=run.remind)),true)
-            return@withTx id
-        }
-        when(q.action) {
-            "resume" -> {
-                require(plan.completed < days.size && run.status != "left")
-                pauseOthers(c,q.userId,now,plan.id)
-                if (plan.state.status != "active") {
-                    // Preserve the original activation before opening another window.
-                    if (run.status == "active") run = run.close(now, "paused")
-                    run = run.copy(status = "active", since = now)
-                }
-            }
-            "pause","leave" -> {
-                require(run.status != "left")
-                run = run.close(now,if (q.action=="pause") "paused" else "left")
-            }
-            "favorite" -> run = run.copy(favorite=!run.favorite)
-            "remind" -> run = run.copy(remind=!run.remind)
-            else -> {
-                require(plan.state.status == "active" && at in plan.completed until days.size)
-                when(q.action) {
-                    "schedule" -> run = run.copy(weekdays=q.weekdays.distinct().sorted(),moves=emptyMap())
-                    "move" -> run = run.copy(moves=run.moves + (at to requireNotNull(q.day)))
-                    "skip" -> {
-                        require(at == plan.completed)
-                        run = run.copy(skips=run.skips + (at to now))
-                    }
-                    "extra" -> {
-                        val tpl = listTemplatesUnlocked(c,q.userId).first { it.id == q.templateId }
-                        val n = run.extras.size
-                        val copyId = UUID.randomUUID().toString()
-                        insertTemplateUnlocked(c,copyId,q.userId,tpl.name,tpl.description,tpl.blocksJson,
-                            "[]",now,IsoTime.formatUtc(now),archived=true)
-                        run = run.copy(extras=run.extras + (n to requireNotNull(q.day)),
-                            extraTemplates=run.extraTemplates + (n to copyId))
-                    }
-                    "replace" -> {
-                        val from = requireNotNull(exercises[q.exerciseId])
-                        val to = requireNotNull(exercises[q.replacementId])
-                        require(from.compatibleWith(to))
-                        val templates = listTemplatesUnlocked(c,q.userId).associateBy { it.id }
-                        val copies = mutableMapOf<String,String>()
-                        val slots = run.overrides.toMutableMap()
-                        for (i in at until (if (q.remaining) days.size else at+1)) {
-                            val tpl = requireNotNull(templates[days[i]])
-                            if (tpl.blocks.none { b -> b.items.any { it.exerciseId == from.id } }) continue
-                            slots[i] = copies.getOrPut(tpl.id) {
-                                val id = UUID.randomUUID().toString()
-                                val cable = to.accessory != Accessories.BODYWEIGHT
-                                val blocks = tpl.blocks.map { b -> b.copy(items=b.items.map { item ->
-                                    if (item.exerciseId != from.id) item else item.copy(exerciseId=to.id,
-                                        autoWeight=cable,targetWeightLb=5.0,accessory=Accessories.normalize(to.accessory),
-                                        programLoadPct=if (cable) item.programLoadPct ?: 100.0 else null)
-                                }) }
-                                requireKnownExercisesUnlocked(c,blocks)
-                                insertTemplateUnlocked(c,id,q.userId,tpl.name,tpl.description,
-                                    SwonalJson.encodeToString(blocks),"[]",now,IsoTime.formatUtc(now),archived=true)
-                                id
-                            }
-                        }
-                        require(copies.isNotEmpty())
-                        run = run.copy(overrides=slots)
-                    }
-                    else -> throw IllegalArgumentException("Unknown program action")
-                }
-            }
-        }
-        saveRun(c,original,run.copy(revision=now),true)
-        plan.id
+suspend fun SwonalDatabase.changeProgram(q: ProgramChange, authorized: () -> Boolean = { true }): TrainingProgram = withTx { c ->
+    requireProgramWrite(authorized)
+    require(liveUserExistsUnlocked(c, q.userId)) { "Profile unavailable" }
+    val plan = listProgramsUnlocked(c, q.userId).first { it.id == q.programId }
+    val original = readPrograms(c,q.userId).first { it.id == plan.id }
+    var run = original.state
+    require(q.revision == null || q.revision == run.revision) { "Refresh this program." }
+    val now = maxOf(System.currentTimeMillis(),run.revision+1)
+    val days = plan.weeks.flatten()
+    val at = q.index ?: plan.completed
+    if (q.action == "repeat") {
+        val id = UUID.randomUUID().toString()
+        insertProgram(c,original.copy(id=id,createdAtMs=now,run=ProgramRun(run.root,now,
+            libraryId=run.libraryId,weekdays=run.weekdays,favorite=run.favorite,remind=run.remind)),true)
+        val repeated = listProgramsUnlocked(c, q.userId).first { it.id == id }
+        requireProgramWrite(authorized)
+        return@withTx repeated
     }
-    return listPrograms(q.userId).first { it.id == id }
+    when(q.action) {
+        "resume" -> {
+            require(plan.completed < days.size && run.status != "left")
+            pauseOthers(c,q.userId,now,plan.id)
+            if (plan.state.status != "active") {
+                // Preserve the original activation before opening another window.
+                if (run.status == "active") run = run.close(now, "paused")
+                run = run.copy(status = "active", since = now)
+            }
+        }
+        "pause","leave" -> {
+            require(run.status != "left")
+            run = run.close(now,if (q.action=="pause") "paused" else "left")
+        }
+        "favorite" -> run = run.copy(favorite=!run.favorite)
+        "remind" -> run = run.copy(remind=!run.remind)
+        else -> {
+            require(plan.state.status == "active" && at in plan.completed until days.size)
+            when(q.action) {
+                "schedule" -> run = run.copy(weekdays=q.weekdays.distinct().sorted(),moves=emptyMap())
+                "move" -> run = run.copy(moves=run.moves + (at to requireNotNull(q.day)))
+                "skip" -> {
+                    require(at == plan.completed)
+                    run = run.copy(skips=run.skips + (at to now))
+                }
+                "extra" -> {
+                    val tpl = listTemplatesUnlocked(c,q.userId).first { it.id == q.templateId }
+                    val n = run.extras.size
+                    val copyId = UUID.randomUUID().toString()
+                    insertTemplateUnlocked(c,copyId,q.userId,tpl.name,tpl.description,tpl.blocksJson,
+                        "[]",now,IsoTime.formatUtc(now),archived=true)
+                    run = run.copy(extras=run.extras + (n to requireNotNull(q.day)),
+                        extraTemplates=run.extraTemplates + (n to copyId))
+                }
+                "replace" -> run = run.copy(overrides = replaceProgramSlots(c, q, plan, run, at, now))
+                else -> throw IllegalArgumentException("Unknown program action")
+            }
+        }
+    }
+    saveRun(c,original,run.copy(revision=now),true)
+    val updated = listProgramsUnlocked(c, q.userId).first { it.id == plan.id }
+    requireProgramWrite(authorized)
+    updated
+}
+
+private fun SwonalDatabase.replaceProgramSlots(
+    c: SQLiteConnection, q: ProgramChange, plan: TrainingProgram, run: ProgramRun, at: Int, now: Long
+): Map<Int, String> {
+    val days = plan.weeks.flatten()
+    val from = requireNotNull(liveExerciseUnlocked(c, requireNotNull(q.exerciseId)))
+    val to = requireNotNull(liveExerciseUnlocked(c, requireNotNull(q.replacementId)))
+    require(from.compatibleWith(to))
+    val templates = listTemplatesUnlocked(c,q.userId).associateBy { it.id }
+    val copies = mutableMapOf<String,String>()
+    val slots = run.overrides.toMutableMap()
+    for (i in at until (if (q.remaining) days.size else at+1)) {
+        val tpl = requireNotNull(templates[days[i]])
+        if (tpl.blocks.none { b -> b.items.any { it.exerciseId == from.id } }) continue
+        slots[i] = copies.getOrPut(tpl.id) {
+            val id = UUID.randomUUID().toString()
+            val cable = to.accessory != Accessories.BODYWEIGHT
+            val blocks = tpl.blocks.map { b -> b.copy(items=b.items.map { item ->
+                if (item.exerciseId != from.id) item else item.copy(exerciseId=to.id,
+                    autoWeight=cable,targetWeightLb=5.0,accessory=Accessories.normalize(to.accessory),
+                    programLoadPct=if (cable) item.programLoadPct ?: 100.0 else null)
+            }) }
+            requireKnownExercisesUnlocked(c,blocks)
+            insertTemplateUnlocked(c,id,q.userId,tpl.name,tpl.description,
+                SwonalJson.encodeToString(blocks),"[]",now,IsoTime.formatUtc(now),archived=true)
+            id
+        }
+    }
+    require(copies.isNotEmpty())
+    return slots
 }
 
 // Only offer a resume for an unfinished, non-partner session with an intact prefix

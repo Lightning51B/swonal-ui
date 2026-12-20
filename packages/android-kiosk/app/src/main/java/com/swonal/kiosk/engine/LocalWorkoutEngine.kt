@@ -5,6 +5,7 @@ import com.swonal.kiosk.db.upgradeLibrarySlots
 import com.swonal.kiosk.db.BuiltInExerciseCatalog
 import com.swonal.kiosk.db.ProgramImport
 import com.swonal.kiosk.db.addProgramMovements
+import com.swonal.kiosk.db.recoverPendingCatalogImport
 import com.swonal.kiosk.db.CatalogReconcileReport
 import com.swonal.kiosk.db.LOCAL_AUTH_API_TOKEN_SETTING
 import com.swonal.kiosk.db.LOCAL_AUTH_HASH_SETTING
@@ -148,21 +149,25 @@ class LocalWorkoutEngine(
         /** Server sync configured: catalog writes are queued for the push. */
         catalogInsertsDirty: Boolean = false
     ): CatalogReconcileReport? {
-        val core = catalog?.let {
-            db.programLibrary.definitions = it.entries
-            BuiltInExerciseCatalog(it.entries.filterNot { e -> e.key in ProgramImport.rules.programKeys }, it.legacy)
-        }
-        val report = db.seedIfEmpty(seedJson, includeDemoUsersAndRoutines, core, catalogInsertsDirty)
-        if (catalog != null) {
-            try {
-                db.addProgramMovements(db.programLibrary.movementEntries(), catalogInsertsDirty)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // An unavailable optional catalog must never block lifting.
+        val report = db.programLibrary.importing.withLock {
+            db.recoverPendingCatalogImport()
+            val core = catalog?.let {
+                db.programLibrary.definitions = it.entries
+                BuiltInExerciseCatalog(it.entries.filterNot { e -> e.key in ProgramImport.rules.programKeys }, it.legacy)
             }
+            val seeded = db.seedIfEmpty(seedJson, includeDemoUsersAndRoutines, core, catalogInsertsDirty)
+            if (catalog != null) {
+                try {
+                    db.addProgramMovements(db.programLibrary.movementEntries(), catalogInsertsDirty)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // An unavailable optional catalog must never block lifting.
+                }
+            }
+            db.upgradeLibrarySlots(db.listTemplates(archived = ArchivedFilter.ONLY))
+            seeded
         }
-        db.upgradeLibrarySlots(db.listTemplates(archived = ArchivedFilter.ONLY))
         val users = db.listUsers()
         val firstUserId = users.firstOrNull()?.id.orEmpty()
         val partnerIds = users.take(2).map { it.id }

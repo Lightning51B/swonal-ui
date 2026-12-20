@@ -90,17 +90,21 @@ internal fun storeShelf(c: SQLiteConnection, value: ProgramShelf, dirty: Boolean
 }
 
 internal suspend fun SwonalDatabase.shelf(user: String, edit: ShelfEdit? = null,
-    legacy: () -> ProgramShelf = { ProgramShelf(user) }): ProgramShelf {
+    authorized: () -> Boolean = { true }, legacy: () -> ProgramShelf = { ProgramShelf(user) }): ProgramShelf {
     fun access(c: SQLiteConnection): ProgramShelf {
         require(liveUserExistsUnlocked(c,user)) { "Profile unavailable" }
         val old = readShelves(c,user=user).firstOrNull() ?: legacy()
         if (edit == null) return old
+        requireProgramWrite(authorized)
         val version = c.prepare("SELECT updated_at_ms FROM users WHERE id=?").useStmt {
             it.bindText(1,user)
             check(it.step())
             it.getLong(0)
         }
-        return old.applyEdit(edit).also { storeShelf(c,it,!isUntouchedDemoSeedUser(user,version)) }
+        return old.applyEdit(edit).also {
+            storeShelf(c,it,!isUntouchedDemoSeedUser(user,version))
+            requireProgramWrite(authorized)
+        }
     }
     return if (edit == null) withDb(::access) else withTx(block = ::access)
 }

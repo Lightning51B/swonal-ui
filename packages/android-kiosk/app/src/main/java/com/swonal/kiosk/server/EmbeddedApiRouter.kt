@@ -2,6 +2,7 @@ package com.swonal.kiosk.server
 
 import com.swonal.kiosk.db.LibraryProgram
 import com.swonal.kiosk.db.ProgramImport
+import com.swonal.kiosk.db.ProgramWriteDenied
 import com.swonal.kiosk.db.importPrograms
 import com.swonal.kiosk.db.standaloneWorkout
 import com.swonal.kiosk.db.LibrarySet
@@ -97,9 +98,16 @@ class EmbeddedApiRouter(
         }
         try {
             dispatchAuthorized(session, path, segs, auth)
+        } catch (e: ProgramWriteDenied) {
+            server.jsonError(Status.FORBIDDEN, e.message ?: "Kiosk is locked")
         } finally {
             if (isReadiness) repo.readinessReadMutex.unlock()
         }
+    }
+
+    private fun programWritesAllowed(): Boolean {
+        val state = repo.uiStateFlow.value
+        return !state.authRequired && !state.authChecking
     }
 
     private suspend fun dispatchAuthorized(
@@ -124,10 +132,10 @@ class EmbeddedApiRouter(
                     require(m == Method.GET || m == Method.POST)
                     val user = requireNotNull(queryParam(session, "userId"))
                     val edit = if (m == Method.POST) {
-                        if (repo.uiStateFlow.value.authRequired) return server.jsonError(Status.FORBIDDEN, "Kiosk is locked")
+                        if (!programWritesAllowed()) throw ProgramWriteDenied()
                         SwonalJson.decodeFromJsonElement<com.swonal.kiosk.db.ShelfEdit>(parseJsonBody(session))
                     } else null
-                    return jsonOk(SwonalJson.encodeToString(repo.programShelf(user, edit)))
+                    return jsonOk(SwonalJson.encodeToString(repo.programShelf(user, edit, ::programWritesAllowed)))
                 }
                 if (m == Method.GET && segs.size == 3 && segs[2] == "movements") {
                     return jsonOk(SwonalJson.encodeToString(engine.db.programLibrary.programMovements()))
@@ -136,10 +144,10 @@ class EmbeddedApiRouter(
                 if (segs.size == 3 && segs[2] == "workouts") {
                     if (m == Method.GET) return jsonOk(SwonalJson.encodeToString(engine.db.programLibrary.workouts()))
                     require(m == Method.POST)
-                    if (repo.uiStateFlow.value.authRequired) return server.jsonError(Status.FORBIDDEN, "Kiosk is locked")
+                    if (!programWritesAllowed()) throw ProgramWriteDenied()
                     val b = parseJsonBody(session)
                     val tpl = engine.db.standaloneWorkout(requireNotNull(b["userId"]?.jsonPrimitive?.contentOrNull),
-                        requireNotNull(b["workoutId"]?.jsonPrimitive?.contentOrNull))
+                        requireNotNull(b["workoutId"]?.jsonPrimitive?.contentOrNull), ::programWritesAllowed)
                     repo.notifyDirtySync()
                     repo.refreshAppState()
                     return jsonOk(SwonalJson.encodeToString(tpl))
@@ -248,24 +256,25 @@ class EmbeddedApiRouter(
             session.headers.containsKey("transfer-encoding") || session.headers.containsKey("content-encoding"))
             return error(Status.BAD_REQUEST, "Choose a version 3 catalog database.")
         if (size > ProgramImport.MAX_BYTES) return error(Status.PAYLOAD_TOO_LARGE, "Catalog exceeds 128 MiB.")
-        if (repo.uiStateFlow.value.authRequired) return error(Status.FORBIDDEN, "Kiosk is locked")
+        if (!programWritesAllowed()) return error(Status.FORBIDDEN, "Kiosk is locked")
         val lock = engine.db.programLibrary.importing
         if (!lock.tryLock()) return error(Status.CONFLICT, "Another catalog is importing.")
-        return try {
-            val result = engine.db.importPrograms(session.inputStream, size, unlocked = { !repo.uiStateFlow.value.authRequired }) {
-                !repo.uiStateFlow.value.authRequired && server.checkRequestAuth(session).authenticated
+        val result = try {
+            engine.db.importPrograms(session.inputStream, size, unlocked = ::programWritesAllowed) {
+                programWritesAllowed() && server.checkRequestAuth(session).authenticated
             }
-            repo.notifyDirtySync()
-            repo.refreshAppState()
-            repo.emitLocalBroadcast("templates_updated")
-            jsonOk(SwonalJson.encodeToString(result))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
-            error(Status.BAD_REQUEST, "Could not import. Check the version 3 catalog and available storage.")
+            return error(Status.BAD_REQUEST, "Could not import. Check the version 3 catalog and available storage.")
         } finally {
             lock.unlock()
         }
+        // Refresh can initialize the engine on an early request. Never hold the import lock then.
+        repo.notifyDirtySync()
+        repo.refreshAppState()
+        repo.emitLocalBroadcast("templates_updated")
+        return jsonOk(SwonalJson.encodeToString(result))
     }
 
     private fun handleHealth(): Response {
@@ -654,15 +663,15 @@ class EmbeddedApiRouter(
             return jsonOk(SwonalJson.encodeToString(ListSerializer(TrainingProgram.serializer()), plans))
         }
         require(m == Method.POST)
-        if (repo.uiStateFlow.value.authRequired) return server.jsonError(Status.FORBIDDEN, "Kiosk is locked")
+        if (!programWritesAllowed()) throw ProgramWriteDenied()
         val body = parseJsonBody(session)
         val sourceId = body["libraryId"]?.jsonPrimitive?.contentOrNull
         val plan = if ("action" in body) {
-            engine.db.changeProgram(SwonalJson.decodeFromJsonElement(ProgramChange.serializer(), body))
+            engine.db.changeProgram(SwonalJson.decodeFromJsonElement(ProgramChange.serializer(), body), ::programWritesAllowed)
         } else if (sourceId != null) {
             val userId = requireNotNull(body["userId"]?.jsonPrimitive?.contentOrNull)
-            engine.db.enrollLibraryProgram(userId, sourceId, (body["weekdays"] as? JsonArray)?.map { requireNotNull(it.jsonPrimitive.intOrNull) }.orEmpty())
-        } else engine.db.createProgram(SwonalJson.decodeFromJsonElement(TrainingProgram.serializer(), body))
+            engine.db.enrollLibraryProgram(userId, sourceId, (body["weekdays"] as? JsonArray)?.map { requireNotNull(it.jsonPrimitive.intOrNull) }.orEmpty(), ::programWritesAllowed)
+        } else engine.db.createProgram(SwonalJson.decodeFromJsonElement(TrainingProgram.serializer(), body), ::programWritesAllowed)
         repo.notifyDirtySync()
         repo.refreshAppState()
         server.broadcastWsEvent("templates_updated")
@@ -995,6 +1004,9 @@ class EmbeddedApiRouter(
                 val raw = server.readRequestBody(session, EmbeddedSwonalServer.RESTORE_JSON_MAX_BYTES).trim()
                 val bundle = runCatching { SwonalJson.decodeFromString(RestoreBundleDto.serializer(), raw) }
                     .getOrElse { throw IllegalArgumentException("Invalid JSON backup bundle: ${it.message}") }
+                if (repo.uiStateFlow.value.authRequired || repo.uiStateFlow.value.authChecking) {
+                    return server.jsonError(Status.FORBIDDEN, "Kiosk is locked")
+                }
                 val pull = SyncPullResponse(
                     serverTimeMs = System.currentTimeMillis(),
                     users = bundle.users,
@@ -1007,7 +1019,16 @@ class EmbeddedApiRouter(
                     personalRecords = bundle.personalRecords,
                     friends = bundle.friends
                 )
-                repo.localDb.applyPulledSync(pull) { engine.inProgressSessionIds() }
+                try {
+                    repo.localDb.applyPulledSync(pull, authorized = {
+                        !repo.uiStateFlow.value.authRequired && !repo.uiStateFlow.value.authChecking
+                    }) { engine.inProgressSessionIds() }
+                } catch (e: IllegalStateException) {
+                    if (repo.uiStateFlow.value.authRequired || repo.uiStateFlow.value.authChecking) {
+                        return server.jsonError(Status.FORBIDDEN, "Kiosk is locked")
+                    }
+                    throw e
+                }
                 repo.refreshAppState()
                 repo.notifyDirtySync()
                 server.broadcastWsEvent("users_updated")

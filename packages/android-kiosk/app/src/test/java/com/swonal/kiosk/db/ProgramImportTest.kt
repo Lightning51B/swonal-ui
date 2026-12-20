@@ -239,6 +239,80 @@ class ProgramImportTest {
     }
 
     @Test
+    fun interruptedPublicationRecoversAccordingToDurableCommitMarker() = runBlocking {
+        val root = Files.createTempDirectory("catalog-restart").toFile()
+        val path = File(root, "personal.db").path
+        try {
+            for (committed in listOf(false, true)) {
+                val marker = if (committed) "committed" else "interrupted"
+                val catalog = File(root, "program-library.db")
+                catalog.writeText("new catalog")
+                val journal = File(root, ".catalog-import-recovery").apply { mkdir() }
+                File(journal, "previous.db").writeText("old catalog")
+                File(journal, "marker").writeText("$marker\ntrue\n")
+                File(journal, "installed-clip-new").createNewFile()
+                val media = File(root, "media").apply { mkdirs() }
+                val newClip = File(media, "program-new.mp4").apply { writeText("new") }
+                val existingClip = File(media, "program-existing.mp4").apply { writeText("existing") }
+                if (committed) SwonalDatabase(path).use { it.setSetting("program_catalog_import_commit_id", marker) }
+                SwonalDatabase(path).use { db ->
+                    repeat(2) { db.recoverPendingCatalogImport() }
+                }
+                assertEquals(if (committed) "new catalog" else "old catalog", catalog.readText())
+                assertEquals(committed, newClip.exists())
+                assertEquals("existing", existingClip.readText())
+                assertFalse(journal.exists())
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun recoveryDiscardsUnpublishedStagingWithoutTouchingInstalledCatalog() = runBlocking {
+        val root = Files.createTempDirectory("catalog-unpublished").toFile()
+        SwonalDatabase(File(root, "personal.db").path).use { db ->
+            try {
+                val catalog = File(root, "program-library.db").apply { writeText("installed") }
+                val staging = File(root, ".catalog-import-recovery").apply { mkdir() }
+                File(staging, "upload.db").writeText("partial upload")
+                val retired = File(root, ".catalog-import-cleanup-${java.util.UUID.randomUUID()}").apply { mkdir() }
+                File(retired, "previous.db").writeText("old backup")
+                db.recoverPendingCatalogImport()
+                assertEquals("installed", catalog.readText())
+                assertFalse(staging.exists())
+                assertFalse(retired.exists())
+            } finally { root.deleteRecursively() }
+        }
+    }
+
+    @Test
+    fun startupRecoveryWaitsForAnActiveCatalogPublication() = runBlocking {
+        val root = Files.createTempDirectory("catalog-startup-lock").toFile()
+        val db = SwonalDatabase(File(root, "personal.db").path)
+        try {
+            val catalog = File(root, "program-library.db").apply { writeText("new catalog") }
+            val journal = File(root, ".catalog-import-recovery").apply { mkdir() }
+            File(journal, "previous.db").writeText("old catalog")
+            File(journal, "marker").writeText("interrupted\ntrue\n")
+            db.programLibrary.importing.lock()
+            val started = CompletableDeferred<Unit>()
+            val job = launch {
+                started.complete(Unit)
+                com.swonal.kiosk.engine.LocalWorkoutEngine(db).initialize("{}", includeDemoUsersAndRoutines = false)
+            }
+            try {
+                started.await()
+                kotlinx.coroutines.delay(100)
+                assertTrue(job.isActive)
+                assertEquals("new catalog", catalog.readText())
+                assertTrue(journal.exists())
+            } finally { db.programLibrary.importing.unlock() }
+            withTimeout(5000) { job.join() }
+            assertEquals("old catalog", catalog.readText())
+            assertFalse(journal.exists())
+        } finally { db.close(); root.deleteRecursively() }
+    }
+
+    @Test
     fun catalogSyncPartitionsAnAggregateOverTheClipLimit() = runBlocking {
         val root = Files.createTempDirectory("catalog-partitions").toFile()
         val db = SwonalDatabase(File(root, "personal.db").path)
