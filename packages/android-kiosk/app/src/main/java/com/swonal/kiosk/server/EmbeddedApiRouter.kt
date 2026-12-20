@@ -304,24 +304,22 @@ class EmbeddedApiRouter(
             m == Method.POST && segs.getOrNull(2) == "login" -> {
                 val body = parseJsonBody(session)
                 val passcode = body["passcode"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val res = engine.verifyPasscode(passcode, session.remoteIpAddress ?: "lan")
+                val res = engine.loginWithPasscode(passcode, session.remoteIpAddress ?: "lan") { generation ->
+                    val tok = engine.getOrCreateLocalApiToken()
+                    val sid = server.issueAuthSessionCookie(generation)
+                    val resp = jsonOk(SwonalJson.encodeToString(buildJsonObject {
+                        put("ok", true)
+                        put("token", tok)
+                    }))
+                    resp.addHeader(
+                        "Set-Cookie",
+                        server.sessionCookieHeader(sid, 2_592_000)
+                    )
+                    resp
+                }
                 res.fold(
-                    onSuccess = { ok ->
-                        if (!ok) {
-                            server.jsonError(Status.UNAUTHORIZED, "Invalid passcode")
-                        } else {
-                            val sid = server.issueAuthSessionCookie()
-                            val tok = engine.getOrCreateLocalApiToken()
-                            val resp = jsonOk(SwonalJson.encodeToString(buildJsonObject {
-                                put("ok", true)
-                                put("token", tok)
-                            }))
-                            resp.addHeader(
-                                "Set-Cookie",
-                                "${EmbeddedSwonalServer.COOKIE_NAME}=$sid; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
-                            )
-                            resp
-                        }
+                    onSuccess = { response ->
+                        response ?: server.jsonError(Status.UNAUTHORIZED, "Invalid passcode")
                     },
                     onFailure = { err ->
                         server.jsonError(Status.TOO_MANY_REQUESTS, err.message ?: "Too many attempts")
@@ -333,7 +331,7 @@ class EmbeddedApiRouter(
                 val resp = jsonOk("""{"ok":true}""")
                 resp.addHeader(
                     "Set-Cookie",
-                    "${EmbeddedSwonalServer.COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+                    server.sessionCookieHeader("", 0)
                 )
                 resp
             }
@@ -342,6 +340,10 @@ class EmbeddedApiRouter(
                 jsonOk(SwonalJson.encodeToString(buildJsonObject { put("token", tok) }))
             }
             m == Method.POST && segs.getOrNull(2) == "configure" -> {
+                if (!auth.isLoopback && (!auth.authEnabled || !auth.hasValidSessionCookie)) {
+                    return server.jsonError(Status.FORBIDDEN, "Manage Passcode Lock on the trainer or sign in with the current passcode")
+                        .apply { closeConnection(true) }
+                }
                 val body = parseJsonBody(session)
                 val enabled = body["enabled"]?.jsonPrimitive?.booleanOrNull
                 val passcode = body["passcode"]?.jsonPrimitive?.contentOrNull
