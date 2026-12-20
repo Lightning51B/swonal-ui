@@ -3,10 +3,13 @@ package com.swonal.kiosk.db
 import java.io.DataInputStream
 import java.io.File
 import java.io.InputStream
+import java.io.FileOutputStream
+import androidx.sqlite.SQLiteConnection
 import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -71,6 +74,59 @@ internal fun readVideoPack(archive: File, staging: File): Map<String, File> = Zi
     clips
 }
 
+private fun recoverVideoImports(db: SQLiteConnection, mediaDir: File, active: File? = null) {
+    val stagingDirs = mediaDir.parentFile?.listFiles().orEmpty().filter {
+        it != active && it.isDirectory && it.name.startsWith("video-import-") && it.name.endsWith(".tmp")
+    }
+    for (staging in stagingDirs) {
+        val journal = File(staging, "published")
+        if (!journal.isFile) continue
+        for (name in journal.readLines()) {
+            if (!isVideoPackMedia("/media/$name")) continue
+            val sql = "SELECT 1 FROM exercises WHERE video_pack_media_url = ? OR media_url = ? LIMIT 1"
+            val referenced = db.prepare(sql).useStmt {
+                it.bindText(1, "/media/$name")
+                it.bindText(2, "/media/$name")
+                it.step()
+            }
+            if (!referenced) check(!File(mediaDir, name).exists() || File(mediaDir, name).delete())
+        }
+        staging.deleteRecursively()
+    }
+}
+
+internal suspend fun SwonalDatabase.recoverExerciseVideoImports(mediaDir: File) = withTx { db ->
+    recoverVideoImports(db, mediaDir)
+}
+
+private suspend fun stageVideoArchive(input: InputStream, size: Long, archive: File) {
+    archive.outputStream().use { out ->
+        val buffer = ByteArray(64 * 1024)
+        var left = size
+        while (left > 0) {
+            currentCoroutineContext().ensureActive()
+            val count = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+            require(count > 0) { "Incomplete video pack." }
+            out.write(buffer, 0, count)
+            left -= count
+        }
+    }
+}
+
+private fun publishVideoClip(clip: File, dest: File, staging: File) {
+    if (!dest.exists()) {
+        FileOutputStream(File(staging, "published"), true).use { journal ->
+            journal.write((dest.name + "\n").toByteArray())
+            journal.fd.sync()
+        }
+        check(clip.renameTo(dest))
+    } else {
+        require(dest.isFile) { "Conflicting video file." }
+        // A digest filename identifies the validated bytes. Repair a truncated copy atomically.
+        if (!dest.readBytes().contentEquals(clip.readBytes())) check(clip.renameTo(dest))
+    }
+}
+
 internal suspend fun SwonalDatabase.importExerciseVideos(
     input: InputStream, size: Long, mediaDir: File, catalog: BuiltInExerciseCatalog?,
     unlocked: () -> Boolean, overwriteExistingMedia: Boolean = false,
@@ -80,29 +136,15 @@ internal suspend fun SwonalDatabase.importExerciseVideos(
     val staging = File.createTempFile("video-import-", ".tmp", mediaDir.parentFile).apply {
         check(delete() && mkdir())
     }
-    val created = mutableListOf<File>()
-    var committed = false
     try {
         val archive = File(staging, "pack.zip")
-        archive.outputStream().use { out ->
-            val buffer = ByteArray(64 * 1024)
-            var left = size
-            while (left > 0) {
-                currentCoroutineContext().ensureActive()
-                val count = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
-                require(count > 0) { "Incomplete video pack." }
-                out.write(buffer, 0, count)
-                left -= count
-            }
-        }
+        stageVideoArchive(input, size, archive)
         val clips = readVideoPack(archive, staging)
         val stock = catalog?.entries.orEmpty().associate { it.key to it.mediaUrl }
         require(authorized()) { "Authentication required." }
-        val result = withTx(afterCommit = {
-            committed = true
-            onCommitted()
-        }) { db ->
+        val result = withTx(afterCommit = { onCommitted() }) { db ->
             require(unlocked()) { "Kiosk is locked." }
+            recoverVideoImports(db, mediaDir, staging)
             val skipped = mutableListOf<String>()
             var imported = 0
             for ((key, clip) in clips) {
@@ -118,17 +160,7 @@ internal suspend fun SwonalDatabase.importExerciseVideos(
                     continue
                 }
                 val dest = File(mediaDir, videoDestination(key, clip.readBytes()))
-                if (!dest.exists()) {
-                    check(clip.renameTo(dest))
-                    created.add(dest)
-                } else {
-                    require(dest.isFile) { "Conflicting video file." }
-                    if (!dest.readBytes().contentEquals(clip.readBytes())) {
-                        // A digest filename identifies these exact validated bytes. Repair any
-                        // truncated copy atomically without deleting an existing exercise's media.
-                        check(clip.renameTo(dest))
-                    }
-                }
+                publishVideoClip(clip, dest, staging)
                 val url = "/media/${dest.name}"
                 if (match.second != url) {
                     // This local media file cannot be played on a peer until it imports its own copy.
@@ -146,7 +178,14 @@ internal suspend fun SwonalDatabase.importExerciseVideos(
         }
         result
     } finally {
-        if (!committed) created.forEach { it.delete() }
-        staging.deleteRecursively()
+        // Recovery must share the DB lock with HTTP and HTTPS importers. An importer
+        // that raced us may already have committed a reference to the same digest.
+        if (File(staging, "published").isFile) {
+            withContext(NonCancellable) {
+                runCatching { recoverExerciseVideoImports(mediaDir) }
+            }
+        } else {
+            staging.deleteRecursively()
+        }
     }
 }

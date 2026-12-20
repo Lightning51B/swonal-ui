@@ -81,6 +81,8 @@ class SwonalDatabase(
     @Volatile
     private var localAuthSettings: Map<String, String?>? = null
 
+    internal fun cachedLocalAuthSettings(): Map<String, String?>? = localAuthSettings
+
     internal suspend fun getLocalAuthSettings(): Map<String, String?> =
         localAuthSettings ?: withDb { checkNotNull(localAuthSettings) }
 

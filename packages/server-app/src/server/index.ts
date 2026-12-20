@@ -35,7 +35,7 @@ import { createSwonalMcpServer, clearPendingQueuedWorkout, getPendingQueuedWorko
 import { UnknownExerciseError, unknownExerciseErrorBody } from './services/exerciseValidation';
 import { musicRegistry } from './music/Registry';
 import { createApiRouter } from './routes/apiRoutes';
-import { importExerciseVideos } from './services/exerciseVideoImport';
+import { importExerciseVideos, recoverExerciseVideoImports } from './services/exerciseVideoImport';
 import { createDaemonRouter } from './routes/daemonRoutes';
 import { createMusicRouter } from './routes/musicRoutes';
 import { createSpotifyRouter } from './routes/spotify';
@@ -198,6 +198,7 @@ export async function createSwonalServer(
   if (!fs.existsSync(resolvedMediaDir)) {
     fs.mkdirSync(resolvedMediaDir, { recursive: true });
   }
+  await recoverExerciseVideoImports(resolvedMediaDir);
   app.use('/media', express.static(resolvedMediaDir));
 
   const httpServer = http.createServer(app);

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import { link, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { createWriteStream, existsSync } from 'node:fs';
+import { link, mkdir, mkdtemp, readFile, rename, rm, readdir, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { crc32 } from 'node:zlib';
@@ -57,6 +57,25 @@ async function unpackVideos(archive: string, staging: string): Promise<Map<strin
   }
 }
 
+export async function recoverExerciseVideoImports(mediaDir: string) {
+  const directories = await readdir(mediaDir, { withFileTypes: true });
+  for (const directory of directories) {
+    if (!directory.isDirectory() || !directory.name.startsWith('.video-import-')) continue;
+    const staging = join(mediaDir, directory.name);
+    const names = await readFile(join(staging, 'published'), 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    for (const name of names.split('\n').filter(name => isVideoPackMedia('/media/' + name))) {
+      const url = '/media/' + name;
+      if (!await prisma.exercise.findFirst({ where: { OR: [{ videoPackMediaUrl: url }, { mediaUrl: url }] }, select: { id: true } })) {
+        await rm(join(mediaDir, name), { force: true });
+      }
+    }
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
 export async function installExerciseVideos(archive: string, mediaDir: string, staging: string, authorized: () => boolean, overwriteExistingMedia = false) {
   const clips = await unpackVideos(archive, staging);
   const stock = new Map(CATALOG_EXERCISES.map(exercise => [exercise.key, exercise.mediaUrl]));
@@ -80,6 +99,7 @@ export async function installExerciseVideos(archive: string, mediaDir: string, s
         const dest = join(mediaDir, filename);
         try {
           // The validated staged file is complete. Link it atomically without exposing a partial write.
+          if (!existsSync(dest)) await appendFile(join(staging, "published"), filename + "\n", { flush: true });
           await link(clip, dest);
           created.push(dest);
         } catch (err) {

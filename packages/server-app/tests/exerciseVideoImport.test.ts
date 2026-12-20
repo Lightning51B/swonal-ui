@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zipSync } from 'fflate';
 import { expect, it, vi } from 'vitest';
 import { prisma } from '../src/server/db';
 import { createSwonalServer } from '../src/server/index';
-import { installExerciseVideos } from '../src/server/services/exerciseVideoImport';
+import { installExerciseVideos, recoverExerciseVideoImports } from '../src/server/services/exerciseVideoImport';
 import { CATALOG_EXERCISES } from '../src/server/services/exerciseCatalog';
 
 it('imports video ZIPs by catalog key, updates imported media and preserves custom URLs', async () => {
@@ -56,6 +56,15 @@ it('imports video ZIPs by catalog key, updates imported media and preserves cust
     expect((await exercise(custom.key)).mediaUrl).toBe('/media/custom.mp4');
     expect(await (await upload(files)).json()).toEqual({ imported: 1, skipped: [custom.key, 'unknown'] });
     expect(readdirSync(media)).toHaveLength(1);
+    // Simulate process exit before and after COMMIT with the same durable journal.
+    const orphan = `form-demo-${entry.key}-${'a'.repeat(64)}.mp4`;
+    const interrupted = join(media, '.video-import-interrupted');
+    mkdirSync(interrupted);
+    writeFileSync(join(interrupted, 'published'), orphan + '\n' + first.split('/').at(-1) + '\n');
+    writeFileSync(join(media, orphan), clip(9));
+    await recoverExerciseVideoImports(media);
+    expect(readdirSync(media)).toEqual([first.split('/').at(-1)]);
+    await recoverExerciseVideoImports(media);
     // An interrupted former importer may have left the digest filename truncated.
     writeFileSync(join(media, first.split('/').at(-1)!), clip(1).subarray(0, 12));
     expect(await (await upload(files)).json()).toEqual({ imported: 1, skipped: [custom.key, 'unknown'] });

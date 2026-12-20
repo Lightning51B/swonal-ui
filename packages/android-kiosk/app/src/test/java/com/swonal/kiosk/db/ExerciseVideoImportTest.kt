@@ -121,6 +121,26 @@ class ExerciseVideoImportTest {
         }
     }
 
+    @Test fun `recovers interrupted publication without deleting committed media`() = runBlocking {
+        val catalog = ExerciseCatalogTest.builtIn()
+        val entry = catalog.entries.first { it.key == "barbell-bicep-curl" }
+        val mediaDir = File(temp, "media").apply { mkdir() }
+        val archive = pack("animations/${entry.key}.mp4" to 1)
+        SwonalDatabase(File(temp, "recovery.db").path).use { db ->
+            db.seedIfEmpty("{}", false, catalog)
+            archive.inputStream().use { db.importExerciseVideos(it, archive.length(), mediaDir, catalog, { true }) { true } }
+            val committed = db.getExerciseById(entry.id)!!.mediaUrl!!.substringAfterLast('/')
+            val orphan = "form-demo-${entry.key}-${"a".repeat(64)}.mp4"
+            File(mediaDir, orphan).writeText("orphan")
+            val staging = File(temp, "video-import-crashed.tmp").apply { mkdir() }
+            File(staging, "published").writeText("$orphan\n$committed\n")
+            db.recoverExerciseVideoImports(mediaDir)
+            db.recoverExerciseVideoImports(mediaDir)
+            assertEquals(listOf(committed), mediaDir.listFiles()!!.map { it.name })
+            assertTrue(!staging.exists())
+        }
+    }
+
     @Test fun `invalid archive paths are rejected`() {
         val staging = File(temp, "staging").apply { mkdir() }
         assertThrows(IllegalArgumentException::class.java) {
