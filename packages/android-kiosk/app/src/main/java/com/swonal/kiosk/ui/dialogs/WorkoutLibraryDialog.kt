@@ -97,6 +97,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
 
     private var showingDay = false
+    private var renderedProgramUserId: String? = null
+    private var renderedProgramLocked = false
     private var recoveryAction: Pair<String, View>? = null
     private var highLoad = emptyList<String>()
     private var scores = emptyList<com.swonal.kiosk.strength.StrengthPoint>()
@@ -127,7 +129,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     val shelf = try {
                         repo.programShelf(user)
                     } catch (e: CancellationException) { throw e } catch (_: Exception) { continue }
-                    if (!anchor.isAttachedToWindow || user != shelfUser || pending !== shelfSave) continue
+                    if (!anchor.isAttachedToWindow || user != shelfUser || pending !== shelfSave ||
+                        repo.uiStateFlow.value.activeUser?.id != user || repo.uiStateFlow.value.authRequired) continue
                     val labels = shelf.labels()
                     if (libraryStars != shelf.stars.toSet() || recentPrograms != shelf.recent || !programFilters.contentEquals(labels)) {
                         applyShelf(shelf)
@@ -269,7 +272,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 launch { repo.localDaemon.localTelemetry.collect {
                     if (it.weightEnabled) dismissAllowingStateLoss() else refreshRecoveryAction()
                 } }
-                launch { repo.uiStateFlow.collect { refreshRecoveryAction() } }
+                launch { repo.uiStateFlow.collect {
+                    refreshRecoveryAction()
+                    refreshProgramOwner()
+                } }
                 launch { repo.localDaemon.connected.collect { refreshRecoveryAction() } }
                 // Freshness can expire or recover without a distinct UI/telemetry value.
                 launch {
@@ -286,6 +292,17 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     override fun onDestroyView() {
         recoveryAction = null
         super.onDestroyView()
+    }
+
+    private fun refreshProgramOwner() {
+        if (selectedTab != 2 || !isAdded || repo.isWeightCurrentlyEngaged()) return
+        val state = repo.uiStateFlow.value
+        if (renderedProgramUserId != state.activeUser?.id || renderedProgramLocked != state.authRequired) {
+            // Replacing the host also invalidates in-flight callbacks for the old lifter.
+            shelfWatch?.cancel()
+            if (renderedProgramUserId != state.activeUser?.id) showingDay = false
+            renderContent()
+        }
     }
 
     private fun canRecover(userId: String): Boolean {
@@ -515,9 +532,19 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     private fun renderPrograms() {
         val r = repo
-        val user = r.uiStateFlow.value.activeUser ?: return
+        val state = r.uiStateFlow.value
+        renderedProgramUserId = state.activeUser?.id
+        renderedProgramLocked = state.authRequired
+        if (state.authRequired) {
+            contentContainer.addView(makeSectionLabel("Unlock to view programs"))
+            return
+        }
+        val user = state.activeUser ?: return
         val host = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         contentContainer.addView(host)
+        fun current() = isAdded && host.parent == contentContainer &&
+            r.uiStateFlow.value.activeUser?.id == user.id && !r.uiStateFlow.value.authRequired &&
+            !r.isWeightCurrentlyEngaged()
         host.addView(makeSectionLabel("Loading programs…"))
         viewLifecycleOwner.lifecycleScope.launch {
             val plans = try {
@@ -525,26 +552,26 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (isAdded) {
+                if (current()) {
                     host.removeAllViews()
                     host.addView(makeSectionLabel("Could not load programs"))
                 }
                 return@launch
             }
-            if (!isAdded || host.parent == null || r.uiStateFlow.value.activeUser?.id != user.id) return@launch
+            if (!current()) return@launch
             host.removeAllViews()
-            highLoad = try {
+            val loadedHighLoad = try {
                 r.localEngine.db.muscleReadiness(user.id,System.currentTimeMillis()).muscles
                     .filter { it.recentExposure>=3 }.sortedByDescending { it.recentExposure }.map { it.group }
             } catch(e:CancellationException) { throw e } catch(_:Exception) { emptyList() }
-            scores = try {
+            val loadedScores = try {
                 if (plans.any { it.completed > 0 }) r.localEngine.db.strengthReportFor(user.id)?.history.orEmpty() else emptyList()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 emptyList()
             }
-            if(!isAdded || host.parent==null || r.uiStateFlow.value.activeUser?.id!=user.id) return@launch
+            if (!current()) return@launch
             val activePlan=plans.firstOrNull { it.state.status=="active" }
             val resumeId = try {
                 activePlan?.let { r.localEngine.db.interruptedSession(it) }
@@ -553,17 +580,18 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             } catch (_: Exception) {
                 null
             }
-            if(!isAdded || host.parent==null || r.uiStateFlow.value.activeUser?.id!=user.id) return@launch
+            if (!current()) return@launch
             shelfSave?.join()
+            if (!current()) return@launch
             val shelf = try {
                 r.programShelf(user.id)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (isAdded && host.parent != null) host.addView(makeSectionLabel("Could not load program preferences"))
+                if (current()) host.addView(makeSectionLabel("Could not load program preferences"))
                 return@launch
             }
-            if(!isAdded || host.parent==null || r.uiStateFlow.value.activeUser?.id!=user.id) return@launch
+            if (!current()) return@launch
             if (shelfUser != user.id) {
                 programQuery = ""
                 programInitial = null
@@ -573,6 +601,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 resultOffset = 0
             }
             shelfUser=user.id
+            highLoad = loadedHighLoad
+            scores = loadedScores
             applyShelf(shelf)
             enrollmentHistory=plans
             val focus = plans.find { it.id == arguments?.getString("planId") }
@@ -809,11 +839,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (ready()) {
-                    results.addView(makeSectionLabel("Could not load workouts"))
-                    results.programRow(makePillButton("Retry catalog") { if (ready()) showWorkouts(host) })
-                }
-                return@launch
+                null
             }
             if (isAdded && results.isAttachedToWindow && repo.uiStateFlow.value.activeUser?.id == userId) {
                 repo.uiStateFlow.first { state ->
@@ -821,6 +847,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 }
             }
             if (!ready()) return@launch
+            if (workouts == null) {
+                results.addView(makeSectionLabel("Could not load workouts"))
+                results.programRow(makePillButton("Retry catalog") { if (ready()) showWorkouts(host) })
+                return@launch
+            }
             var starting = false
             fun render() {
                 val query = search.text.toString().trim()
@@ -889,7 +920,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         fun ready() = isAdded && host.isAttachedToWindow && repo.canEditProgramForActiveLifter(userId)
         if (!ready()) return
         host.removeAllViews()
-        host.programRow(makePillButton("My Programs") { if (ready()) renderContent() })
+        host.programRow(makePillButton("My Programs") {
+            if (isAdded && host.isAttachedToWindow && !repo.isWeightCurrentlyEngaged()) renderContent()
+        })
         val loading = makeSectionLabel("Loading program catalog…")
         host.addView(loading)
         viewLifecycleOwner.lifecycleScope.launch {
@@ -1268,6 +1301,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 }
                 searchIndex = withContext(kotlinx.coroutines.Dispatchers.Default) { ProgramSearch(plans, movements) }
             }
+            if (isAdded && catalog.isAttachedToWindow && repo.uiStateFlow.value.activeUser?.id == user) {
+                repo.uiStateFlow.first { state ->
+                    !state.authChecking || state.authRequired || state.activeUser?.id != user
+                }
+            }
             if (ready()) filter(search.text.toString(), restore = true)
         }
     }
@@ -1275,15 +1313,19 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private fun showLibraryDetail(host: LinearLayout, plan: LibraryProgram) {
         (contentContainer.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
         val library = repo.localEngine.db.programLibrary
+        val userId = shelfUser
         host.removeAllViews()
         host.programRow(makePillButton("Back to library") { loadLibrary(host) })
         val body = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         host.addView(body)
+        fun current() = isAdded && body.isAttachedToWindow &&
+            repo.uiStateFlow.value.activeUser?.id == userId && !repo.uiStateFlow.value.authRequired &&
+            !repo.isWeightCurrentlyEngaged()
         recentPrograms=(listOf(plan.id)+recentPrograms.filterNot { it==plan.id }).take(20)
         saveShelf(ShelfEdit("view", plan.id))
         val star=makePillButton(if(plan.id in libraryStars) "★ Favorite" else "☆ Favorite") {}
         star.setOnClickListener {
-            if(repo.uiStateFlow.value.authRequired || repo.uiStateFlow.value.activeUser?.id!=shelfUser) return@setOnClickListener
+            if (!current() || repo.uiStateFlow.value.authChecking) return@setOnClickListener
             libraryStars=if(plan.id in libraryStars) libraryStars-plan.id else libraryStars+plan.id
             star.text=if(plan.id in libraryStars) "★ Favorite" else "☆ Favorite"
             saveShelf(ShelfEdit("favorite", plan.id, plan.id in libraryStars))
@@ -1300,17 +1342,15 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             } catch (_: Exception) {
                 emptyList()
             }
-            if (!isAdded || body.parent == null) return@launch
+            if (!current()) return@launch
             if (days.isEmpty()) {
                 body.addView(makeSectionLabel("Schedule unavailable"))
-                val userId = shelfUser
                 body.programRow(makePillButton("Retry catalog") {
                     if (body.isAttachedToWindow && repo.canEditProgramForActiveLifter(userId)) loadLibrary(host)
                 })
             }
-            val userId = repo.uiStateFlow.value.activeUser?.id ?: return@launch
             val previous = repo.localEngine.db.listPrograms(userId).firstOrNull { it.state.root == libraryPlanId(userId, plan.id) }
-            if (!isAdded || !body.isAttachedToWindow) return@launch
+            if (!current()) return@launch
             if (days.isNotEmpty()) {
                 val completed = previous?.completed ?: 0
                 val label = when {
@@ -1369,7 +1409,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 }
             }
             if (days.isNotEmpty()) body.programRow(makePillButton("Use my saved routines") {
-                adaptLibraryProgram(plan, days)
+                if (current() && !repo.uiStateFlow.value.authChecking) adaptLibraryProgram(plan, days)
             })
             for ((week, entries) in days.groupBy { it.week }) {
                 body.addView(makeSectionLabel("Week $week"))
@@ -1380,6 +1420,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         visibility = View.GONE
                     }
                     body.programRow(makePillButton("D${entry.day}   ${entry.title}$time") {
+                        if (!current() || repo.uiStateFlow.value.authChecking) return@makePillButton
                         if (info.visibility == View.VISIBLE) {
                             info.visibility = View.GONE
                             return@makePillButton
@@ -1395,7 +1436,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                             } catch (_: Exception) {
                                 emptyList()
                             }
-                            if (isAdded && body.parent != null) {
+                            if (current()) {
                                 info.removeAllViews()
                                 if (sets.isEmpty()) info.addView(makeSectionLabel("Sets unavailable"))
                                 for ((block, steps) in sets.groupBy { it.block }) {
