@@ -2339,6 +2339,12 @@ class SwonalDatabase(
     }
 
     private fun migrateNativeTemplateBlocks(c: SQLiteConnection) {
+        // A downgraded APK can replace the legacy placeholder without knowing about
+        // the native column. Honor that replacement before migrating native prescriptions.
+        c.execSQL("""
+            UPDATE workout_templates SET native_blocks_json=NULL
+            WHERE native_blocks_json IS NOT NULL AND blocks_json <> '[]'
+        """.trimIndent())
         val native = c.prepare("SELECT id, blocks_json FROM workout_templates WHERE native_blocks_json IS NULL").useStmt { s ->
             buildList { while (s.step()) nativeTemplateBlocks(s.getText(1))?.let { add(s.getText(0) to it) } }
         }

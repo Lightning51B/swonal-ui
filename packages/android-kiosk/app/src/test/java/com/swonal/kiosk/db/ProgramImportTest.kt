@@ -305,12 +305,15 @@ class ProgramImportTest {
             assertEquals(lifter.id, engine.getSessionState().activeUserId)
             assertTrue(db.programLibrary.programIds().isEmpty())
             assertTrue(db.programLibrary.list().isEmpty())
+            assertTrue(db.programLibrary.workouts().isEmpty())
             assertTrue(journal.exists())
             assertTrue(runCatching { db.programLibrary.packageMissing(setOf("p"), File(root, "export.zip")) }.isFailure)
             catalog.copyTo(File(journal, "previous.db"))
             db.recoverPendingCatalogImport()
             assertFalse(journal.exists())
             assertTrue(db.programLibrary.programIds().isNotEmpty())
+            assertTrue(db.programLibrary.list().isNotEmpty())
+            assertTrue(db.programLibrary.workouts().isNotEmpty())
         } finally { db.close(); root.deleteRecursively() }
     }
 

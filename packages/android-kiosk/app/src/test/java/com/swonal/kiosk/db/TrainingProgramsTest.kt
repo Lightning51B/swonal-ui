@@ -74,6 +74,42 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun downgradedTemplateWriterReplacementSurvivesUpgrade() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("downgraded-template").toFile()
+        val path = File(root, "personal.db").path
+        try {
+            val id = SwonalDatabase(path).use { db ->
+                val user = db.createUser("Lifter")
+                val exercise = db.createExercise("Press", "Chest")
+                val nativeBlocks = listOf(com.swonal.kiosk.model.WorkoutBlock(items = listOf(
+                    com.swonal.kiosk.model.WorkoutBlockItem(exercise.id, sets = 2, setTargets = listOf(
+                        com.swonal.kiosk.model.SetTarget(reps = 8), com.swonal.kiosk.model.SetTarget(reps = 6)))
+                )))
+                val native = db.createTemplate(user.id, "Native", null, nativeBlocks)
+                val replacement = listOf(com.swonal.kiosk.model.WorkoutBlock(items = listOf(
+                    com.swonal.kiosk.model.WorkoutBlockItem(exercise.id, sets = 3, targetReps = 12)
+                )))
+                // Prior APK writes the legacy column and revision, leaving native_blocks_json untouched.
+                db.withTx { c ->
+                    c.prepare("UPDATE workout_templates SET blocks_json=?, updated_at_ms=updated_at_ms+1, dirty_sync=1 WHERE id=?").useStmt {
+                        it.bindText(1, com.swonal.kiosk.model.SwonalJson.encodeToString(replacement))
+                        it.bindText(2, native.id)
+                        it.step()
+                    }
+                }
+                native.id to replacement
+            }
+            repeat(2) {
+                SwonalDatabase(path).use { reopened ->
+                    assertEquals(id.second, reopened.getTemplateById(id.first)?.blocks)
+                    val restored = reopened.exportRestoreBundle().templates.single { it.id == id.first }
+                    assertEquals(null, restored.nativeBlocksJson)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun lockedRestoreRollsBackProgramsAndShelves() = runBlocking {
         val db = SwonalDatabase(":memory:")
         try {
