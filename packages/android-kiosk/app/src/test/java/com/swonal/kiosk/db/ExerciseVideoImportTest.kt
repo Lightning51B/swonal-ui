@@ -3,6 +3,9 @@ package com.swonal.kiosk.db
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -39,6 +42,9 @@ class ExerciseVideoImportTest {
             }
             assertEquals(ExerciseVideoImportResult(1, listOf(custom.key, "unknown")), install(1))
             val first = db.getExerciseById(entry.id)!!.mediaUrl!!
+            db.markPushedClean(db.collectSyncPushRequest())
+            db.updateExercise(entry.id, mediaUrl = first, updateMediaUrl = true)
+            assertTrue(db.collectSyncPushRequest().exercises.none { it.id == entry.id })
             db.updateExercise(entry.id, notes = "Shared note")
             val shared = db.collectSyncPushRequest().exercises.single { it.id == entry.id }
             assertEquals(entry.mediaUrl, shared.mediaUrl)
@@ -68,7 +74,7 @@ class ExerciseVideoImportTest {
             assertNotEquals("/media/custom.mp4", overwritten)
             assertTrue(File(mediaDir, overwritten.substringAfterLast('/')).isFile)
             assertEquals(3, mediaDir.listFiles()!!.size)
-            val customShared = db.collectSyncPushRequest().exercises.single { it.id == custom.id }
+            val customShared = db.exportRestoreBundle().exercises.single { it.id == custom.id }
             assertEquals("/media/custom.mp4", customShared.mediaUrl)
             db.applyPulledSync(SyncPullResponse(exercises = listOf(customShared.copy(
                 mediaUrl = "/media/form-demo-${custom.key}-${"a".repeat(64)}.mp4", updatedAtMs = Long.MAX_VALUE / 2
@@ -77,6 +83,41 @@ class ExerciseVideoImportTest {
             db.updateExercise(custom.id, mediaUrl = "/media/manual.mp4", updateMediaUrl = true)
             assertEquals("/media/manual.mp4", db.getExerciseById(custom.id)!!.mediaUrl)
             assertEquals(null, db.exportRestoreBundle().exercises.single { it.id == custom.id }.videoPackMediaUrl)
+        }
+    }
+
+    @Test fun `rollback removes unpublished clips and cancellation after commit preserves them`() = runBlocking {
+        val catalog = ExerciseCatalogTest.builtIn()
+        val entry = catalog.entries.first { it.key == "barbell-bicep-curl" }
+        val mediaDir = File(temp, "media").apply { mkdir() }
+        val archive = pack("animations/${entry.key}.mp4" to 1)
+        SwonalDatabase(File(temp, "rollback.db").path).use { db ->
+            db.seedIfEmpty("{}", false, catalog)
+            var checks = 0
+            var committed = 0
+            val failed = runCatching { archive.inputStream().use {
+                db.importExerciseVideos(it, archive.length(), mediaDir, catalog,
+                    unlocked = { ++checks == 1 }, onCommitted = { committed++ }) { true }
+            } }
+            assertTrue(failed.isFailure)
+            assertEquals(0, committed)
+            assertEquals(entry.mediaUrl, db.getExerciseById(entry.id)?.mediaUrl)
+            assertTrue(mediaDir.listFiles()!!.isEmpty())
+
+            lateinit var importing: Job
+            importing = launch(start = CoroutineStart.LAZY) {
+                archive.inputStream().use {
+                    db.importExerciseVideos(it, archive.length(), mediaDir, catalog, unlocked = { true },
+                        onCommitted = { committed++; importing.cancel() }) { true }
+                }
+            }
+            importing.start()
+            importing.join()
+            assertTrue(importing.isCancelled)
+            assertEquals(1, committed)
+            val installed = db.getExerciseById(entry.id)!!.mediaUrl!!
+            assertTrue(File(mediaDir, installed.substringAfterLast('/')).isFile)
+            assertNotEquals(entry.mediaUrl, installed)
         }
     }
 

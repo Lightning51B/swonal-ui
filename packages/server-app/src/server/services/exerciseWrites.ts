@@ -153,6 +153,8 @@ export async function createExercise(
         name: rest.name,
         muscleGroups: existing.muscleGroups,
         sides: existing.sides,
+        mediaUrl: existing.mediaUrl,
+        videoPackMediaUrl: existing.videoPackMediaUrl,
         // A restore only goes through while the row is still deleted: if a concurrent create restored it first,
         // this matches nothing and the loop reads the live row again (refused in 'refuse' mode).
         deletedAt: existing.deletedAt,
@@ -161,8 +163,10 @@ export async function createExercise(
         ...rest,
         ...allowed,
         ...fieldsForUpdate({ ...given, unilateral: unilateral ?? isUnilateral }, existing),
-        mediaUrl: rest.mediaUrl || null,
-        videoPackMediaUrl: null,
+        mediaUrl: existing.videoPackMediaUrl && rest.mediaUrl === existing.videoPackMediaUrl
+          ? existing.mediaUrl : rest.mediaUrl || null,
+        videoPackMediaUrl: existing.videoPackMediaUrl && rest.mediaUrl === existing.videoPackMediaUrl
+          ? existing.videoPackMediaUrl : null,
         deletedAt: null,
       },
     });
@@ -234,6 +238,8 @@ export async function updateExercise(id: string, parsed: UpdateExerciseInput): P
           allowedHeights: existing.allowedHeights,
           allowedRotations: existing.allowedRotations,
           allowedAngles: existing.allowedAngles,
+          mediaUrl: existing.mediaUrl,
+          videoPackMediaUrl: existing.videoPackMediaUrl,
         },
         data: {
           ...rest,

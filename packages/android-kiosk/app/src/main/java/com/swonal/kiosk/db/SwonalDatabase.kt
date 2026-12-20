@@ -1183,6 +1183,10 @@ class SwonalDatabase(
             sides = nextSides,
             tracking = ExerciseFields.trackingOrNull(tracking) ?: existing.tracking
         ))
+        // Saving the already installed local video must not create a shared exercise revision.
+        if (localVideo != null && mediaUrl == localVideo && next == existing && nextStored == stored) {
+            return@withTx existing.copy(mediaUrl = localVideo)
+        }
         val nowMs = System.currentTimeMillis()
         c.prepare(
             """

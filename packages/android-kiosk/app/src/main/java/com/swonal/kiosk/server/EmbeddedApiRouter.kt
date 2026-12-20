@@ -1,11 +1,11 @@
 package com.swonal.kiosk.server
 
-import com.swonal.kiosk.db.MAX_VIDEO_PACK_BYTES
-import com.swonal.kiosk.db.importExerciseVideos
 import com.swonal.kiosk.db.RestoreBundleDto
 import com.swonal.kiosk.db.SyncPullResponse
 import com.swonal.kiosk.db.applyPulledSync
 import com.swonal.kiosk.db.exportRestoreBundle
+import com.swonal.kiosk.db.importExerciseVideos
+import com.swonal.kiosk.db.MAX_VIDEO_PACK_BYTES
 import com.swonal.kiosk.db.getFriendActivityByEventId
 import com.swonal.kiosk.db.history.muscleReadiness
 import com.swonal.kiosk.history.toJson
@@ -39,7 +39,9 @@ import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Method
 import fi.iki.elonen.NanoHTTPD.Response
 import fi.iki.elonen.NanoHTTPD.Response.Status
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
@@ -473,22 +475,29 @@ class EmbeddedApiRouter(
             if (size > MAX_VIDEO_PACK_BYTES) return error(Status.PAYLOAD_TOO_LARGE, "Video pack exceeds 128 MiB.")
             if (repo.uiStateFlow.value.authRequired) return error(Status.FORBIDDEN, "Kiosk is locked.")
             if (!videoImportMutex.tryLock()) return error(Status.CONFLICT, "Another video pack is importing.")
+            var committed = false
             try {
                 val result = engine.db.importExerciseVideos(
                     session.inputStream, size, server.mediaDir, repo.builtInExerciseCatalog(),
                     unlocked = { !repo.uiStateFlow.value.authRequired },
-                    overwriteExistingMedia = queryParam(session, "overwrite") == "true"
+                    overwriteExistingMedia = queryParam(session, "overwrite") == "true",
+                    onCommitted = { committed = true }
                 ) { !repo.uiStateFlow.value.authRequired && server.checkRequestAuth(session).authenticated }
-                repo.refreshAppState()
-                repo.notifyDirtySync()
-                server.broadcastWsEvent("exercises_updated")
                 return jsonOk(SwonalJson.encodeToString(result))
             } catch (_: IllegalArgumentException) {
                 return error(Status.BAD_REQUEST, "Invalid video pack or import unavailable.")
             } catch (_: java.util.zip.ZipException) {
                 return error(Status.BAD_REQUEST, "Invalid video ZIP.")
             } finally {
-                videoImportMutex.unlock()
+                try {
+                    // Publication is durable even if the request is cancelled after COMMIT.
+                    if (committed) withContext(NonCancellable) {
+                        repo.refreshAppState()
+                        server.broadcastWsEvent("exercises_updated")
+                    }
+                } finally {
+                    videoImportMutex.unlock()
+                }
             }
         }
         if (segs.size == 2 && m == Method.GET) {

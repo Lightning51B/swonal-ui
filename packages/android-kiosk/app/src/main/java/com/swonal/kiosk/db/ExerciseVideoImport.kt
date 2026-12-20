@@ -7,6 +7,8 @@ import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
@@ -71,7 +73,8 @@ internal fun readVideoPack(archive: File, staging: File): Map<String, File> = Zi
 
 internal suspend fun SwonalDatabase.importExerciseVideos(
     input: InputStream, size: Long, mediaDir: File, catalog: BuiltInExerciseCatalog?,
-    unlocked: () -> Boolean, overwriteExistingMedia: Boolean = false, authorized: suspend () -> Boolean
+    unlocked: () -> Boolean, overwriteExistingMedia: Boolean = false,
+    onCommitted: () -> Unit = {}, authorized: suspend () -> Boolean
 ): ExerciseVideoImportResult = withContext(Dispatchers.IO) {
     require(size in 1..MAX_VIDEO_PACK_BYTES)
     val staging = File.createTempFile("video-import-", ".tmp", mediaDir.parentFile).apply {
@@ -85,6 +88,7 @@ internal suspend fun SwonalDatabase.importExerciseVideos(
             val buffer = ByteArray(64 * 1024)
             var left = size
             while (left > 0) {
+                currentCoroutineContext().ensureActive()
                 val count = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
                 require(count > 0) { "Incomplete video pack." }
                 out.write(buffer, 0, count)
@@ -94,7 +98,10 @@ internal suspend fun SwonalDatabase.importExerciseVideos(
         val clips = readVideoPack(archive, staging)
         val stock = catalog?.entries.orEmpty().associate { it.key to it.mediaUrl }
         require(authorized()) { "Authentication required." }
-        val result = withTx(afterCommit = { committed = true }) { db ->
+        val result = withTx(afterCommit = {
+            committed = true
+            onCommitted()
+        }) { db ->
             require(unlocked()) { "Kiosk is locked." }
             val skipped = mutableListOf<String>()
             var imported = 0

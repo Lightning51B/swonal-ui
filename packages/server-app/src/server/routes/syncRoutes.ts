@@ -1,4 +1,3 @@
-import { isVideoPackMedia } from '../services/exerciseVideoImport';
 import { Router } from 'express';
 import { endDeletedActiveSession, sessionCoordinator } from '../services/sessionState';
 import { z } from 'zod';
@@ -6,6 +5,7 @@ import { prisma } from '../db';
 import { SetPlanSchema, setPlanColumns } from '../setPlan';
 import { setVolumeLb, syncedAssistedColumns } from '../setVolume';
 import { exerciseIdsInBlocks, findUnknownExerciseIds } from '../services/exerciseValidation';
+import { isVideoPackMedia } from '../services/exerciseVideoImport';
 import {
   clearPendingQueuedWorkout,
   getPendingQueuedWorkout,
