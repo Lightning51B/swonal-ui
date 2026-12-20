@@ -940,7 +940,7 @@ class EmbeddedApiRouter(
                     personalRecords = bundle.personalRecords,
                     friends = bundle.friends
                 )
-                repo.localDb.applyPulledSync(pull) { engine.inProgressSessionIds() }
+                repo.localDb.applyPulledSync(pull, restoreLocalVideoPacks = true) { engine.inProgressSessionIds() }
                 repo.refreshAppState()
                 repo.notifyDirtySync()
                 server.broadcastWsEvent("users_updated")

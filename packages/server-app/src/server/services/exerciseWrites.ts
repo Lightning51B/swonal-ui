@@ -162,6 +162,7 @@ export async function createExercise(
         ...allowed,
         ...fieldsForUpdate({ ...given, unilateral: unilateral ?? isUnilateral }, existing),
         mediaUrl: rest.mediaUrl || null,
+        videoPackMediaUrl: null,
         deletedAt: null,
       },
     });
@@ -236,6 +237,11 @@ export async function updateExercise(id: string, parsed: UpdateExerciseInput): P
         },
         data: {
           ...rest,
+          ...(rest.mediaUrl !== undefined ? (
+            existing.videoPackMediaUrl && rest.mediaUrl === existing.videoPackMediaUrl
+              ? { mediaUrl: existing.mediaUrl }
+              : { videoPackMediaUrl: null }
+          ) : {}),
           ...serializeAllowedPositions({ allowedHeights, allowedRotations, allowedAngles }),
           ...fieldsForUpdate(
             {

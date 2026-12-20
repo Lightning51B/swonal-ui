@@ -30,7 +30,19 @@ it('imports video ZIPs by catalog key, updates imported media and preserves cust
     expect(readdirSync(media)).toEqual([]);
     const files = { [`animations/${entry.key}.mp4`]: clip(1), [`animations/${custom.key}.mp4`]: clip(1), 'animations/unknown.mp4': clip(1) };
     expect(await (await upload(files)).json()).toEqual({ imported: 1, skipped: [custom.key, 'unknown'] });
-    const first = (await exercise(entry.key)).mediaUrl!;
+    const first = (await exercise(entry.key)).videoPackMediaUrl!;
+    expect((await exercise(entry.key)).mediaUrl).toBe(entry.mediaUrl);
+    const publicExercises = await (await fetch(url + '/api/exercises')).json();
+    expect(publicExercises.find((e: { id: string }) => e.id === stock.id).mediaUrl).toBe(first);
+    const pulled = await (await fetch(url + '/api/sync/pull?since=0')).json();
+    const shared = pulled.exercises.find((e: { id: string }) => e.id === stock.id);
+    expect(shared.mediaUrl).toBe(entry.mediaUrl);
+    expect(shared.videoPackMediaUrl).toBeUndefined();
+    const preserved = pulled.exercises.find((e: { id: string }) => e.id === other.id);
+    const push = await fetch(url + '/api/sync/push', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'legacy-preview', exercises: [{ ...preserved, mediaUrl: `/media/form-demo-${custom.key}-${'a'.repeat(64)}.mp4`, updatedAtMs: Date.now() + 5000 }] }) });
+    expect(push.status).toBe(200);
+    expect((await exercise(custom.key)).mediaUrl).toBe('/media/custom.mp4');
     expect(readFileSync(join(media, first.split('/').at(-1)!))).toEqual(clip(1));
     expect((await fetch(url + first)).status).toBe(200);
     expect((await exercise(custom.key)).mediaUrl).toBe('/media/custom.mp4');
@@ -42,16 +54,22 @@ it('imports video ZIPs by catalog key, updates imported media and preserves cust
     expect(readFileSync(join(media, first.split('/').at(-1)!))).toEqual(clip(1));
     expect(readdirSync(media)).toHaveLength(1);
     expect(await (await upload({ [`animations/${entry.key}.mp4`]: clip(2) })).json()).toEqual({ imported: 1, skipped: [] });
-    expect((await exercise(entry.key)).mediaUrl).not.toBe(first);
+    expect((await exercise(entry.key)).videoPackMediaUrl).not.toBe(first);
     expect(readdirSync(media)).toHaveLength(2);
     expect(await (await upload(files, true)).json()).toEqual({ imported: 2, skipped: ['unknown'] });
-    const overwritten = (await exercise(custom.key)).mediaUrl!;
+    const overwritten = (await exercise(custom.key)).videoPackMediaUrl!;
+    expect((await exercise(custom.key)).mediaUrl).toBe('/media/custom.mp4');
     expect(overwritten).not.toBe('/media/custom.mp4');
     expect(readFileSync(join(media, overwritten.split('/').at(-1)!))).toEqual(clip(1));
     expect(readdirSync(media)).toHaveLength(3);
+    const saved = await fetch(url + `/api/exercises/${other.id}/media`, { method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mediaUrl: '/media/manual.mp4' }) });
+    expect(saved.status).toBe(200);
+    expect((await exercise(custom.key)).videoPackMediaUrl).toBeNull();
+    expect((await exercise(custom.key)).mediaUrl).toBe('/media/manual.mp4');
   } finally {
-    await prisma.exercise.update({ where: { id: stock.id }, data: { mediaUrl: stock.mediaUrl } });
-    await prisma.exercise.update({ where: { id: other.id }, data: { mediaUrl: other.mediaUrl } });
+    await prisma.exercise.update({ where: { id: stock.id }, data: { mediaUrl: stock.mediaUrl, videoPackMediaUrl: stock.videoPackMediaUrl } });
+    await prisma.exercise.update({ where: { id: other.id }, data: { mediaUrl: other.mediaUrl, videoPackMediaUrl: other.videoPackMediaUrl } });
     await server.close();
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });

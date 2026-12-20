@@ -1,3 +1,4 @@
+import { isVideoPackMedia } from '../services/exerciseVideoImport';
 import { Router } from 'express';
 import { endDeletedActiveSession, sessionCoordinator } from '../services/sessionState';
 import { z } from 'zod';
@@ -472,7 +473,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
                 ...normalizeSyncedAllowedPositions(ex),
                 ...syncedExerciseFields(ex),
                 notes: ex.notes ?? null,
-                mediaUrl: ex.mediaUrl ?? null,
+                mediaUrl: isVideoPackMedia(ex.mediaUrl) ? null : ex.mediaUrl ?? null,
                 ...syncedCatalogFields(ex),
                 deletedAt,
               },
@@ -493,7 +494,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
                 ...normalizeSyncedAllowedPositions(ex, existing),
                 ...syncedExerciseFields(ex, existing),
                 notes: ex.notes ?? null,
-                mediaUrl: ex.mediaUrl ?? null,
+                mediaUrl: isVideoPackMedia(ex.mediaUrl) ? existing.mediaUrl : ex.mediaUrl ?? null,
                 ...syncedCatalogFields(ex, existing, existing.id === ex.id),
                 deletedAt,
               },

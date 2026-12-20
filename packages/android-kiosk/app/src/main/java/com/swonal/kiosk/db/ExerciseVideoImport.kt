@@ -23,6 +23,9 @@ internal fun videoDestination(key: String, bytes: ByteArray): String {
     return "form-demo-$key-$digest.mp4"
 }
 
+internal fun isVideoPackMedia(url: String?): Boolean =
+    url?.matches(Regex("/media/form-demo-[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{64}\\.mp4")) == true
+
 internal fun canImportVideo(key: String, current: String?, stock: String?): Boolean =
     current.isNullOrBlank() || (stock != null && current == stock && stock.endsWith(".svg")) ||
         current == "/media/program-$key.mp4" ||
@@ -96,7 +99,7 @@ internal suspend fun SwonalDatabase.importExerciseVideos(
             val skipped = mutableListOf<String>()
             var imported = 0
             for ((key, clip) in clips) {
-                val candidates = db.prepare("SELECT id, media_url FROM exercises WHERE catalog_key = ? AND deleted_at_ms IS NULL").useStmt { s ->
+                val candidates = db.prepare("SELECT id, COALESCE(video_pack_media_url, media_url) FROM exercises WHERE catalog_key = ? AND deleted_at_ms IS NULL").useStmt { s ->
                     s.bindText(1, key)
                     buildList {
                         while (s.step()) add(s.getText(0) to if (s.isNull(1)) null else s.getText(1))
@@ -121,10 +124,11 @@ internal suspend fun SwonalDatabase.importExerciseVideos(
                 }
                 val url = "/media/${dest.name}"
                 if (match.second != url) {
-                    db.prepare("UPDATE exercises SET media_url = ?, updated_at_ms = ?, dirty_sync = 1 WHERE id = ?").useStmt { s ->
+                    // This local media file cannot be played on a peer until it imports its own copy.
+                    // Leave the shared URL, timestamp and dirty flag untouched.
+                    db.prepare("UPDATE exercises SET video_pack_media_url = ? WHERE id = ?").useStmt { s ->
                         s.bindText(1, url)
-                        s.bindLong(2, System.currentTimeMillis())
-                        s.bindText(3, match.first)
+                        s.bindText(2, match.first)
                         s.step()
                     }
                 }

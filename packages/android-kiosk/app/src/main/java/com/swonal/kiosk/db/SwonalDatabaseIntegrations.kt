@@ -698,6 +698,12 @@ private fun SwonalDatabase.remapExerciseIdUnlocked(c: SQLiteConnection, oldId: S
         for (i in 17..20) s.bindText(i, oldId)
         s.step()
     }
+    // Preserve an installed video when the server gives the same exercise a canonical ID.
+    c.prepare("UPDATE exercises SET video_pack_media_url = COALESCE(video_pack_media_url, (SELECT video_pack_media_url FROM exercises WHERE id = ?)) WHERE id = ?").useStmt { s ->
+        s.bindText(1, oldId)
+        s.bindText(2, newId)
+        s.step()
+    }
     // The canonical row keeps the local catalog bookkeeping (the pull then fills or keeps it).
     c.prepare(
         """
@@ -837,6 +843,7 @@ suspend fun SwonalDatabase.applyPulledSync(
     pull: SyncPullResponse,
     preferRemoteOnInitialImport: Boolean = false,
     rebuildWholePrLog: Boolean = false,
+    restoreLocalVideoPacks: Boolean = false,
     /**
      * The workouts in progress (read inside the transaction): the active one and any being finished.
      * A pull never edits or deletes them.
@@ -890,6 +897,15 @@ suspend fun SwonalDatabase.applyPulledSync(
                     ExerciseFields.sidesOrNull(getNullableText(s, 1))
             } else null
         }
+        // An earlier prerelease sent its device-local video as shared media. Preserve the
+        // receiver's link instead of adopting a filename whose bytes may not exist here.
+        val legacyPack = isVideoPackMedia(ex.mediaUrl)
+        val incomingMedia = if (legacyPack) {
+            c.prepare("SELECT media_url FROM exercises WHERE id = ?").useStmt { s ->
+                s.bindText(1, ex.id)
+                if (s.step()) getNullableText(s, 0) else null
+            }
+        } else ex.mediaUrl
         val groupsWrite = ExerciseFields.resolveMuscleGroupsWrite(ex.muscleGroup, ex.muscleGroups, storedFields?.first)
         val sidesWrite = ExerciseFields.resolveSidesWrite(ex.sides, ex.unilateral, storedFields?.second)
         c.prepare(
@@ -940,7 +956,7 @@ suspend fun SwonalDatabase.applyPulledSync(
             s.bindInt(7, ex.recommendedAngle)
             s.bindInt(8, if (sidesWrite.unilateral ?: ex.unilateral) 1 else 0)
             bindNullableText(s, 9, ex.notes)
-            bindNullableText(s, 10, ex.mediaUrl)
+            bindNullableText(s, 10, incomingMedia)
             s.bindLong(11, ex.updatedAtMs)
             bindNullableLong(s, 12, ex.deletedAtMs)
             // Missing allowed* -> '' for brand-new rows; existing rows keep local sets (flags 23-25).
@@ -956,6 +972,14 @@ suspend fun SwonalDatabase.applyPulledSync(
             s.bindInt(24, if (ex.allowedRotations != null) 1 else 0)
             s.bindInt(25, if (ex.allowedAngles != null) 1 else 0)
             s.step()
+        }
+        val restoredVideo = ex.videoPackMediaUrl ?: ex.mediaUrl.takeIf { legacyPack }
+        if (restoreLocalVideoPacks && isVideoPackMedia(restoredVideo)) {
+            c.prepare("UPDATE exercises SET video_pack_media_url = ? WHERE id = ?").useStmt { s ->
+                s.bindText(1, restoredVideo!!)
+                s.bindText(2, ex.id)
+                s.step()
+            }
         }
     }
 
@@ -1254,7 +1278,7 @@ suspend fun SwonalDatabase.exportRestoreBundle(): RestoreBundleDto = withDb { c 
         }
     }
     val exercises = mutableListOf<StoredExerciseSyncRecord>()
-    c.prepare("SELECT id, name, muscle_group, accessory, recommended_height, recommended_rotation, recommended_angle, unilateral, notes, media_url, updated_at_ms, deleted_at_ms, allowed_heights, allowed_rotations, allowed_angles, catalog_key, catalog_rev, catalog_hash, muscle_groups, place, sides, tracking FROM exercises").useStmt { s ->
+    c.prepare("SELECT id, name, muscle_group, accessory, recommended_height, recommended_rotation, recommended_angle, unilateral, notes, media_url, updated_at_ms, deleted_at_ms, allowed_heights, allowed_rotations, allowed_angles, catalog_key, catalog_rev, catalog_hash, muscle_groups, place, sides, tracking, video_pack_media_url FROM exercises").useStmt { s ->
         while (s.step()) {
             exercises += StoredExerciseSyncRecord(
                 id = s.getText(0), name = s.getText(1), muscleGroup = s.getText(2), accessory = s.getText(3),
@@ -1266,7 +1290,7 @@ suspend fun SwonalDatabase.exportRestoreBundle(): RestoreBundleDto = withDb { c 
                 allowedAngles = getAllowedList(s, 14, ArmPositionSets.ANGLE_RANGE),
                 catalogKey = getNullableText(s, 15),
                 catalogRev = getNullableLong(s, 16)?.toInt(),
-                catalogHash = getNullableText(s, 17)
+                catalogHash = getNullableText(s, 17), videoPackMediaUrl = getNullableText(s, 22)
             ).withStoredFields(readStoredExerciseFields(s, 18))
         }
     }

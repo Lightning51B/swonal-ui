@@ -2571,7 +2571,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
               </select>
             </div>
 
-            <ExerciseVideoImport onImported={() => { setMediaDraftById({}); void refreshBootstrap(); }} />
+            <ExerciseVideoImport onImported={() => { void refreshBootstrap(); }} />
 
             {mediaSaveMsg && <p className="text-xs font-bold text-emerald-400">{mediaSaveMsg}</p>}
 
@@ -2615,6 +2615,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                             });
                             if (resp.ok) {
                               setMediaSaveMsg(`Updated media for ${ex.name}`);
+                              // Keep a draft typed while this save was in flight. Saved drafts can
+                              // follow the refreshed value on subsequent imports.
+                              setMediaDraftById(prev => {
+                                if (prev[ex.id] !== draft) return prev;
+                                const next = { ...prev };
+                                delete next[ex.id];
+                                return next;
+                              });
                               void refreshBootstrap();
                               setTimeout(() => setMediaSaveMsg(null), 3000);
                             }

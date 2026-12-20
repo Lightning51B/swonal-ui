@@ -239,6 +239,7 @@ class SwonalDatabase(
                 unilateral INTEGER NOT NULL DEFAULT 0,
                 notes TEXT,
                 media_url TEXT,
+                video_pack_media_url TEXT,
                 updated_at_ms INTEGER NOT NULL,
                 deleted_at_ms INTEGER,
                 dirty_sync INTEGER NOT NULL DEFAULT 0,
@@ -255,6 +256,8 @@ class SwonalDatabase(
             );
             """.trimIndent()
         )
+        // Local exercise-video selection is separate from the shared exercise media URL.
+        ensureColumnUnlocked(c, "exercises", "video_pack_media_url", "TEXT")
         // Existing installs: add arm-position set columns (comma lists, '' = recommended value only).
         ensureColumnUnlocked(c, "exercises", "allowed_heights", "TEXT NOT NULL DEFAULT ''")
         ensureColumnUnlocked(c, "exercises", "allowed_rotations", "TEXT NOT NULL DEFAULT ''")
@@ -996,7 +999,7 @@ class SwonalDatabase(
         unilateral: Boolean? = null,
         searchQuery: String? = null
     ): List<Exercise> = withDb { c ->
-        val sb = StringBuilder("SELECT $EXERCISE_COLUMNS FROM exercises WHERE deleted_at_ms IS NULL")
+        val sb = StringBuilder("SELECT $EXERCISE_DISPLAY_COLUMNS FROM exercises WHERE deleted_at_ms IS NULL")
         val args = mutableListOf<Any>()
         if (!muscleGroup.isNullOrBlank()) {
             sb.append(" AND muscle_group = ?")
@@ -1035,7 +1038,7 @@ class SwonalDatabase(
 
     suspend fun getExerciseById(exerciseId: String): Exercise? = withDb { c ->
         c.prepare(
-            "SELECT $EXERCISE_COLUMNS FROM exercises WHERE id = ? AND deleted_at_ms IS NULL"
+            "SELECT $EXERCISE_DISPLAY_COLUMNS FROM exercises WHERE id = ? AND deleted_at_ms IS NULL"
         ).useStmt { s ->
             s.bindText(1, exerciseId)
             if (s.step()) readExerciseFromRow(s) else null
@@ -1139,12 +1142,13 @@ class SwonalDatabase(
         sides: String? = null,
         tracking: String? = null
     ): Exercise? = withTx { c ->
-        val (existing, stored) = c.prepare(
-            "SELECT $EXERCISE_COLUMNS FROM exercises WHERE id = ? AND deleted_at_ms IS NULL"
+        val (existing, stored, localVideo) = c.prepare(
+            "SELECT $EXERCISE_COLUMNS, video_pack_media_url FROM exercises WHERE id = ? AND deleted_at_ms IS NULL"
         ).useStmt { s ->
             s.bindText(1, exerciseId)
-            if (s.step()) readExerciseFromRow(s) to readStoredExerciseFields(s, 15) else null
+            if (s.step()) Triple(readExerciseFromRow(s), readStoredExerciseFields(s, 15), getNullableText(s, EXERCISE_COLUMN_COUNT)) else null
         } ?: return@withTx null
+        val changeSharedMedia = (updateMediaUrl || mediaUrl != null) && (mediaUrl != localVideo || localVideo == null)
 
         // The given fields win, keeping muscle_group = muscle_groups[0] and unilateral = sides != together.
         // A field the request leaves out keeps its stored value, also when that is unset: an unset field
@@ -1170,7 +1174,7 @@ class SwonalDatabase(
             recommendedAngle = recommendedAngle ?: existing.recommendedAngle,
             unilateral = nextSides != ExerciseFields.SIDES_TOGETHER,
             notes = if (updateNotes) notes else (notes ?: existing.notes),
-            mediaUrl = if (updateMediaUrl) mediaUrl else (mediaUrl ?: existing.mediaUrl),
+            mediaUrl = if (changeSharedMedia) mediaUrl else existing.mediaUrl,
             allowedHeights = allowedHeights ?: existing.allowedHeights,
             allowedRotations = allowedRotations ?: existing.allowedRotations,
             allowedAngles = allowedAngles ?: existing.allowedAngles,
@@ -1186,7 +1190,7 @@ class SwonalDatabase(
                 name = ?, muscle_group = ?, accessory = ?, recommended_height = ?, recommended_rotation = ?,
                 recommended_angle = ?, unilateral = ?, notes = ?, media_url = ?, updated_at_ms = ?, dirty_sync = 1,
                 allowed_heights = ?, allowed_rotations = ?, allowed_angles = ?,
-                muscle_groups = ?, place = ?, sides = ?, tracking = ?
+                muscle_groups = ?, place = ?, sides = ?, tracking = ?, video_pack_media_url = ?
             WHERE id = ?
             """.trimIndent()
         ).useStmt { s ->
@@ -1205,10 +1209,11 @@ class SwonalDatabase(
             bindNullableText(s, 15, nextStored.place)
             bindNullableText(s, 16, nextStored.sides)
             bindNullableText(s, 17, nextStored.tracking)
-            s.bindText(18, exerciseId)
+            bindNullableText(s, 18, if (changeSharedMedia) null else localVideo)
+            s.bindText(19, exerciseId)
             s.step()
         }
-        next
+        next.copy(mediaUrl = if (changeSharedMedia) next.mediaUrl else localVideo ?: next.mediaUrl)
     }
 
     /**
@@ -2432,6 +2437,8 @@ class SwonalDatabase(
             "id, name, muscle_group, accessory, recommended_height, recommended_rotation, recommended_angle, " +
                 "unilateral, notes, media_url, allowed_heights, allowed_rotations, allowed_angles, " +
                 "catalog_key, catalog_rev, muscle_groups, place, sides, tracking"
+        /** Public playback uses the local video when one is installed. Sync and catalog reconciliation read raw media. */
+        val EXERCISE_DISPLAY_COLUMNS = EXERCISE_COLUMNS.replace("notes, media_url,", "notes, COALESCE(video_pack_media_url, media_url),")
         /** Number of columns in [EXERCISE_COLUMNS]. */
         const val EXERCISE_COLUMN_COUNT = 19
         /** The workout_templates columns [readTemplateFromRow] reads, table aliased `wt`. */

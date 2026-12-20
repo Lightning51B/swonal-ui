@@ -39,6 +39,18 @@ class ExerciseVideoImportTest {
             }
             assertEquals(ExerciseVideoImportResult(1, listOf(custom.key, "unknown")), install(1))
             val first = db.getExerciseById(entry.id)!!.mediaUrl!!
+            db.updateExercise(entry.id, notes = "Shared note")
+            val shared = db.collectSyncPushRequest().exercises.single { it.id == entry.id }
+            assertEquals(entry.mediaUrl, shared.mediaUrl)
+            assertEquals(null, shared.videoPackMediaUrl)
+            assertEquals(first, db.getExerciseById(entry.id)!!.mediaUrl)
+            val backup = db.exportRestoreBundle().exercises.single { it.id == entry.id }
+            assertEquals(first, backup.videoPackMediaUrl)
+            SwonalDatabase(File(temp, "restore.db").path).use { restored ->
+                restored.seedIfEmpty("{}", false, catalog)
+                restored.applyPulledSync(SyncPullResponse(exercises = listOf(backup)), restoreLocalVideoPacks = true)
+                assertEquals(first, restored.getExerciseById(entry.id)!!.mediaUrl)
+            }
             assertTrue(File(mediaDir, first.substringAfterLast('/')).isFile)
             assertEquals("/media/custom.mp4", db.getExerciseById(custom.id)!!.mediaUrl)
             install(1)
@@ -56,6 +68,15 @@ class ExerciseVideoImportTest {
             assertNotEquals("/media/custom.mp4", overwritten)
             assertTrue(File(mediaDir, overwritten.substringAfterLast('/')).isFile)
             assertEquals(3, mediaDir.listFiles()!!.size)
+            val customShared = db.collectSyncPushRequest().exercises.single { it.id == custom.id }
+            assertEquals("/media/custom.mp4", customShared.mediaUrl)
+            db.applyPulledSync(SyncPullResponse(exercises = listOf(customShared.copy(
+                mediaUrl = "/media/form-demo-${custom.key}-${"a".repeat(64)}.mp4", updatedAtMs = Long.MAX_VALUE / 2
+            ))))
+            assertEquals("/media/custom.mp4", db.exportRestoreBundle().exercises.single { it.id == custom.id }.mediaUrl)
+            db.updateExercise(custom.id, mediaUrl = "/media/manual.mp4", updateMediaUrl = true)
+            assertEquals("/media/manual.mp4", db.getExerciseById(custom.id)!!.mediaUrl)
+            assertEquals(null, db.exportRestoreBundle().exercises.single { it.id == custom.id }.videoPackMediaUrl)
         }
     }
 

@@ -58,7 +58,7 @@ Blank media slots and exact stock category diagrams are eligible for replacement
 
 The importer gives each video a content-addressed filename under `/media/`. Re-importing the same bytes is idempotent. Updated videos receive a new file so an in-progress playback or cached URL can finish using the old content. The database stores the selected media URL. Old files are retained so previously synced links continue to resolve. A partial or invalid archive is rejected before any exercise is changed.
 
-Exercise media URLs follow the existing exercise synchronization mechanism. Import the same ZIP on every offline trainer/server that needs the video bytes. A synchronized URL alone does not transfer the file. Program imports that contain animations can still be used independently.
+Imported video assignments are local to the trainer or server where the pack is installed. Import the same ZIP on every device that needs the videos. Overwrite consent applies only to that installation. Exercise sync continues to carry the existing shared media URL and does not transmit the pack assignment or video bytes, so custom media on another device stays intact even with older sync peers. A manual media edit on the local exercise clears its imported selection. Device database backups preserve the local assignment; retain the media directory or re-import the ZIP when restoring to another installation. Program imports that contain animations can still be used independently.
 
 ## API
 

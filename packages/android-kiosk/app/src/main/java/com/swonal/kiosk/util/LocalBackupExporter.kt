@@ -374,7 +374,7 @@ object LocalBackupExporter {
                 personalRecords = bundle.personalRecords,
                 friends = bundle.friends
             )
-            db.applyPulledSync(pull, rebuildWholePrLog = true) { engine.inProgressSessionIds() }
+            db.applyPulledSync(pull, rebuildWholePrLog = true, restoreLocalVideoPacks = true) { engine.inProgressSessionIds() }
             Result.success(
                 RestoreSummary(
                     users = bundle.users.count { it.deletedAtMs == null },

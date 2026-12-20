@@ -15,6 +15,10 @@ const MAX_CLIPS = 256;
 const MAX_CLIP_BYTES = 4 * 1024 * 1024;
 const clipPath = /^animations\/([a-z0-9]+(?:-[a-z0-9]+)*)\.mp4$/;
 
+export function isVideoPackMedia(url: string | null | undefined): boolean {
+  return !!url && /^\/media\/form-demo-[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{64}\.mp4$/.test(url);
+}
+
 export function canImportVideo(key: string, current: string | null, stock?: string): boolean {
   return !current?.trim() || (stock !== undefined && current === stock && stock.endsWith('.svg')) ||
     current === `/media/program-${key}.mp4` ||
@@ -61,13 +65,13 @@ export async function installExerciseVideos(archive: string, mediaDir: string, s
     return await prisma.$transaction(async tx => {
       if (!authorized()) throw new Error('Authentication required');
       const rows = await tx.exercise.findMany({ where: { catalogKey: { in: [...clips.keys()] }, deletedAt: null },
-        select: { id: true, catalogKey: true, mediaUrl: true } });
+        select: { id: true, catalogKey: true, mediaUrl: true, videoPackMediaUrl: true, updatedAt: true } });
       const skipped: string[] = [];
       let imported = 0;
       for (const [key, clip] of clips) {
         const matches = rows.filter(row => row.catalogKey === key);
         const match = matches.length === 1 ? matches[0] : undefined;
-        if (!match || (!overwriteExistingMedia && !canImportVideo(key, match.mediaUrl, stock.get(key)))) {
+        if (!match || (!overwriteExistingMedia && !canImportVideo(key, match.videoPackMediaUrl ?? match.mediaUrl, stock.get(key)))) {
           skipped.push(key);
           continue;
         }
@@ -85,7 +89,11 @@ export async function installExerciseVideos(archive: string, mediaDir: string, s
           if (!(await readFile(dest)).equals(bytes)) await rename(clip, dest);
         }
         const url = `/media/${filename}`;
-        if (match.mediaUrl !== url) await tx.exercise.update({ where: { id: match.id }, data: { mediaUrl: url } });
+        // Keep the shared URL and its revision intact. A video pack is installed on this
+        // server only, so neither an older nor a newer sync peer receives its assignment.
+        if (match.videoPackMediaUrl !== url) await tx.exercise.update({
+          where: { id: match.id }, data: { videoPackMediaUrl: url, updatedAt: match.updatedAt },
+        });
         imported++;
       }
       if (!authorized()) throw new Error('Authentication required');
