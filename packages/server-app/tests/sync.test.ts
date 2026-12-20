@@ -759,6 +759,86 @@ describe('Optional Server Sync, Tombstones, 24/7 MCP Queue & Backups', () => {
     expect(fs.statSync(snapPath).size).toBeGreaterThan(4096);
   });
 
+  it('hides native program prescriptions from legacy clients and refuses their lossy updates', async () => {
+    const exercise = await prisma.exercise.findFirstOrThrow({ where: { catalogKey: 'bench-press' } });
+    const blocks = [{ blockType: 'STRAIGHT_SET', restSeconds: 30, items: [{
+      exerciseId: exercise.id, sets: 2, targetReps: 12, targetWeightLb: 5, mode: 'standard', modifierPct: 0,
+      setTargets: [{ reps: 12 }, { reps: 10, seconds: 30 }],
+    }] }];
+    const template = await prisma.workoutTemplate.create({ data: {
+      userId: DEFAULT_USERS.USER_ONE_ID, name: 'Program prescription', blocksJson: JSON.stringify(blocks),
+    } });
+    createdTemplateIds.push(template.id);
+    const headers = { 'X-Swonal-Program-Targets': '1' };
+    const legacy = await (await fetch(`${baseUrl}/api/sync/pull?since=0`)).json();
+    const hidden = legacy.templates.find((row: { id: string }) => row.id === template.id);
+    expect(hidden.blocksJson).toBe('[]');
+    expect(hidden.deletedAtMs).toBe(template.updatedAt.getTime());
+    const compatible = await (await fetch(`${baseUrl}/api/sync/pull?since=0`, { headers })).json();
+    expect(JSON.parse(compatible.templates.find((row: { id: string }) => row.id === template.id).blocksJson)).toEqual(blocks);
+    const write = await fetch(`${baseUrl}/api/sync/push`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        deviceId: 'legacy-kiosk', templates: [{ id: template.id, userId: template.userId,
+          name: 'Lossy rewrite', blocksJson: '[]', updatedAtMs: Date.now() + 1000 }],
+      }),
+    });
+    expect(write.ok).toBe(true);
+    expect((await prisma.workoutTemplate.findUniqueOrThrow({ where: { id: template.id } })).blocksJson).toBe(template.blocksJson);
+    const start = await fetch(`${baseUrl}/api/sessions`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: template.userId, templateId: template.id }),
+    });
+    expect(start.status).toBe(409);
+    const capableStart = await fetch(`${baseUrl}/api/sessions`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ userId: template.userId, templateId: template.id }),
+    });
+    expect(capableStart.status).toBe(201);
+    createdSessionIds.push((await capableStart.json()).id);
+    const legacyEdit = await fetch(`${baseUrl}/api/templates/${template.id}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocks: [{ ...blocks[0], items: [{ ...blocks[0].items[0], setTargets: undefined }] }] }),
+    });
+    expect(legacyEdit.status).toBe(409);
+    expect((await prisma.workoutTemplate.findUniqueOrThrow({ where: { id: template.id } })).blocksJson).toBe(template.blocksJson);
+    const sockets: WebSocket[] = [];
+    async function connect(programTargets: boolean) {
+      const received: Record<string, unknown>[] = [];
+      const socket = new WebSocket(`${wsUrl}/ws/sync`, { headers: programTargets ? headers : {} });
+      sockets.push(socket);
+      await new Promise<void>((resolve, reject) => {
+        socket.on('error', reject);
+        socket.on('message', raw => {
+          const value = JSON.parse(raw.toString());
+          received.push(value);
+          if (value.type === 'sync_hello') resolve();
+        });
+      });
+      return { socket, received };
+    }
+    try {
+      const old = await connect(false);
+      const modern = await connect(true);
+      const delivery = new Promise<Record<string, unknown>>(resolve => {
+        modern.socket.on('message', raw => {
+          const msg = JSON.parse(raw.toString());
+          if (msg.type === 'workout_queued') resolve(msg);
+        });
+      });
+      const queued = await queueWorkoutForSession({ userId: template.userId, templateId: template.id });
+      expect(queued.blocks).toEqual(blocks);
+      expect(await delivery).toMatchObject({ workout: { blocks } });
+      expect((await (await fetch(`${baseUrl}/api/sync/pull?since=0`)).json()).pendingQueuedWorkout).toBeNull();
+      expect((await (await fetch(`${baseUrl}/api/sync/pull?since=0`, { headers })).json()).pendingQueuedWorkout.blocks).toEqual(blocks);
+      expect(old.received.some(message => message.type === 'workout_queued')).toBe(false);
+      const late = await connect(false);
+      const restored = await (await fetch(`${baseUrl}/api/sync/restore-bundle`)).json();
+      expect(JSON.parse(restored.templates.find((row: { id: string }) => row.id === template.id).blocksJson)).toEqual(blocks);
+      expect(late.received.some(message => message.type === 'workout_queued')).toBe(false);
+      await clearPendingQueuedWorkout(queued.queuedAt);
+    } finally { sockets.forEach(socket => socket.close()); }
+  });
+
   it('exposes syncProtocolVersion on /api/health, /api/sync/status, and /api/sync/pull', async () => {
     const healthRes = await fetch(`${baseUrl}/api/health`);
     expect(healthRes.status).toBe(200);

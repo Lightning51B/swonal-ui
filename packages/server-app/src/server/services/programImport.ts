@@ -9,6 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import type { Request, Response } from 'express';
 import rules from '../../../../catalog/program-import.json';
 import { prisma } from '../db';
+import type { Prisma } from '@prisma/client';
 import { isRequestAuthenticated } from './authService';
 import { stableId } from './programIds';
 import { type CatalogExercise, CATALOG_EXERCISES, reconcileExerciseCatalog } from './exerciseCatalog';
@@ -88,7 +89,20 @@ async function addMovements(path: string, beforeCommit?: () => void, animation?:
     byKey.set(key, entry);
   }
   const entries = [...byKey.values()];
-  const result = await reconcileExerciseCatalog(prisma, { entries, legacy: [], insertOnly: true, beforeCommit, animation });
+  const validateAndPublish = beforeCommit && (async (tx: Prisma.TransactionClient) => {
+    const matched = await tx.exercise.findMany({
+      where: { catalogKey: { in: entries.map(entry => entry.key) }, deletedAt: null },
+      select: { catalogKey: true },
+    });
+    const counts = new Map<string, number>();
+    for (const row of matched) if (row.catalogKey) counts.set(row.catalogKey, (counts.get(row.catalogKey) ?? 0) + 1);
+    const unresolved = entries.find(entry => counts.get(entry.key) !== 1);
+    if (unresolved) throw new Error(`Unresolved movement: ${unresolved.name}`);
+    beforeCommit();
+  });
+  const result = await reconcileExerciseCatalog(prisma, {
+    entries, legacy: [], insertOnly: true, beforeCommit: validateAndPublish, animation,
+  });
   if (result.errors.length) throw new Error('Invalid movements');
   return result.inserted;
 }
@@ -159,11 +173,17 @@ async function publishCatalog(staged: string, path: string, version: string | un
     authorized: () => boolean, clips: Map<string, string>) {
   if (!authorized()) throw new Error('Authentication expired');
   const created: string[] = [];
+  const previous = `${staged}.previous`;
+  let published = false;
+  let publishedVersion: string | undefined;
   try {
     return await addMovements(staged, () => {
       if (!authorized()) throw new Error('Authentication expired');
       if (catalogVersion(path) !== version) throw new Error('Catalog changed. Retry the operation.');
+      if (version) copyFileSync(path, previous);
       renameSync(staged, path);
+      published = true;
+      publishedVersion = catalogVersion(path);
     }, (key, protectedUrl) => {
       const clip = clips.get(key);
       if (!clip || !animationKey.test(key) || key.length > 128) return;
@@ -181,8 +201,19 @@ async function publishCatalog(staged: string, path: string, version: string | un
       return `/media/program-${key}.mp4`;
     });
   } catch (error) {
-    for (const file of created) rmSync(file, { force: true });
+    // A database rollback after the rename must restore the prior catalog. Never overwrite
+    // a subsequent publication from another process.
+    const canRollback = !published || catalogVersion(path) === publishedVersion;
+    if (published && canRollback) {
+      if (version) renameSync(previous, path);
+      else rmSync(path, { force: true });
+    }
+    if (canRollback) {
+      for (const file of created) rmSync(file, { force: true });
+    }
     throw error;
+  } finally {
+    rmSync(previous, { force: true });
   }
 }
 

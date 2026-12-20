@@ -6,6 +6,7 @@ import { seedDatabase } from '../prisma/seed';
 import { prisma } from '../src/server/db';
 import {
   CATALOG_EXERCISES,
+  CORE_CATALOG_EXERCISES,
   CatalogExercise,
   LEGACY_SEED,
   managedFieldsFromEntry,
@@ -301,9 +302,9 @@ describe('Fresh-install seed reads the catalog', () => {
     await seedDatabase(prisma);
 
     const rows = await prisma.exercise.findMany();
-    expect(rows.length).toBe(CATALOG_EXERCISES.length);
+    expect(rows.length).toBe(CORE_CATALOG_EXERCISES.length);
     const byId = new Map(rows.map((r) => [r.id, r]));
-    for (const e of CATALOG_EXERCISES) {
+    for (const e of CORE_CATALOG_EXERCISES) {
       const row = byId.get(e.id);
       expect(row, e.key).toBeDefined();
       expect({
@@ -345,7 +346,7 @@ describe('Fresh-install seed reads the catalog', () => {
     const bench = CATALOG_EXERCISES.find((e) => e.key === 'bench-press')!;
     await prisma.exercise.update({ where: { id: bench.id }, data: { name: 'My Flat Bench' } });
     await seedDatabase(prisma);
-    expect(await prisma.exercise.count()).toBe(CATALOG_EXERCISES.length);
+    expect(await prisma.exercise.count()).toBe(CORE_CATALOG_EXERCISES.length);
     expect((await prisma.exercise.findUniqueOrThrow({ where: { id: bench.id } })).name).toBe('My Flat Bench');
     expect(await prisma.exercise.findUnique({ where: { name: bench.name } })).toBeNull();
   });
@@ -368,7 +369,7 @@ describe('Fresh-install seed reads the catalog', () => {
     });
     await seedDatabase(prisma);
 
-    expect(await prisma.exercise.count()).toBe(CATALOG_EXERCISES.length);
+    expect(await prisma.exercise.count()).toBe(CORE_CATALOG_EXERCISES.length);
     for (const exerciseId of [bench.id, oldLat.id]) {
       expect(await prisma.personalRecord.count({ where: { exerciseId } }), exerciseId).toBeGreaterThan(0);
       expect(await prisma.setLog.count({ where: { exerciseId } }), exerciseId).toBeGreaterThan(0);

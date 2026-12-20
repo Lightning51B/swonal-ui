@@ -4,6 +4,7 @@ import { changeProgram } from '../services/programs';
 import { enrollLibraryProgram, libraryInput } from '../services/libraryEnrollment';
 import { readProgramLibrary } from '../services/programLibrary';
 import { createProgram, listPrograms, programInput } from '../services/programs';
+import { requiresProgramTargetsJson, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../routineCompatibility';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { AccessorySchema } from '../accessories';
@@ -371,6 +372,26 @@ export async function createCustomWorkoutTemplate(params: {
   });
 }
 
+export class ProgramTargetsEditError extends Error {}
+
+// Older editors may round-trip blocks to rename a routine. Permit that only if the
+// normalized execution fields and the ordered prescription are exactly preserved.
+function sameProgramPrescription(previous: string, next: string): boolean {
+  const signature = (json: string) => (JSON.parse(json) as WorkoutBlockInput[]).map(block => [
+    block.blockType, block.restSeconds,
+    block.items.map(item => [
+      item.exerciseId, item.sets, item.targetReps, item.targetSeconds ?? null, item.mode, item.modifierPct,
+      item.targetWeightLb, item.accessory ?? null, item.autoWeight === true, item.programLoadPct ?? null,
+      item.sourceSet ?? null, item.note ?? null,
+      item.setTargets?.map(target => [target.reps ?? null, target.seconds ?? null, target.mode ?? null,
+        target.modifierPct ?? null, target.programLoadPct ?? null, target.restSeconds ?? null,
+        target.sourceSet ?? null, target.note ?? null]) ?? null,
+    ]),
+  ]);
+  try { return JSON.stringify(signature(previous)) === JSON.stringify(signature(next)); }
+  catch { return false; }
+}
+
 export async function updateCustomWorkoutTemplate(params: {
   templateId: string;
   name?: string;
@@ -378,30 +399,39 @@ export async function updateCustomWorkoutTemplate(params: {
   unit?: WeightUnit;
   blocks?: WorkoutBlockInput[];
   scheduleDays?: number[];
+  programTargets?: boolean;
 }) {
-  const existing = await prisma.workoutTemplate.findFirst({
-    where: { id: params.templateId, deletedAt: null },
-    include: { user: true },
-  });
-  if (!existing) throw new Error(`Workout template not found: ${params.templateId}`);
-  if (params.blocks) await assertExercisesExist(params.blocks);
+  return prisma.$transaction(async tx => {
+    const existing = await tx.workoutTemplate.findFirst({
+      where: { id: params.templateId, deletedAt: null },
+      include: { user: true },
+    });
+    if (!existing) throw new Error(`Workout template not found: ${params.templateId}`);
+    if (params.blocks) {
+      await assertExercisesExist(params.blocks, undefined, tx);
+    }
 
-  const effectiveUnit: WeightUnit =
-    params.unit ?? (existing.user.weightUnit === 'KG' ? 'KG' : 'LB');
+    const effectiveUnit: WeightUnit =
+      params.unit ?? (existing.user.weightUnit === 'KG' ? 'KG' : 'LB');
 
-  const blocksJson = params.blocks
-    ? JSON.stringify(normalizeBlocksToCanonicalLb(params.blocks, effectiveUnit))
-    : undefined;
-  const scheduleDaysJson = normalizeScheduleDays(params.scheduleDays);
+    const blocksJson = params.blocks
+      ? JSON.stringify(normalizeBlocksToCanonicalLb(params.blocks, effectiveUnit))
+      : undefined;
+    if (blocksJson && !params.programTargets && requiresProgramTargetsJson(existing.blocksJson) &&
+        !sameProgramPrescription(existing.blocksJson, blocksJson)) {
+      throw new ProgramTargetsEditError(PROGRAM_TARGETS_TRAINER_NOTICE);
+    }
+    const scheduleDaysJson = normalizeScheduleDays(params.scheduleDays);
 
-  return prisma.workoutTemplate.update({
-    where: { id: params.templateId },
-    data: {
-      ...(params.name !== undefined ? { name: params.name } : {}),
-      ...(params.description !== undefined ? { description: params.description } : {}),
-      ...(blocksJson !== undefined ? { blocksJson } : {}),
-      ...(scheduleDaysJson !== undefined ? { scheduleDays: scheduleDaysJson } : {}),
-    },
+    return tx.workoutTemplate.update({
+      where: { id: params.templateId },
+      data: {
+        ...(params.name !== undefined ? { name: params.name } : {}),
+        ...(params.description !== undefined ? { description: params.description } : {}),
+        ...(blocksJson !== undefined ? { blocksJson } : {}),
+        ...(scheduleDaysJson !== undefined ? { scheduleDays: scheduleDaysJson } : {}),
+      },
+    });
   });
 }
 
@@ -927,21 +957,23 @@ export function createSwonalMcpServer(options: SwonalMcpServerOptions = {}): Mcp
       title: 'Update Workout Template',
       description:
         'Update blocks, name, or description of an existing workout template. Blocks replace the whole routine. ' +
-        'Blocks read back from list_workout_templates, queue_workout_for_session or swonal://users/{userId}/workouts are in pounds: send unit "LB" with them. ' +
+        'Set programTargets to true only when intentionally replacing native per-set prescriptions with a complete set of blocks. Blocks read back from list_workout_templates, queue_workout_for_session or swonal://users/{userId}/workouts are in pounds: send unit "LB" with them. ' +
         WORKOUT_ITEM_TOOL_NOTE +
         ' ' +
         SIDES_TOOL_NOTE,
       schema: z.object({
         templateId: z.string().uuid(),
+        programTargets: z.boolean().optional().describe('Explicitly replace native program prescriptions.'),
         name: z.string().min(1).optional(),
         description: z.string().optional(),
         unit: z.enum(['LB', 'KG']).optional().describe(WEIGHT_UNIT_DESCRIPTION),
         blocks: z.array(WorkoutBlockSchema).min(1).optional(),
       }),
     },
-    async ({ templateId, name, description, unit, blocks }) => {
+    async ({ templateId, name, description, unit, blocks, programTargets }) => {
       const updated = await updateCustomWorkoutTemplate({
         templateId,
+        programTargets,
         name,
         description,
         unit,

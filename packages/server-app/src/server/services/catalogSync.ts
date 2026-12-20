@@ -95,24 +95,38 @@ export async function exportCatalog(req: Request, res: Response) {
       const file = join(mediaDirectory(), `program-${key}.mp4`);
       if (!existsSync(file)) continue;
       const { size } = await stat(file);
+      if (size < 32 || size > MAX_CLIP) continue;
+      if (total + size > MAX_BYTES || clips.size >= MAX_ANIMATIONS) {
+        // The trainer can split multiple IDs. A single program must still transfer when
+        // optional demonstrations accumulated across imports exceed the archive limit.
+        if (ids.data.length > 1) throw new Error('Catalog too large');
+        continue;
+      }
       total += size;
-      if (size < 32 || size > MAX_CLIP || total > MAX_BYTES || clips.size >= MAX_ANIMATIONS) throw new Error('Invalid animation');
       clips.set(key, file);
     }
-    const zip = new ZipFile();
-    const hash = createHash('sha256');
-    const output = createWriteStream(archive, { flags: 'wx', mode: 0o600 });
-    zip.on('error', (err) => output.destroy(err));
-    const written = pipeline(zip.outputStream, output);
-    zip.outputStream.on('data', (chunk) => hash.update(chunk));
-    zip.addFile(path, 'program-library.db');
-    for (const [key, file] of clips) zip.addFile(file, `animations/${key}.mp4`);
-    zip.end();
-    await written;
-    const size = (await stat(archive)).size;
-    if (size > MAX_BYTES || !isRequestAuthenticated(req)) throw new Error('Cannot transfer');
-    res.set('X-Catalog-SHA256', hash.digest('hex'));
-    res.set('Content-Length', String(size));
+    async function writeArchive(includeClips: boolean) {
+      const zip = new ZipFile();
+      const hash = createHash('sha256');
+      const output = createWriteStream(archive, { flags: 'wx', mode: 0o600 });
+      zip.on('error', (err) => output.destroy(err));
+      const written = pipeline(zip.outputStream, output);
+      zip.outputStream.on('data', (chunk) => hash.update(chunk));
+      zip.addFile(path, 'program-library.db');
+      if (includeClips) for (const [key, file] of clips) zip.addFile(file, `animations/${key}.mp4`);
+      zip.end();
+      await written;
+      return { size: (await stat(archive)).size, digest: hash.digest('hex') };
+    }
+    let result = await writeArchive(true);
+    if (result.size > MAX_BYTES && ids.data.length === 1 && clips.size) {
+      // ZIP headers and compressed data can exceed the aggregate uncompressed estimate.
+      await rm(archive);
+      result = await writeArchive(false);
+    }
+    if (result.size > MAX_BYTES || !isRequestAuthenticated(req)) throw new Error('Cannot transfer');
+    res.set('X-Catalog-SHA256', result.digest);
+    res.set('Content-Length', String(result.size));
     res.type('application/zip');
     await pipeline(createReadStream(archive), res);
   } catch {

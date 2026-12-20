@@ -1,5 +1,6 @@
 import { snapshotProgramLibrary } from '../services/backupService';
 import { Response, Router } from 'express';
+import { requiresProgramTargetsJson, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../routineCompatibility';
 import { programWeight } from '../../programModes';
 import { importCatalog, programWorkouts } from '../services/programImport';
 import { enrollLibraryProgram, standaloneWorkout } from '../services/libraryEnrollment';
@@ -17,6 +18,7 @@ import { prisma } from '../db';
 import { getServerMode } from '../config';
 import {
   createCustomWorkoutTemplate,
+  ProgramTargetsEditError,
   getExercisesCatalog,
   queueWorkoutForSession,
   updateCustomWorkoutTemplate,
@@ -333,6 +335,7 @@ export function createApiRouter(
     res.json({
       status: 'ok',
       syncProtocolVersion: SYNC_PROTOCOL_VERSION,
+      programTargetsSync: true,
       serverMode: getServerMode(),
       daemonConnected: bridge.isDaemonConnected(),
       sessionState: sessionCoordinator.getState(),
@@ -829,6 +832,10 @@ const PUBLIC_USER_SELECT = {
         scheduleDays: parseScheduleDays(updated.scheduleDays),
       });
     } catch (err) {
+      if (err instanceof ProgramTargetsEditError) {
+        res.status(409).json({ error: err.message });
+        return;
+      }
       next(err);
     }
   });
@@ -932,6 +939,13 @@ const PUBLIC_USER_SELECT = {
   router.post('/sessions', async (req, res, next) => {
     try {
       const parsed = CreateSessionSchema.parse(req.body);
+      if (parsed.templateId && req.get('X-Swonal-Program-Targets') !== '1') {
+        const template = await prisma.workoutTemplate.findUnique({ where: { id: parsed.templateId } });
+        if (template && requiresProgramTargetsJson(template.blocksJson)) {
+          res.status(409).json({ error: PROGRAM_TARGETS_TRAINER_NOTICE });
+          return;
+        }
+      }
       const session = await prisma.workoutSession.create({
         data: {
           userId: parsed.userId,

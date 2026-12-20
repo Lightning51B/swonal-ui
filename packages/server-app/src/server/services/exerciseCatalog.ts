@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { Exercise as ExerciseRow, Prisma, PrismaClient } from '@prisma/client';
 import catalogFile from '../../../../catalog/exercises.json';
 import legacyFile from '../../../../catalog/legacy-seed.json';
+import programRules from '../../../../catalog/program-import.json';
 import { ARM_POSITION_RANGES, parsePositionSet, serializePositionSet } from '../utils/armPositions';
 import {
   effectiveMuscleGroups,
@@ -84,6 +85,8 @@ export interface LegacyEntry {
 export const SWONAL_CATALOG_NAMESPACE = 'c0a421c4-d8b1-4b97-865f-0030209e4b18';
 
 export const CATALOG_EXERCISES: readonly CatalogExercise[] = catalogFile.exercises as CatalogExercise[];
+const programOnlyKeys = new Set(programRules.programKeys);
+export const CORE_CATALOG_EXERCISES = CATALOG_EXERCISES.filter(entry => !programOnlyKeys.has(entry.key));
 export const LEGACY_SEED: readonly LegacyEntry[] = legacyFile.entries;
 
 export const CATALOG_KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -422,7 +425,7 @@ export interface ReconcileOptions {
   insertOnly?: boolean;
   animation?: (key: string, protectedUrl?: string) => string | undefined;
   /** Abort the movement transaction if the staged library cannot be published. */
-  beforeCommit?: () => void;
+  beforeCommit?: (tx: Prisma.TransactionClient) => void | Promise<void>;
   entries?: readonly CatalogExercise[];
   legacy?: readonly LegacyEntry[];
   now?: Date;
@@ -715,7 +718,7 @@ export async function reconcileExerciseCatalog(
               : `${b.key}: name already taken by ${holder}`
         );
       }
-      options.beforeCommit?.();
+      await options.beforeCommit?.(tx);
     },
     { timeout: 60_000 }
   );

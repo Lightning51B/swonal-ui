@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { unzipSync, zipSync } from 'fflate';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import type { Prisma } from '@prisma/client';
+import { existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -37,6 +38,25 @@ it('imports only program workouts and their missing movements, without overwriti
     expect(await (await fetch(url)).json()).toEqual([]);
     const backupUrl = url.replace('/program-library', '/admin/backup/program-library');
     expect((await fetch(backupUrl)).status).toBe(404);
+    const invalidPosition = new DatabaseSync(src);
+    invalidPosition.exec("UPDATE workout_sets SET position=2 WHERE workout_id='w'");
+    invalidPosition.close();
+    expect((await upload()).status).toBe(400);
+    const fixedPosition = new DatabaseSync(src);
+    fixedPosition.exec("UPDATE workout_sets SET position=1 WHERE workout_id='w'");
+    fixedPosition.close();
+    // A deleted movement must remain deleted and cannot be published as an executable program.
+    const movement = CATALOG_EXERCISES.find(e => e.key === key)!;
+    await prisma.exercise.create({ data: {
+      id: movement.id, catalogKey: key, name: movement.name, muscleGroup: movement.muscleGroup,
+      accessory: movement.accessory, recommendedHeight: movement.recommendedHeight,
+      recommendedRotation: movement.recommendedRotation, recommendedAngle: movement.recommendedAngle,
+      deletedAt: new Date(),
+    } });
+    expect((await upload()).status).toBe(400);
+    expect(await (await fetch(url)).json()).toEqual([]);
+    expect((await prisma.exercise.findUniqueOrThrow({ where: { id: movement.id } })).deletedAt).not.toBeNull();
+    await prisma.exercise.delete({ where: { id: movement.id } });
     const data = readFileSync(src);
     const zipped = (entries: Record<string, Uint8Array>) => Buffer.from(zipSync(entries));
     expect((await upload(zipped({ '../unsafe.db': data }))).status).toBe(400);
@@ -56,6 +76,23 @@ it('imports only program workouts and their missing movements, without overwriti
     try { expect(saved.prepare('SELECT id FROM programs').all()).toEqual([{ id: 'p' }]); }
     finally { saved.close(); }
     expect(await prisma.exercise.count({ where: { catalogKey: unused } })).toBe(0);
+    const previousCatalog = readFileSync(target);
+    const second = new DatabaseSync(src);
+    second.exec("INSERT INTO programs SELECT 'q','Second plan',description,level,weeks,workouts_per_week,source,training_type FROM programs WHERE id='p'");
+    second.exec("INSERT INTO program_workouts VALUES ('q',1,1,1,'other-slot','unused','Other day',120)");
+    second.close();
+    const transact = prisma.$transaction.bind(prisma);
+    const failCommit = vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (run: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+      return transact(async tx => { await run(tx); throw new Error('Transaction rolled back after publication'); });
+    }) as typeof prisma.$transaction);
+    try {
+      await expect(mergeCatalog(src, join(dir, 'rollback.db'), () => true)).rejects.toThrow('Transaction rolled back');
+    } finally { failCommit.mockRestore(); }
+    expect(readFileSync(target)).toEqual(previousCatalog);
+    expect(await prisma.exercise.count({ where: { catalogKey: unused } })).toBe(0);
+    const restoreSource = new DatabaseSync(src);
+    restoreSource.exec("DELETE FROM program_workouts WHERE program_id='q'; DELETE FROM programs WHERE id='q'");
+    restoreSource.close();
     const id = CATALOG_EXERCISES.find(e => e.key === key)!.id;
     await prisma.exercise.update({ where: { id }, data: { name: 'Edited' } });
     const changed = new DatabaseSync(src);
@@ -127,6 +164,29 @@ it('syncs only missing program IDs and checks compressed transfers before mergin
     expect(await (await fetch(url)).json()).toEqual(['p']);
     expect(await (await upload(data, digest(data))).json()).toMatchObject({ programs: 0, workouts: 0 });
     expect((await pull()).programCatalogSha256).toBe(digest('p'));
+    vi.stubEnv('SWONAL_PROGRAM_LIBRARY_DB', target);
+    const media = join(dir, 'media');
+    vi.stubEnv('MEDIA_DIR', media);
+    mkdirSync(media);
+    const expanded = new DatabaseSync(target);
+    try {
+      for (let i = 0; i < 33; i++) {
+        const key = `fixture-clip-${i}`;
+        expanded.prepare('INSERT INTO movements (id,name) VALUES (?,?)').run(key, key);
+        expanded.prepare('INSERT INTO movement_matches VALUES (?,?,?,?)').run(key, key, key, 'name');
+        expanded.prepare("INSERT INTO workout_sets (workout_id,position,movement_id,reps,prescription_json) VALUES ('w',?,?,8,'{}')").run(i + 2, key);
+        const file = join(media, `program-${key}.mp4`);
+        writeFileSync(file, Buffer.from([0, 0, 0, 32, 102, 116, 121, 112]));
+        truncateSync(file, 4 * 1024 * 1024);
+      }
+    } finally { expanded.close(); }
+    expect((await download(['p','q'])).status).toBe(400);
+    const bounded = await download(['p']);
+    expect(bounded.status).toBe(200);
+    const boundedBytes = Buffer.from(await bounded.arrayBuffer());
+    expect(bounded.headers.get('X-Catalog-SHA256')).toBe(digest(boundedBytes));
+    const entries = unzipSync(boundedBytes, { filter: entry => entry.name === 'program-library.db' });
+    expect(entries['program-library.db']).toBeDefined();
   } finally {
     await server.close();
     vi.unstubAllEnvs();
