@@ -492,7 +492,7 @@ class EmbeddedApiRouter(
                 try {
                     // Publication is durable even if the request is cancelled after COMMIT.
                     if (committed) withContext(NonCancellable) {
-                        repo.refreshAppState()
+                        repo.refreshExerciseMedia()
                         server.broadcastWsEvent("exercises_updated")
                     }
                 } finally {

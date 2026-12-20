@@ -2301,6 +2301,15 @@ class SwonalRepository(
         }
     }
 
+    /** A local video import changes only the exercise list, including while the kiosk is locked. */
+    internal suspend fun refreshExerciseMedia() {
+        val exercises = localEngine.listExercises()
+        _uiStateFlow.update { it.copy(exercises = exercises, exercisesLoaded = true) }
+        runCatching {
+            if (exercises.isNotEmpty()) prefs.cachedExercisesJson = SwonalJson.encodeToString(exercises)
+        }
+    }
+
     suspend fun refreshAppState() {
         runCatching {
             ensureLocalDatabaseReady()
