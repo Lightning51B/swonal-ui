@@ -28,20 +28,47 @@ function legacy(user: string): Shelf {
   }
 }
 
+// Keep unsent edits across remounts/restarts. Sharing the outbox also serializes a request
+// that is still completing when the same profile's view is reopened.
+type Outbox = { edits: Edit[]; saved: Shelf; busy: boolean; initialized: boolean };
+const outboxes = new Map<string, Outbox>();
+const outboxKey = (user: string) => 'swonal:programShelfOutbox:' + user;
+export function getProgramShelfOutbox(user: string): Outbox {
+  const existing = outboxes.get(user);
+  if (existing) return existing;
+  const result: Outbox = { edits: [], saved: legacy(user), busy: false, initialized: false };
+  try {
+    const stored = JSON.parse(localStorage.getItem(outboxKey(user)) || 'null');
+    if (stored && Array.isArray(stored.edits) && Array.isArray(stored.saved?.stars) &&
+        Array.isArray(stored.saved?.recent) && stored.saved?.filters) {
+      result.edits = stored.edits;
+      result.saved = stored.saved;
+      result.initialized = true;
+    }
+  } catch { /* storage unavailable; retain in-memory outbox */ }
+  outboxes.set(user, result);
+  return result;
+}
+export function persistProgramShelfOutbox(user: string, outbox: Outbox) {
+  try {
+    if (outbox.edits.length) localStorage.setItem(outboxKey(user), JSON.stringify({ edits: outbox.edits, saved: outbox.saved }));
+    else localStorage.removeItem(outboxKey(user));
+  } catch { /* storage unavailable; retain in-memory outbox */ }
+}
+
 // TrainingPrograms is keyed by profile. Serialize changes so rapid taps cannot arrive out of order.
 export function useProgramShelf(user: string, watching: boolean) {
-  const [saved, setSaved] = useState(() => legacy(user));
-  const [offline, setOffline] = useState(false);
-  const queue = useRef<Edit[]>([]);
-  const busy = useRef(false);
+  const [outbox] = useState(() => getProgramShelfOutbox(user));
+  const [saved, setSaved] = useState(() => outbox.saved);
+  const [offline, setOffline] = useState(() => outbox.edits.length > 0);
+  const mounted = useRef(false);
   const url = '/api/program-library/shelf?userId=' + encodeURIComponent(user);
-  const initialized = useRef(false);
   async function refresh() {
-    if (busy.current) return;
-    busy.current = true;
+    if (outbox.busy) return;
+    outbox.busy = true;
     try {
       do {
-        const edit = queue.current[0];
+        const edit = outbox.edits[0];
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 10000);
         try {
@@ -67,7 +94,7 @@ export function useProgramShelf(user: string, watching: boolean) {
           )
             throw Error();
           if (edit) {
-            queue.current.shift();
+            outbox.edits.shift();
             if (edit.action === 'merge') {
               try {
                 localStorage.removeItem('programShelf:' + user);
@@ -77,8 +104,9 @@ export function useProgramShelf(user: string, watching: boolean) {
               }
             }
           }
-          if (!queue.current.length) {
-            setSaved((old) =>
+          if (!outbox.edits.length) {
+            outbox.saved = data;
+            if (mounted.current) setSaved((old) =>
               old.updatedAtMs === data.updatedAtMs
                 ? old
                 : {
@@ -88,59 +116,65 @@ export function useProgramShelf(user: string, watching: boolean) {
                       : data.filters,
                   },
             );
-            setOffline(false);
+            if (mounted.current) setOffline(false);
           }
+          persistProgramShelfOutbox(user, outbox);
         } finally {
           clearTimeout(timeout);
         }
-      } while (queue.current.length);
+      } while (outbox.edits.length);
     } catch {
-      setOffline(true);
+      if (mounted.current) setOffline(true);
     } finally {
-      busy.current = false;
+      outbox.busy = false;
     }
   }
   useEffect(() => {
-    if (!initialized.current) {
-      initialized.current = true;
+    mounted.current = true;
+    if (!outbox.initialized) {
+      outbox.initialized = true;
       const prior = legacy(user);
       if (prior.stars.length || prior.recent.length || Object.keys(prior.filters).length)
-        queue.current.push({ action: 'merge', ...prior });
+        outbox.edits.push({ action: 'merge', ...prior });
+      persistProgramShelfOutbox(user, outbox);
     }
     void refresh();
     const tick = () => {
-      if (!document.hidden || queue.current.length) void refresh();
+      if (!document.hidden || outbox.edits.length) void refresh();
     };
     const timer = setInterval(tick, watching ? 1500 : 10000);
     document.addEventListener('visibilitychange', tick);
     window.addEventListener('online', tick);
     return () => {
+      mounted.current = false;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', tick);
       window.removeEventListener('online', tick);
     };
   }, [user, watching]);
   function send(edit: Edit, next: Shelf) {
-    queue.current.push(edit);
-    setSaved({ ...next, updatedAtMs: undefined });
+    outbox.edits.push(edit);
+    outbox.saved = { ...next, updatedAtMs: undefined };
+    persistProgramShelfOutbox(user, outbox);
+    setSaved(outbox.saved);
     void refresh();
   }
   function shelf(field: 'stars' | 'recent', id: string) {
     if (field === 'stars') {
-      const enabled = !saved.stars.includes(id);
+      const enabled = !outbox.saved.stars.includes(id);
       send(
         { action: 'favorite', id, enabled },
-        { ...saved, stars: enabled ? [...saved.stars, id] : saved.stars.filter((v) => v !== id) },
+        { ...outbox.saved, stars: enabled ? [...outbox.saved.stars, id] : outbox.saved.stars.filter((v) => v !== id) },
       );
     } else
       send(
         { action: 'view', id },
-        { ...saved, recent: [id, ...saved.recent.filter((v) => v !== id)].slice(0, 20) },
+        { ...outbox.saved, recent: [id, ...outbox.saved.recent.filter((v) => v !== id)].slice(0, 20) },
       );
   }
   function update(values: Filters) {
-    if (!Object.keys(values).length) send({ action: 'reset' }, { ...saved, filters: {} });
-    else send({ action: 'filter', filters: values }, { ...saved, filters: { ...saved.filters, ...values } });
+    if (!Object.keys(values).length) send({ action: 'reset' }, { ...outbox.saved, filters: {} });
+    else send({ action: 'filter', filters: values }, { ...outbox.saved, filters: { ...outbox.saved.filters, ...values } });
   }
   return { saved, shelf, update, offline };
 }

@@ -59,3 +59,13 @@ it('keeps chosen weekdays across missed days, allowing one date exception', () =
   };
   expect(calendarDays(plan, start + 1)).toEqual([start + 2, start + 5, start + 7]);
 });
+
+
+it('does not compress authored weeks when more preferred weekdays are selected than workouts', () => {
+  const createdAtMs = new Date(2026, 11, 21, 12).getTime();
+  const start = localDay(createdAtMs);
+  const plan = { createdAtMs, weeks: [['a'], ['b'], ['c']], run: { weekdays: [1, 3, 5] } };
+  expect(calendarDays(plan, start)).toEqual([start, start + 7, start + 14]);
+  expect(calendarDays(plan, start + 14)).toEqual([start + 14, start + 21, start + 28]);
+  expect(calendarDays(plan, start + 2)).toEqual([start + 2, start + 9, start + 16]);
+});
