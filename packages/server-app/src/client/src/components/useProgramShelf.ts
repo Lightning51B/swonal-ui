@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { filters, type Filters } from '../utils/companionLibrary';
 
 type Shelf = { stars: string[]; recent: string[]; filters: Filters; updatedAtMs?: number };
@@ -28,32 +28,71 @@ function legacy(user: string): Shelf {
   }
 }
 
-// Keep unsent edits across remounts/restarts. Sharing the outbox also serializes a request
-// that is still completing when the same profile's view is reopened.
-type Outbox = { edits: Edit[]; saved: Shelf; busy: boolean; initialized: boolean };
+// Each edit has an independent storage key. A tab can acknowledge only the edit
+// it sent, so a stale tab cannot replace or remove another tab's pending edits.
+type PendingEdit = { key: string; edit: Edit; saved: Shelf; persisted: boolean };
+type Outbox = { edits: PendingEdit[]; saved: Shelf; busy: boolean; initialized: boolean };
 const outboxes = new Map<string, Outbox>();
 const outboxKey = (user: string) => 'swonal:programShelfOutbox:' + user;
+const editPrefix = (user: string) => 'swonal:programShelfEdit:' + encodeURIComponent(user) + ':';
+const tabId = Math.random().toString(36).slice(2);
+let sequence = 0;
+
+export function loadPendingEdits(user: string): PendingEdit[] {
+  const pending: PendingEdit[] = [];
+  try {
+    const prefix = editPrefix(user);
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix)) continue;
+      const value = JSON.parse(localStorage.getItem(key) || 'null');
+      if (value?.edit && value?.saved) pending.push({ key, ...value, persisted: true });
+    }
+  } catch { /* storage unavailable; retain in-memory edits */ }
+  return pending.sort((a, b) => a.key.localeCompare(b.key));
+}
+
+export function enqueueProgramShelfEdit(user: string, outbox: Outbox, edit: Edit, saved: Shelf) {
+  const pending = {
+    key: editPrefix(user) + Date.now().toString().padStart(16, '0') + ':' + tabId + ':' + String(sequence++).padStart(8, '0'),
+    edit,
+    saved,
+    persisted: false,
+  };
+  outbox.edits.push(pending);
+  outbox.saved = saved;
+  try { localStorage.setItem(pending.key, JSON.stringify({ edit, saved })); pending.persisted = true; } catch { /* retain in memory */ }
+}
+
+function isAcknowledged(pending: PendingEdit) {
+  if (!pending.persisted) return false;
+  try { return !localStorage.getItem(pending.key); }
+  catch { return false; }
+}
+
+export function acknowledgeProgramShelfEdit(outbox: Outbox, pending: PendingEdit) {
+  outbox.edits = outbox.edits.filter(item => item.key !== pending.key);
+  try { localStorage.removeItem(pending.key); } catch { /* retry remains safe */ }
+}
+
 export function getProgramShelfOutbox(user: string): Outbox {
   const existing = outboxes.get(user);
   if (existing) return existing;
-  const result: Outbox = { edits: [], saved: legacy(user), busy: false, initialized: false };
+  const edits = loadPendingEdits(user);
+  const result: Outbox = { edits, saved: edits.at(-1)?.saved ?? legacy(user), busy: false, initialized: edits.length > 0 };
+  // Migrate the previous single-key queue. The individual keys are durable before
+  // removing the original record.
   try {
     const stored = JSON.parse(localStorage.getItem(outboxKey(user)) || 'null');
     if (stored && Array.isArray(stored.edits) && Array.isArray(stored.saved?.stars) &&
         Array.isArray(stored.saved?.recent) && stored.saved?.filters) {
-      result.edits = stored.edits;
-      result.saved = stored.saved;
+      for (const edit of stored.edits) enqueueProgramShelfEdit(user, result, edit, stored.saved);
+      if (result.edits.every(item => localStorage.getItem(item.key))) localStorage.removeItem(outboxKey(user));
       result.initialized = true;
     }
   } catch { /* storage unavailable; retain in-memory outbox */ }
   outboxes.set(user, result);
   return result;
-}
-export function persistProgramShelfOutbox(user: string, outbox: Outbox) {
-  try {
-    if (outbox.edits.length) localStorage.setItem(outboxKey(user), JSON.stringify({ edits: outbox.edits, saved: outbox.saved }));
-    else localStorage.removeItem(outboxKey(user));
-  } catch { /* storage unavailable; retain in-memory outbox */ }
 }
 
 // TrainingPrograms is keyed by profile. Serialize changes so rapid taps cannot arrive out of order.
@@ -63,12 +102,25 @@ export function useProgramShelf(user: string, watching: boolean) {
   const [offline, setOffline] = useState(() => outbox.edits.length > 0);
   const mounted = useRef(false);
   const url = '/api/program-library/shelf?userId=' + encodeURIComponent(user);
-  async function refresh() {
+  const refresh = useCallback(async () => {
     if (outbox.busy) return;
     outbox.busy = true;
-    try {
+    const drain = async () => {
+      const stored = loadPendingEdits(user);
+      // In-memory edits may exist when storage is unavailable. Keep those, but
+      // discard entries another tab has acknowledged.
+      const pendingKeys = new Set(stored.map(item => item.key));
+      outbox.edits = [...stored, ...outbox.edits.filter(item => {
+        return !pendingKeys.has(item.key) && !isAcknowledged(item);
+      })].sort((a, b) => a.key.localeCompare(b.key));
       do {
-        const edit = outbox.edits[0];
+        let pending: PendingEdit | undefined = outbox.edits[0];
+        if (pending && isAcknowledged(pending)) {
+          outbox.edits.shift();
+          if (outbox.edits.length) continue;
+          pending = undefined;
+        }
+        const edit = pending?.edit;
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 10000);
         try {
@@ -93,9 +145,9 @@ export function useProgramShelf(user: string, watching: boolean) {
             !data.filters
           )
             throw Error();
-          if (edit) {
-            outbox.edits.shift();
-            if (edit.action === 'merge') {
+          if (pending) {
+            acknowledgeProgramShelfEdit(outbox, pending);
+            if (pending.edit.action === 'merge') {
               try {
                 localStorage.removeItem('programShelf:' + user);
                 localStorage.removeItem('swonal:programFilters:' + user);
@@ -118,25 +170,27 @@ export function useProgramShelf(user: string, watching: boolean) {
             );
             if (mounted.current) setOffline(false);
           }
-          persistProgramShelfOutbox(user, outbox);
         } finally {
           clearTimeout(timeout);
         }
       } while (outbox.edits.length);
+    };
+    try {
+      if (navigator.locks) await navigator.locks.request(outboxKey(user), drain);
+      else await drain();
     } catch {
       if (mounted.current) setOffline(true);
     } finally {
       outbox.busy = false;
     }
-  }
+  }, [outbox, url, user]);
   useEffect(() => {
     mounted.current = true;
     if (!outbox.initialized) {
       outbox.initialized = true;
       const prior = legacy(user);
       if (prior.stars.length || prior.recent.length || Object.keys(prior.filters).length)
-        outbox.edits.push({ action: 'merge', ...prior });
-      persistProgramShelfOutbox(user, outbox);
+        enqueueProgramShelfEdit(user, outbox, { action: 'merge', ...prior }, prior);
     }
     void refresh();
     const tick = () => {
@@ -151,11 +205,9 @@ export function useProgramShelf(user: string, watching: boolean) {
       document.removeEventListener('visibilitychange', tick);
       window.removeEventListener('online', tick);
     };
-  }, [user, watching]);
+  }, [user, watching, outbox, refresh]);
   function send(edit: Edit, next: Shelf) {
-    outbox.edits.push(edit);
-    outbox.saved = { ...next, updatedAtMs: undefined };
-    persistProgramShelfOutbox(user, outbox);
+    enqueueProgramShelfEdit(user, outbox, edit, { ...next, updatedAtMs: undefined });
     setSaved(outbox.saved);
     void refresh();
   }
