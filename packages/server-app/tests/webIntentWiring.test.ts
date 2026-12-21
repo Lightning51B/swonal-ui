@@ -128,12 +128,12 @@ describe('the web client asks for step loads and never turns the weight off to m
     expect(show.slice(show.indexOf('setTimeout('))).toContain('setMotorNotice(motorNoticeStickyRef.current);');
     // A step change clears it, unless it is about the loads this step change sent. A lifter switch doesn't: the
     // step, and its refused load, stay the same.
-    expect(hook).toContain("const stepKey = `${currentStepIdx}:${activeExercise?.id ?? 'none'}`;");
+    expect(hook).toContain("const stepKey = `${installedIndex}:${installedSteps[installedIndex]?.exerciseId ?? activeExercise?.id ?? 'none'}`;");
     const effect = hook.indexOf('if (\n      motorNoticeStickyRef.current &&');
     expect(effect).toBeGreaterThanOrEqual(0);
     const end = hook.indexOf('}, [', effect);
     // A workout started or ended is a step change too, even on the same step index and exercise.
-    expect(hook.slice(end, hook.indexOf(';', end))).toBe('}, [stepKey, routineSteps])');
+    expect(hook.slice(end, hook.indexOf(';', end))).toBe('}, [stepKey, installedSteps])');
     const body = hook.slice(effect, end);
     expect(body).toContain(
       'stepChangeClearsStepLoadRefusal(motorNoticeStickySeqRef.current, appLoadSeqAtStepChangeRef.current)'

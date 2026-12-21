@@ -109,7 +109,7 @@ describe('a lifter switch during a routine', () => {
     expect(stepLoadAnswerEffect(refused, 'switch-1', null, afterRotation)).toBeNull();
     const effectStart = hook.indexOf('if (\n      motorNoticeStickyRef.current &&');
     expect(effectStart).toBeGreaterThan(-1);
-    const effect = hook.slice(effectStart, hook.indexOf('}, [stepKey, routineSteps]);', effectStart));
+    const effect = hook.slice(effectStart, hook.indexOf('}, [stepKey, installedSteps]);', effectStart));
     expect(effect).toContain('(load) => load.seq > appLoadSeqAtStepChangeRef.current');
     expect(effect.indexOf('(load) => load.seq > appLoadSeqAtStepChangeRef.current')).toBeLessThan(
       effect.indexOf('appLoadSeqAtStepChangeRef.current = appLoadSeqRef.current;')

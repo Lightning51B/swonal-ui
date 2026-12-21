@@ -758,7 +758,12 @@ describe('Companion Voice: tap to apply', () => {
     expect(step.match(/return 'not_connected';/g)?.length).toBe(2);
     expect(step.match(/return 'moved';/g)?.length).toBe(2);
     expect(step.match(/return 'unchanged';/g)?.length).toBe(4);
-    expect(step).toContain("if (!sessionMatchesStart(installedSession.current ?? undefined, sharedSessionIdRef.current)) return 'unchanged';");
+    const guard = step.indexOf('if (installedSession.current || routineSteps.length > 0)');
+    expect(guard).toBeGreaterThan(-1);
+    expect(step.slice(guard, step.indexOf('const nextIdx'))).toMatch(
+      /if \(!routineSteps.length \|\| !sessionMatchesStart[^}]*return 'unchanged';/
+    );
+    expect(step).not.toContain('installedSession.current = null');
     const select = hook.slice(hook.indexOf('const selectFreeExercise = useCallback('));
     const selectBody = select.slice(0, select.indexOf('[activeUser?.id, personalRecords'));
     expect(selectBody).toContain('return false;');

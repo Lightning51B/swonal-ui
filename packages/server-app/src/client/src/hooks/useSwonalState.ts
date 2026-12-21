@@ -819,8 +819,9 @@ export function useSwonalState() {
     resetSetReps();
     setRepConfirm(null);
   }, [setKey, resetSetReps]);
-  // The step shown, without the lifter: a lifter switch leaves the step, and a refused load of it, as they were.
-  const stepKey = `${currentStepIdx}:${activeExercise?.id ?? 'none'}`;
+  // A provisional session change hides the step without retiring its load.
+  // Preserve both pending replies and sticky refusals until the actual step changes.
+  const stepKey = `${installedIndex}:${installedSteps[installedIndex]?.exerciseId ?? activeExercise?.id ?? 'none'}`;
   // A layout effect, so it runs in the commit that shows the step: a Next pressed after that commit, whose load goes
   // out before a passive effect would have run, can't have its load counted as this step change's
   // (appLoadSeqAtStepChangeRef), which would drop that load from the next step's list and lose its AUTO_UNKNOWN notice.
@@ -846,7 +847,7 @@ export function useSwonalState() {
       (load) => load.seq > appLoadSeqAtStepChangeRef.current
     );
     appLoadSeqAtStepChangeRef.current = appLoadSeqRef.current;
-  }, [stepKey, routineSteps]);
+  }, [stepKey, installedSteps]);
   // Another lifter is active: a step weight owed since the weight was on was the previous lifter's, so it is
   // dropped (server-app would refuse it too, as its weight names that lifter). The step's owed attachment stays. The lifter the server
   // last named: wherever a new one comes in (a session_state, the bootstrap's snapshot) it is dropped there, before
@@ -2105,6 +2106,8 @@ export function useSwonalState() {
       // A records read that fails doesn't stop the switch's weight: a routine step's load needs none of it.
       await refreshUserHistory(userId).catch(() => undefined);
       const target = users.find((u) => u.id === userId);
+      // Never substitute a Free Lift suggestion while the installed routine is hidden.
+      if (installedSession.current && (!currentStep || installedSession.current !== sharedSessionIdRef.current)) return;
       if (target && activeExercise) {
         // In a routine, the step's own load for this lifter, as Next and Prev load it (its weight, mode and %, or
         // their AUTO weight on a kiosk); in a free lift, 85% of their best on the exercise, in the mode shown.
@@ -2538,7 +2541,7 @@ export function useSwonalState() {
       // Never open a competing Free Lift session or log under a replacement.
       if (currentStep
         ? !canLogRoutineSet(installedSession.current, sessionState.activeSessionId, sharedSessionIdRef.current)
-        : startsInFlightRef.current > 0) return 'not_logged';
+        : installedSession.current !== null || startsInFlightRef.current > 0) return 'not_logged';
       // A finish is out (the routine is still shown, so a weight-off auto-log or a voice "complete set" can get
       // here): a set posted now could be stored after the server took the finish, in the finished workout but not
       // in its summary. Not logged; its reps stay held, so it can still be logged on this step if the finish fails.
@@ -2778,11 +2781,15 @@ export function useSwonalState() {
   const cancelRepConfirm = useCallback(() => setRepConfirm(null), []);
 
   const finishActiveWorkout = useCallback(async () => {
+    if (installedSession.current && !canLogRoutineSet(installedSession.current, sessionState.activeSessionId, sharedSessionIdRef.current)) {
+      if (!motorNoticeStickyRef.current) showMotorNotice('The workout session changed. Check the active session on the trainer before finishing.');
+      return;
+    }
     if (!(await completeWorkout(sessionState.activeSessionId, true))) return;
     if (activeUser) {
       await refreshUserHistory(activeUser.id);
     }
-  }, [sessionState.activeSessionId, activeUser, completeWorkout, refreshUserHistory]);
+  }, [sessionState.activeSessionId, activeUser, completeWorkout, refreshUserHistory, showMotorNotice]);
 
   /** Reset the board's rep counter and start the current set's count at 0. */
   const resetReps = useCallback(() => {
@@ -2939,11 +2946,14 @@ export function useSwonalState() {
       // With the socket closed the step's load can't be asked for: keep the step rather than show one whose
       // attachment and weight never come.
       const socketOpen = wsRef.current?.readyState === WebSocket.OPEN;
-      if (routineSteps.length > 0) {
+      if (installedSession.current || routineSteps.length > 0) {
         // A finish or start is out (a voice "next" during it): stay put, or the finish would leave this client on
         // that step, and the start would leave the old routine shown over the new workout's session.
         if (finishesInFlightRef.current > 0 || startsInFlightRef.current > 0) return 'unchanged';
-        if (!sessionMatchesStart(installedSession.current ?? undefined, sharedSessionIdRef.current)) return 'unchanged';
+        if (!routineSteps.length || !sessionMatchesStart(installedSession.current ?? undefined, sharedSessionIdRef.current)) {
+          if (!motorNoticeStickyRef.current) showMotorNotice('The workout session changed. Wait for it to reconnect or select an exercise for Free Lift.');
+          return 'unchanged';
+        }
         const nextIdx = Math.max(0, Math.min(routineSteps.length - 1, currentStepIdx + delta));
         // A press at either end changes nothing, so it leaves a pending start alone.
         const step = routineSteps[nextIdx];
@@ -2977,12 +2987,6 @@ export function useSwonalState() {
         return 'not_connected';
       }
       workoutStartSeqRef.current += 1;
-      // This explicit Free Lift selection retires any hidden plan.
-      installedSession.current = null;
-      setRoutineSessionId(null);
-      setActiveTemplateName(null);
-      setRoutineSteps([]);
-      setCurrentStepIdx(0);
       setSelectedExerciseId(nextEx.id);
       sendStepIntent(nextEx.accessory, null, activeUser?.id);
       return 'moved';
