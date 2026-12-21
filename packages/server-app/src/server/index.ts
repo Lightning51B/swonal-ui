@@ -753,7 +753,20 @@ export async function createSwonalServer(
 
   wss.on('connection', (client, req) => {
     if (!isRequestAuthenticated(req)) {
-      client.close(4401, 'Unauthorized');
+      // Emergency only. Never register as a browser, send state, relay a
+      // heartbeat, or forward a caller-controlled payload to the motor.
+      client.on('error', () => client.terminate());
+      client.on('message', (raw, binary) => {
+        if (binary) return;
+        try {
+          const text = raw.toString();
+          if (text.length <= 128 && JSON.parse(text)?.type === 'disable_weight') {
+            void disableResistance();
+          }
+        } catch {
+          // Malformed frames carry no authority.
+        }
+      });
       return;
     }
     browserClients.add(client);
@@ -1415,7 +1428,7 @@ export async function createSwonalServer(
         await transport.close().catch(() => {});
       }
       sseTransports.clear();
-      for (const client of browserClients) {
+      for (const client of wss.clients) {
         client.terminate();
       }
       browserClients.clear();

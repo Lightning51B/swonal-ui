@@ -68,6 +68,32 @@ describe("server-app's frames and daemon readings for the browser", () => {
       JSON.stringify({ type: 'telemetry', mode: 'CUSTOM', link_lost: false, target_weight_lb: 40, ...fields })
     );
 
+  it('allows only emergency disengagement without exposing session state or telemetry', async () => {
+    const headers = { 'X-Forwarded-For': '192.0.2.1' };
+    const health = await fetch(`http://127.0.0.1:${srv.port}/api/health`, { headers });
+    expect(await health.json()).not.toHaveProperty('sessionState');
+    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/ws`, { headers });
+    const frames: string[] = [];
+    const commands: Array<{ type: string }> = [];
+    const record = (data: WebSocket.RawData) => commands.push(JSON.parse(data.toString()));
+    const link = daemonSocket!;
+    link.on('message', record);
+    ws.on('message', data => frames.push(data.toString()));
+    try {
+      await new Promise<void>((resolve, reject) => ws.once('open', resolve).once('error', reject));
+      ws.send(JSON.stringify({ type: 'enable_weight' }));
+      ws.send(JSON.stringify({ type: 'set_weight', weight_lb: 80 }));
+      ws.send(JSON.stringify({ type: 'disable_weight', weight_lb: 80 }));
+      await until('emergency disable', () => commands.some(cmd => cmd.type === 'disable_weight'));
+      expect(commands.filter(cmd => cmd.type !== 'ping')).toEqual([{ type: 'disable_weight' }]);
+      expect(frames).toEqual([]);
+      expect(srv.browserClientCount()).toBe(1);
+    } finally {
+      link.off('message', record);
+      ws.close();
+    }
+  });
+
   it("tags the daemon's frame with its source and link, then a paired kiosk's as the kiosk's", async () => {
     let before = browser.got.length;
     daemonFrame({ weight_enabled: false, accessory: 'BAR' });

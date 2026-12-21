@@ -2194,26 +2194,28 @@ class SwonalRepository(
         newApiToken: String? = null,
         clearToken: Boolean = false
     ) {
-        val oldSyncUrl = prefs.syncServerUrl
-        val normalizedSync = newSyncServerUrl.trim().let {
-            if (it.isEmpty()) "" else SwonalPreferences.normalizeBaseUrl(it, "")
-        }
-        val originChanged = !SwonalPreferences.sameOrigin(oldSyncUrl, normalizedSync)
+        synchronized(prefs) {
+            val oldSyncUrl = prefs.syncServerUrl
+            val normalizedSync = newSyncServerUrl.trim().let {
+                if (it.isEmpty()) "" else SwonalPreferences.normalizeBaseUrl(it, "")
+            }
+            val originChanged = !SwonalPreferences.sameOrigin(oldSyncUrl, normalizedSync)
 
-        if (originChanged) {
-            prefs.clearCredentials()
-            api.clearCookies()
-            prefs.lastKnownAuthEnabled = false
-        }
+            if (originChanged) {
+                prefs.clearCredentials()
+                api.clearCookies()
+                prefs.lastKnownAuthEnabled = false
+            }
 
-        prefs.syncMode = newSyncMode
-        prefs.syncServerUrl = normalizedSync
-        prefs.localDaemonUrl = SwonalPreferences.normalizeLoopbackDaemonUrl(newLocalDaemonUrl)
+            prefs.syncMode = newSyncMode
+            prefs.syncServerUrl = normalizedSync
+            prefs.localDaemonUrl = SwonalPreferences.normalizeLoopbackDaemonUrl(newLocalDaemonUrl)
 
-        if (clearToken) {
-            prefs.apiToken = null
-        } else if (!newApiToken.isNullOrBlank()) {
-            prefs.apiToken = newApiToken.trim()
+            if (clearToken) {
+                prefs.apiToken = null
+            } else if (!newApiToken.isNullOrBlank()) {
+                prefs.apiToken = newApiToken.trim()
+            }
         }
 
         _uiStateFlow.update {

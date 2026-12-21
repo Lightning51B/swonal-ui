@@ -110,9 +110,16 @@ class SwonalPreferences(context: Context) {
         }
     }
 
+    // Snapshot readers hold this monitor while reading the URL and both
+    // secrets. A change away and back must also invalidate in-flight calls.
+    @Volatile internal var syncGeneration = 0L
+        private set
+
+    @set:Synchronized
     var syncMode: SyncMode
         get() = SyncMode.fromWire(prefs.getString(KEY_SYNC_MODE, SyncMode.STANDALONE.wireValue))
         set(value) {
+            if (value != syncMode) syncGeneration++
             prefs.edit().putString(KEY_SYNC_MODE, value.wireValue).apply()
         }
 
@@ -123,6 +130,7 @@ class SwonalPreferences(context: Context) {
         }
 
     /** External Home/Cloud Sync server URL when [syncMode] == [SyncMode.SERVER_SYNC]. */
+    @set:Synchronized
     var syncServerUrl: String
         get() {
             val raw = prefs.getString(KEY_SERVER_URL, "")?.trim().orEmpty()
@@ -130,6 +138,7 @@ class SwonalPreferences(context: Context) {
         }
         set(value) {
             val trimmed = value.trim()
+            if (trimmed != syncServerUrl) syncGeneration++
             if (trimmed.isEmpty()) {
                 prefs.edit().remove(KEY_SERVER_URL).apply()
             } else {
@@ -178,13 +187,21 @@ class SwonalPreferences(context: Context) {
             }
         }
 
+    @set:Synchronized
     var apiToken: String?
         get() = readSecret(KEY_API_TOKEN)
-        set(value) = writeSecret(KEY_API_TOKEN, value)
+        set(value) {
+            if (value != apiToken) syncGeneration++
+            writeSecret(KEY_API_TOKEN, value)
+        }
 
+    @set:Synchronized
     var sessionCookie: String?
         get() = readSecret(KEY_SESSION_COOKIE)
-        set(value) = writeSecret(KEY_SESSION_COOKIE, value)
+        set(value) {
+            if (value != sessionCookie) syncGeneration++
+            writeSecret(KEY_SESSION_COOKIE, value)
+        }
 
     var bugReportWebhookUrl: String?
         get() = readSecret(KEY_BUG_REPORT_WEBHOOK_URL)
@@ -406,7 +423,9 @@ class SwonalPreferences(context: Context) {
         prefs.edit().apply { if (json == null) remove(key) else putString(key, json) }.apply()
     }
 
+    @Synchronized
     fun clearCredentials() {
+        syncGeneration++
         prefs.edit()
             .remove(KEY_API_TOKEN)
             .remove(KEY_SESSION_COOKIE)

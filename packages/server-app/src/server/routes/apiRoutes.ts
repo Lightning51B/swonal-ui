@@ -224,6 +224,10 @@ function partnerLoadStep(set: z.infer<typeof LogSetSchema>): {
   targetReps?: number;
 } {
   const next = set.nextStep;
+  if (next?.programLoadPct != null && isExperimentalSetMode(next.mode) && !getExperimentalModesEnabled()) {
+    return { exerciseId: next.exerciseId, mode: 'standard', modifierPct: 0, fallbackLb: 5,
+      programLoadPct: next.programLoadPct };
+  }
   if (
     next &&
     (!isExperimentalSetMode(next.mode) || getExperimentalModesEnabled()) &&
@@ -338,7 +342,6 @@ export function createApiRouter(
       programTargetsSync: true,
       serverMode: getServerMode(),
       daemonConnected: bridge.isDaemonConnected(),
-      sessionState: sessionCoordinator.getState(),
       timestamp: new Date().toISOString(),
     });
   });
@@ -1162,7 +1165,14 @@ const PUBLIC_USER_SELECT = {
             }
           } catch (err) {
             console.warn(`[Work-In] Partner best-weight lookup failed for exercise ${exerciseId}:`, err);
-            failedLookups.add(exerciseId);
+            // Missing program history always means the minimum prescribed load.
+            // Never substitute the outgoing exercise or its weight on a read failure.
+            if (next?.programLoadPct != null && next.exerciseId === exerciseId) {
+              partnerMaxLbs.set(exerciseId, null);
+              partnerOneRepMax = undefined;
+            } else {
+              failedLookups.add(exerciseId);
+            }
           }
         };
         // For the routine step the partner lifts next when it differs from this set, else for this set.
@@ -1200,8 +1210,9 @@ const PUBLIC_USER_SELECT = {
         // logged set's load instead (the daemon would refuse the held one, and the previous lifter's weight would stay
         // on); with no load that isn't experimental, it drops the held one.
         // (Not if the logged set's lookup failed: then the held weight is dropped.)
-        const heldFallback =
-          isExperimentalSetMode(partnerStep.mode) && !isExperimentalSetMode(loggedStep.mode) &&
+        const heldFallback = partnerStep.programLoadPct != null
+          ? rotationLoad({ ...partnerStep, mode: 'standard', modifierPct: 0 }, null)
+          : isExperimentalSetMode(partnerStep.mode) && !isExperimentalSetMode(loggedStep.mode) &&
           partnerMaxLbs.has(loggedStep.exerciseId)
             ? rotationLoad(loggedStep, partnerMaxLbs.get(loggedStep.exerciseId) ?? null)
             : undefined;

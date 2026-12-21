@@ -75,7 +75,7 @@ class CloudSyncManager(
     private val onProtocolWarning: (String) -> Unit = { msg -> runCatching { android.util.Log.w(TAG, msg) } }
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val client: OkHttpClient = httpClientOverride ?: OkHttpClient.Builder().apply {
+    private val client: OkHttpClient = (httpClientOverride ?: OkHttpClient.Builder().apply {
         connectTimeout(5, TimeUnit.SECONDS)
         readTimeout(15, TimeUnit.SECONDS)
         writeTimeout(10, TimeUnit.SECONDS)
@@ -83,7 +83,18 @@ class CloudSyncManager(
         if (tlsConfig != null) {
             sslSocketFactory(tlsConfig.sslSocketFactory, tlsConfig.trustManager)
         }
-    }.build()
+    }.build()).newBuilder()
+        .followRedirects(false).followSslRedirects(false)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            if (request.tag(Peer::class.java)?.current() != true) throw IOException("Sync settings changed")
+            chain.proceed(request)
+        }
+        .addNetworkInterceptor { chain ->
+            val request = chain.request()
+            if (request.tag(Peer::class.java)?.current() != true) throw IOException("Sync settings changed")
+            chain.proceed(request)
+        }.build()
 
     // Catalog transfers run independently so a large download cannot delay workout or queue sync.
     private val catalogClient by lazy {
@@ -114,7 +125,32 @@ class CloudSyncManager(
     private fun isEnabled(): Boolean =
         prefs.syncMode == SyncMode.SERVER_SYNC && prefs.syncServerUrl.trim().isNotBlank()
 
-    private fun serverBaseUrl(): String = prefs.syncServerUrl.trim().removeSuffix("/")
+    private val lifecycle = AtomicLong()
+    private fun capturePeer() = synchronized(prefs) { Peer() }
+
+    // Never read live credentials while building a request for a captured URL.
+    private inner class Peer {
+        val base = prefs.syncServerUrl.trim().removeSuffix("/")
+        private val generation = prefs.syncGeneration
+        private val epoch = lifecycle.get()
+        private val token = prefs.apiToken
+        private val cookie = prefs.sessionCookie
+        private val enabled = isEnabled()
+
+        fun sameConfiguration() = enabled && generation == prefs.syncGeneration
+        fun current() = sameConfiguration() && epoch == lifecycle.get()
+        fun verify() = check(current()) { "Sync settings changed" }
+
+        fun request(path: String): Request.Builder {
+            verify()
+            require(path.startsWith("/"))
+            val builder = Request.Builder().url(base + path).tag(Peer::class.java, this)
+                .header("X-Swonal-Program-Targets", "1")
+            if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer $token")
+            if (!cookie.isNullOrBlank()) builder.header("Cookie", cookie)
+            return builder
+        }
+    }
 
     fun startOrReconfigure() {
         stop()
@@ -138,6 +174,7 @@ class CloudSyncManager(
         wsLoopJob = scope.launch(Dispatchers.IO) {
             var backoffMs = 2000L
             while (isActive && running.get()) {
+                if (socketPeer?.current() == false) syncWs?.cancel()
                 if (!wsConnected && syncWs == null && isEnabled()) {
                     openSyncSocket()
                     backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
@@ -149,7 +186,9 @@ class CloudSyncManager(
         }
     }
 
+    @Synchronized
     fun stop() {
+        lifecycle.incrementAndGet()
         running.set(false)
         catalogJob?.cancel()
         debounceJob?.cancel()
@@ -159,7 +198,8 @@ class CloudSyncManager(
         periodicJob = null
         wsLoopJob = null
         wsConnected = false
-        syncWs?.close(1000, "Sync disabled")
+        socketPeer = null
+        syncWs?.cancel()
         syncWs = null
         warnedProtocolVersion = null
     }
@@ -177,9 +217,11 @@ class CloudSyncManager(
         if (!isEnabled()) {
             return Result.failure(IllegalStateException("Sync mode is Standalone"))
         }
-        val base = serverBaseUrl()
+        val peer = capturePeer()
+        val base = peer.base
         val res = runCatching {
-            val programTargets = checkRemoteHealthProtocol(base)
+            val programTargets = checkRemoteHealthProtocol(peer)
+            peer.verify()
 
             // First cloud sync: always push local data FIRST so real on-device profiles/history
             // are never lost or overwritten by an empty/newly-seeded server. Subsequent syncs use
@@ -191,12 +233,12 @@ class CloudSyncManager(
 
             // 1. Push dirty local rows idempotently. The first push a server answers as edit-aware
             // (PR 14b) marks the history edits and deletions an older server dropped, and pushes them.
-            val pushResp = pushDirtyRows(base, programTargets)
+            val pushResp = pushDirtyRows(peer, programTargets)
             // Program targets predate attribution. Only trust an explicit push acknowledgement.
             val replayClocks = pushResp.programClocksSync && db.getSetting("program_clocks_sync_base") != base &&
                 db.queueProgramClockReplay(base)
             if (db.noteServerHistoryEditSync(pushResp.historyEditSync) > 0 || replayClocks) {
-                pushDirtyRows(base, programTargets)
+                pushDirtyRows(peer, programTargets)
             }
 
             // 2. Pull from server (full pull on initial sync, delta cursor thereafter)
@@ -206,21 +248,25 @@ class CloudSyncManager(
             } else {
                 db.getSetting(LocalWorkoutEngine.SETTING_SYNC_CURSOR_MS)?.toLongOrNull() ?: 0L
             }
-            val pulled = fetchPullBundle(base, sinceMs = cursor)
+            val pulled = fetchPullBundle(peer, sinceMs = cursor)
             val protectedIds = if (programTargets) emptySet() else db.programTargetTemplateIds()
             val pull = pulled.copy(templates = pulled.templates.filterNot { it.id in protectedIds })
-            db.applyPulledSync(pull, preservePendingPrograms = true, inProgress = ::inProgressSessionIds)
+            // Stopping the scheduler alone does not invalidate a full pull already
+            // received for this peer. URL, mode or credential changes still do.
+            db.applyPulledSync(pull, preservePendingPrograms = true,
+                authorized = peer::sameConfiguration, inProgress = ::inProgressSessionIds)
+            check(peer.sameConfiguration()) { "Sync settings changed" }
             db.setSetting(LocalWorkoutEngine.SETTING_SYNC_CURSOR_MS, pull.serverTimeMs.toString())
             if (fullProgramPull) db.setSetting("program_targets_sync_base", base)
             if (isInitialSync) {
                 db.setSetting(LocalWorkoutEngine.SETTING_INITIAL_SERVER_IMPORT_DONE, "true")
             }
 
-            if (pull.pendingQueuedWorkout != null) {
-                deliverAndAckQueuedWorkout(base, pull.pendingQueuedWorkout)
+            if (peer.current() && pull.pendingQueuedWorkout != null) {
+                deliverAndAckQueuedWorkout(peer, pull.pendingQueuedWorkout)
             }
             onDataPulled()
-            scheduleCatalogSync(base, pull.programCatalogSha256)
+            if (peer.current()) scheduleCatalogSync(peer, pull.programCatalogSha256)
         }
 
         val pending = runCatching { db.countDirtySyncRows() }.getOrDefault(0)
@@ -234,14 +280,14 @@ class CloudSyncManager(
         return res
     }
 
-    private fun scheduleCatalogSync(base: String, fingerprint: String?) {
+    private fun scheduleCatalogSync(peer: Peer, fingerprint: String?) {
         if (fingerprint == null || catalogJob?.isActive == true) return
         catalogJob = scope.launch(Dispatchers.IO) {
-            val enabled = { isActive && isEnabled() && serverBaseUrl() == base && catalogUnlocked() }
+            val enabled = { isActive && peer.current() && catalogUnlocked() }
             try {
                 db.syncCatalog(fingerprint, catalogClient, { path ->
                     check(enabled())
-                    buildAuthedRequest(base + path)
+                    peer.request(path)
                 }, enabled, onPartitionCommitted = {
                     if (enabled()) onDataPulled()
                 })
@@ -254,7 +300,8 @@ class CloudSyncManager(
     }
 
     /** Pushes dirty rows, retaining native templates until the peer can preserve their targets. */
-    private suspend fun pushDirtyRows(base: String, programTargets: Boolean): com.swonal.kiosk.db.SyncPushResponse {
+    private suspend fun pushDirtyRows(peer: Peer, programTargets: Boolean): com.swonal.kiosk.db.SyncPushResponse {
+        val base = peer.base
         if (!programTargets) {
             // A legacy pull may skip native template updates while advancing its ordinary cursor.
             db.deleteSetting("program_targets_sync_base")
@@ -262,13 +309,10 @@ class CloudSyncManager(
             // History was synced during the legacy period without native template references.
             db.markProgramLinkedSessionsDirty(db.programTargetTemplateIds())
         }
-        val token = prefs.apiToken
-        val cookie = prefs.sessionCookie
         val warnings = mutableSetOf<String>()
         suspend fun sendBatch(rows: SyncPushRequest): SyncPushResponse {
-            fun current() = isEnabled() && serverBaseUrl() == base && prefs.apiToken == token && prefs.sessionCookie == cookie
-            check(current()) { "Sync settings changed" }
-            val result = pushBatch(base, rows, ::current)
+            peer.verify()
+            val result = pushBatch(peer, rows)
             if (result.conflictingPrograms.isNotEmpty()) {
                 warnings.add("Program edits conflict with Home Server. Compare schedules and save the intended changes again.")
             }
@@ -407,9 +451,9 @@ class CloudSyncManager(
         )
     }
 
-    private suspend fun pushBatch(base: String, pushBundle: SyncPushRequest, current: () -> Boolean): SyncPushResponse {
+    private suspend fun pushBatch(peer: Peer, pushBundle: SyncPushRequest): SyncPushResponse {
         if (pushBundle.wireBytes() > PUSH_LIMIT) throw IOException("Sync batch exceeds 2 MiB")
-        val pushReq = buildAuthedRequest("$base/api/sync/push")
+        val pushReq = peer.request("/api/sync/push")
             .post(SwonalJson.encodeToString(pushBundle).toRequestBody(jsonMediaType))
             .build()
         val pushRespText = withContext(Dispatchers.IO) {
@@ -424,7 +468,7 @@ class CloudSyncManager(
             pushRespText
         )
         checkRemoteProtocolVersion(pushResp.syncProtocolVersion)
-        check(pushResp.ok && current()) { "Sync declined or settings changed" }
+        check(pushResp.ok && peer.current()) { "Sync declined or settings changed" }
         val rejected = pushResp.rejectedTemplates.map { it.getValue("id").jsonPrimitive.content }.toSet()
         val missing = pushResp.rejectedTemplates.flatMap { row ->
             (row["unknownExerciseIds"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
@@ -447,7 +491,7 @@ class CloudSyncManager(
         }
         // A rollback can occur between batches. Invalidate before any old response clears dirty rows.
         if (!pushResp.programClocksSync) db.deleteSetting("program_clocks_sync_base")
-        db.markPushedClean(acknowledged, pushResp.exerciseIdRemap, missing)
+        db.markPushedClean(acknowledged, pushResp.exerciseIdRemap, missing, peer::current)
         return pushResp
     }
 
@@ -458,12 +502,13 @@ class CloudSyncManager(
         if (!isEnabled()) {
             return Result.failure(IllegalStateException("Configure a Home Server URL first"))
         }
-        val base = serverBaseUrl()
+        val peer = capturePeer()
         val res = runCatching {
-            val programTargets = checkRemoteHealthProtocol(base)
+            val programTargets = checkRemoteHealthProtocol(peer)
+            peer.verify()
             if (!programTargets) db.deleteSetting("program_targets_sync_base")
             val protectedIds = if (programTargets) emptySet() else db.programTargetTemplateIds()
-            val req = buildAuthedRequest("$base/api/sync/restore-bundle")
+            val req = peer.request("/api/sync/restore-bundle")
                 .post("{}".toRequestBody(jsonMediaType))
                 .build()
             val raw = withContext(Dispatchers.IO) {
@@ -491,8 +536,10 @@ class CloudSyncManager(
                     friends = bundle.friends
                 ),
                 rebuildWholePrLog = true,
+                authorized = peer::current,
                 inProgress = ::inProgressSessionIds
             )
+            peer.verify()
             db.setSetting(LocalWorkoutEngine.SETTING_SYNC_CURSOR_MS, now.toString())
             db.setSetting(LocalWorkoutEngine.SETTING_INITIAL_SERVER_IMPORT_DONE, "true")
             onDataPulled()
@@ -511,7 +558,7 @@ class CloudSyncManager(
 
     fun forwardTelemetry(frame: TelemetryFrame) {
         val ws = syncWs ?: return
-        if (!wsConnected) return
+        if (!wsConnected || ws.request().tag(Peer::class.java)?.current() != true) return
         val now = System.currentTimeMillis()
         if (now - lastTelemetrySentMs.get() < 500L) return
         lastTelemetrySentMs.set(now)
@@ -530,7 +577,7 @@ class CloudSyncManager(
 
     fun forwardSessionEvent(eventType: String, payload: JsonObject) {
         val ws = syncWs ?: return
-        if (!wsConnected) return
+        if (!wsConnected || ws.request().tag(Peer::class.java)?.current() != true) return
         val msg = SwonalJson.encodeToString(
             buildJsonObject {
                 put("type", "session_event")
@@ -543,7 +590,7 @@ class CloudSyncManager(
 
     fun forwardHeartRate(snapshot: com.swonal.kiosk.heartrate.HeartRateLiveSnapshot?) {
         val ws = syncWs ?: return
-        if (!wsConnected) return
+        if (!wsConnected || ws.request().tag(Peer::class.java)?.current() != true) return
         val msg = SwonalJson.encodeToString(
             buildJsonObject {
                 put("type", "heart_rate")
@@ -563,8 +610,8 @@ class CloudSyncManager(
         runCatching { ws.send(msg) }
     }
 
-    private suspend fun fetchPullBundle(base: String, sinceMs: Long): com.swonal.kiosk.db.SyncPullResponse {
-        val req = buildAuthedRequest("$base/api/sync/pull?since=$sinceMs").get().build()
+    private suspend fun fetchPullBundle(peer: Peer, sinceMs: Long): com.swonal.kiosk.db.SyncPullResponse {
+        val req = peer.request("/api/sync/pull?since=$sinceMs").get().build()
         val raw = withContext(Dispatchers.IO) {
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
@@ -573,6 +620,7 @@ class CloudSyncManager(
             }
         }
         val pullResp = SwonalJson.decodeFromString(com.swonal.kiosk.db.SyncPullResponse.serializer(), raw)
+        check(peer.sameConfiguration()) { "Sync settings changed" }
         checkRemoteProtocolVersion(pullResp.syncProtocolVersion)
         return pullResp
     }
@@ -588,8 +636,8 @@ class CloudSyncManager(
         )
     }
 
-    private suspend fun checkRemoteHealthProtocol(base: String): Boolean {
-        val req = buildAuthedRequest("$base/api/health").get().build()
+    private suspend fun checkRemoteHealthProtocol(peer: Peer): Boolean {
+        val req = peer.request("/api/health").get().build()
         return try {
             withContext(Dispatchers.IO) {
                 client.newCall(req).execute().use { resp ->
@@ -609,7 +657,8 @@ class CloudSyncManager(
         }
     }
 
-    private suspend fun deliverAndAckQueuedWorkout(base: String, payload: QueuedWorkoutPayload) {
+    private suspend fun deliverAndAckQueuedWorkout(peer: Peer, payload: QueuedWorkoutPayload) {
+        peer.verify()
         onWorkoutQueued(payload)
         val ackJson = SwonalJson.encodeToString(
             buildJsonObject {
@@ -617,7 +666,7 @@ class CloudSyncManager(
                 put("queuedAt", payload.queuedAt)
             }
         )
-        val req = buildAuthedRequest("$base/api/sync/ack-queued-workout")
+        val req = peer.request("/api/sync/ack-queued-workout")
             .post(ackJson.toRequestBody(jsonMediaType))
             .build()
         runCatching {
@@ -627,36 +676,32 @@ class CloudSyncManager(
         }
     }
 
-    private fun buildAuthedRequest(url: String): Request.Builder {
-        val b = Request.Builder().url(url).header("X-Swonal-Program-Targets", "1")
-        prefs.apiToken?.takeIf { it.isNotBlank() }?.let { tok ->
-            b.header("Authorization", "Bearer $tok")
-        }
-        prefs.sessionCookie?.takeIf { it.isNotBlank() }?.let { cookie ->
-            b.header("Cookie", cookie)
-        }
-        return b
-    }
+    @Volatile private var socketPeer: Peer? = null
 
+    @Synchronized
     private fun openSyncSocket() {
-        val base = serverBaseUrl()
-        if (base.isBlank()) return
-        val wsUrl = when {
-            base.startsWith("https://", ignoreCase = true) -> "wss://${base.removePrefix("https://")}/ws/sync"
-            base.startsWith("http://", ignoreCase = true) -> "ws://${base.removePrefix("http://")}/ws/sync"
-            else -> return
-        }
-        val req = buildAuthedRequest(wsUrl).build()
+        val peer = capturePeer()
+        if (!running.get() || !peer.current()) return
+        // OkHttp uses the same HTTP(S) URL for a WebSocket upgrade.
+        val req = runCatching { peer.request("/ws/sync").build() }.getOrNull() ?: return
+        socketPeer = peer
         syncWs = client.newWebSocket(req, object : WebSocketListener() {
+            private fun valid() = socketPeer === peer && peer.current() && running.get()
+
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (!valid()) {
+                    webSocket.cancel()
+                    return
+                }
                 wsConnected = true
                 scope.launch(Dispatchers.IO) {
                     val dirty = runCatching { db.countDirtySyncRows() }.getOrDefault(0)
-                    onStatusUpdate(true, dirty, lastSyncedAtMs, null)
+                    if (valid()) onStatusUpdate(true, dirty, lastSyncedAtMs, null)
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (!valid()) return
                 val obj = runCatching { SwonalJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 when (obj["type"]?.jsonPrimitive?.contentOrNull) {
                     "sync_poke" -> requestDebouncedSync()
@@ -666,6 +711,7 @@ class CloudSyncManager(
                             SwonalJson.decodeFromJsonElement(QueuedWorkoutPayload.serializer(), wEl)
                         }.getOrNull() ?: return
                         scope.launch(Dispatchers.IO) {
+                            if (!valid()) return@launch
                             onWorkoutQueued(payload)
                             val ackMsg = SwonalJson.encodeToString(
                                 buildJsonObject {
@@ -673,20 +719,26 @@ class CloudSyncManager(
                                     put("queuedAt", payload.queuedAt)
                                 }
                             )
-                            runCatching { webSocket.send(ackMsg) }
+                            if (valid()) runCatching { webSocket.send(ackMsg) }
                         }
                     }
                 }
             }
 
+            private fun clearSocket(socket: WebSocket) = synchronized(this@CloudSyncManager) {
+                if (syncWs === socket) {
+                    wsConnected = false
+                    socketPeer = null
+                    syncWs = null
+                }
+            }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                wsConnected = false
-                if (syncWs === webSocket) syncWs = null
+                clearSocket(webSocket)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                wsConnected = false
-                if (syncWs === webSocket) syncWs = null
+                clearSocket(webSocket)
             }
         })
     }

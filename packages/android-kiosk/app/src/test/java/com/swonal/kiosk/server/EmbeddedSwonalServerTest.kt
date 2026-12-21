@@ -574,6 +574,7 @@ class EmbeddedSwonalServerTest {
                 assertEquals(200, r.code)
                 val body = SwonalJson.parseToJsonElement(r.body?.string().orEmpty()).jsonObject
                 assertEquals("ok", body["status"]?.jsonPrimitive?.contentOrNull)
+                assertTrue("sessionState" !in body)
                 assertEquals(
                     com.swonal.kiosk.sync.CloudSyncManager.SYNC_PROTOCOL_VERSION,
                     body["syncProtocolVersion"]?.jsonPrimitive?.int

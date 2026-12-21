@@ -94,6 +94,67 @@ class CloudSyncManagerTest {
     }
 
     @Test
+    fun serverChangesBeforeSendAndBeforeAcknowledgementKeepTheUploadPending() = runBlocking {
+        val dir = Files.createTempDirectory("sync-origin-").toFile()
+        val memory = MemoryPrefs()
+        val ctx = object : android.content.ContextWrapper(null) {
+            override fun getFilesDir(): File = dir
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = memory
+            override fun getApplicationContext(): Context = this
+        }
+        val prefs = SwonalPreferences(ctx)
+        val db = SwonalDatabase(":memory:", PlaintextTestCipher)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val pushed = java.util.concurrent.atomic.AtomicInteger()
+        val server = object : NanoHTTPD("127.0.0.1", 0) {
+            override fun serve(session: IHTTPSession): Response {
+                if (session.uri == "/api/sync/push") {
+                    session.parseBody(HashMap())
+                    pushed.incrementAndGet()
+                }
+                return newFixedLengthResponse(Response.Status.OK, "application/json",
+                    """{"ok":true,"serverTimeMs":123,"programTargetsSync":true}""")
+            }
+        }
+        server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+        val original = "http://127.0.0.1:${server.listeningPort}"
+        fun select(url: String, key: String) {
+            prefs.clearCredentials()
+            prefs.syncServerUrl = url
+            memory.edit().putString("api_token", key).putString("session_cookie", "sid=$key").apply()
+        }
+        try {
+            prefs.syncMode = SyncMode.SERVER_SYNC
+            db.createUser("Pending")
+            for (phase in listOf("before", "after", "retry")) {
+                select(original, "first")
+                val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                    val req = chain.request()
+                    if (req.url.encodedPath != "/api/sync/push") return@addInterceptor chain.proceed(req)
+                    assertEquals("Bearer first", req.header("Authorization"))
+                    assertEquals("sid=first", req.header("Cookie"))
+                    if (phase == "before") select("http://127.0.0.1:1", "second")
+                    val response = chain.proceed(req)
+                    if (phase == "after") select("http://127.0.0.1:1", "second")
+                    response
+                }.build()
+                val manager = CloudSyncManager(db, LocalWorkoutEngine(db), prefs, scope, httpClientOverride = client)
+                val result = manager.syncNow()
+                assertEquals(phase == "retry", result.isSuccess, result.exceptionOrNull()?.message)
+                assertEquals(phase != "retry", db.countDirtySyncRows() > 0)
+                if (phase == "before") assertEquals(0, pushed.get())
+                if (phase == "after") assertEquals(1, pushed.get())
+                manager.stop()
+            }
+        } finally {
+            scope.cancel()
+            server.stop()
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun encodedBatchesIncludeSeparatorsAndDoNotSplitRows() {
         val rows = listOf("éé", "a", "bb")
         org.junit.jupiter.api.Assertions.assertEquals(listOf(listOf("éé", "a"), listOf("bb")),

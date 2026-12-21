@@ -576,8 +576,10 @@ internal suspend fun SwonalDatabase.queueProgramClockReplay(base: String): Boole
 suspend fun SwonalDatabase.markPushedClean(
     pushed: SyncPushRequest,
     exerciseIdRemap: Map<String, String> = emptyMap(),
-    missing: Set<String> = emptySet()
+    missing: Set<String> = emptySet(),
+    current: () -> Boolean = { true }
 ) = withTx { c ->
+    check(current()) { "Sync settings changed" }
     // Remap any local exercise UUIDs that matched a pre-existing canonical server Exercise by name
     for ((oldId, newId) in exerciseIdRemap) {
         if (oldId != newId) {
@@ -621,6 +623,7 @@ suspend fun SwonalDatabase.markPushedClean(
     clearDirty("set_logs", pushed.setLogs.map { it.id }, pushed.setLogs.associate { it.id to it.updatedAtMs })
     clearDirty("personal_records", pushed.personalRecords.map { it.id }, pushed.personalRecords.associate { it.id to it.updatedAtMs })
     clearDirty("friends", pushed.friends.map { it.id }, pushed.friends.associate { it.id to it.updatedAtMs })
+    check(current()) { "Sync settings changed" }
 }
 
 private fun SwonalDatabase.remapExerciseIdUnlocked(c: SQLiteConnection, oldId: String, newId: String) {
