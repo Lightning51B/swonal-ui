@@ -2346,8 +2346,8 @@ export function useSwonalState() {
       return 'started';
     },
     [
-      programsAvailable,
       activeUser?.id,
+      programsAvailable,
       exercises,
       sessionState.queuedWorkout,
       sendWs,
