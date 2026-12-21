@@ -1,3 +1,4 @@
+import { closeLoadedLibrary } from '../utils/workoutStart';
 import { ProgramInterval } from './ProgramInterval';
 import { WorkInControl } from './WorkInControl';
 import { ProfileSwitcher } from './ProfileSwitcher';
@@ -262,6 +263,21 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const [libraryTab, setLibraryTab] = useState<'routines' | 'exercises' | 'programs'>('routines');
   const beginSelection = useWorkoutSelection(activeUser?.id, libraryTab);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const libraryEngaged = useRef(telemetry.weight_enabled);
+  useLayoutEffect(() => {
+    libraryEngaged.current = telemetry.weight_enabled;
+    closeLoadedLibrary(libraryDialogRef.current, telemetry.weight_enabled);
+  }, [telemetry.weight_enabled, libraryOpen]);
+  useLayoutEffect(() => subscribeLiveTelemetry(frame => {
+    libraryEngaged.current = frame.weight_enabled;
+    closeLoadedLibrary(libraryDialogRef.current, frame.weight_enabled);
+  }), [subscribeLiveTelemetry]);
+  const openLibrary = (tab: typeof libraryTab) => {
+    if (libraryEngaged.current || telemetry.weight_enabled) return;
+    setLibraryTab(tab);
+    setLibraryOpen(true);
+    libraryDialogRef.current?.showModal();
+  };
   const [routineUserFilter, setRoutineUserFilter] = useState<string>('ACTIVE');
   const [routineSort, setRoutineSort] = useRoutineSort();
   const [showArchivedRoutines, setShowArchivedRoutines] = useState(false);
@@ -1135,11 +1151,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           />
 
           {activeUser && swonal.programsAvailable && <button type="button" className="elevated-pill rounded-full px-3 min-h-12 font-bold text-sm"
-            disabled={telemetry.weight_enabled} onClick={() => {
-              setLibraryOpen(true);
-              setLibraryTab('programs');
-              libraryDialogRef.current?.showModal();
-            }}>Calendar</button>}
+            disabled={telemetry.weight_enabled} onClick={() => openLibrary('programs')}>Calendar</button>}
           <WorkInControl
             users={users}
             activeUser={activeUser}
@@ -1624,10 +1636,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           <div className="w-[316px] flex flex-col items-stretch justify-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setLibraryOpen(true);
-                libraryDialogRef.current?.showModal();
-              }}
+              disabled={telemetry.weight_enabled}
+              onClick={() => openLibrary('routines')}
               className="w-full elevated-pill px-4 py-2.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 hover:opacity-90 whitespace-nowrap"
             >
               <Dumbbell size={17} style={{ color: 'var(--accent-ink)' }} />
@@ -2564,6 +2574,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         aria-labelledby="library-dialog-title"
         className="rounded-3xl p-8 max-w-4xl w-full max-h-[82vh] overflow-y-auto"
       >
+        <button type="button" className="sticky top-0 z-10 min-h-12 w-full rounded-xl bg-red-700 text-white font-bold mb-3"
+          onClick={() => setWeightEnabled(false)}>WEIGHT OFF</button>
         {libraryOpen && (
           <>
         <div className="flex items-center justify-between mb-6">
@@ -2601,7 +2613,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 Free Lift Catalog ({exercises.length})
               </button>
               {swonal.programsAvailable && <button type="button" className="elevated-pill px-4 min-h-12 rounded-xl text-sm font-bold"
-                aria-pressed={libraryTab === 'programs'} onClick={() => setLibraryTab('programs')}>
+                disabled={telemetry.weight_enabled}
+                aria-pressed={libraryTab === 'programs'} onClick={() => {
+                  if (!libraryEngaged.current && !telemetry.weight_enabled) setLibraryTab('programs');
+                }}>
                 Programs
               </button>}
             </div>

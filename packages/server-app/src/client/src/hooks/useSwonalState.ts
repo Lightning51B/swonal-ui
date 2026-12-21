@@ -1,3 +1,4 @@
+import { startOwnerMatches } from '../utils/workoutStart';
 import { useProgramInterval } from './useProgramInterval';
 import { requiresProgramTargets } from '../../../routineCompatibility';
 import { programWeight } from '../../../programModes';
@@ -630,6 +631,7 @@ export function useSwonalState() {
   // Bumped by each lifter switch, so a switch whose records are still loading doesn't load its lifter's
   // weight after a newer switch to another lifter.
   const switchUserSeqRef = useRef(0);
+  const templateChangeSeqRef = useRef(0);
 
   // Music state
   const [musicProviders, setMusicProviders] = useState<MusicProviderMeta[]>([]);
@@ -1890,6 +1892,7 @@ export function useSwonalState() {
             msg.type === 'templates_updated' ||
             msg.type === 'exercises_updated'
           ) {
+            if (msg.type === 'templates_updated' || msg.type === 'exercises_updated') templateChangeSeqRef.current++;
             void refreshBootstrapRef.current();
           } else if (msg.type === 'music_updated') {
             if (activeUserIdRef.current) {
@@ -2260,6 +2263,8 @@ export function useSwonalState() {
       // Moved on before anything is awaited, as main did: a pick made while the start is out (the exercise library,
       // a voice change) is newer, and the start then leaves it alone; a set log already waiting doesn't advance.
       const seq = ++workoutStartSeqRef.current;
+      const switchSeq = switchUserSeqRef.current;
+      const templateSeq = templateChangeSeqRef.current;
       // Lifter changes counted before the start is out: another lifter chosen while it is (not the one it starts for,
       // which the server makes active) means its first step's weight is never loaded or owed for them.
       const lifterSeq = lifterChangeSeqRef.current;
@@ -2289,6 +2294,10 @@ export function useSwonalState() {
         startsInFlightRef.current -= 1;
         setBusy(null);
       }
+      const ownerMatches = startOwnerMatches(targetUserId, chosenLifterRef.current,
+        lifterChangeSeqRef.current - lifterSeq, switchUserSeqRef.current !== switchSeq);
+      if ((!resp || !resp.ok) && (seq !== workoutStartSeqRef.current || !ownerMatches ||
+          templateSeq !== templateChangeSeqRef.current)) return 'superseded';
       if (!resp) {
         // No answer: the server may have started it anyway, and its session_state then brings the workout in.
         showMotorNotice(START_UNREACHABLE);
@@ -2307,7 +2316,11 @@ export function useSwonalState() {
       if (session?.id && sessionObservationSeqRef.current === sessionObsSeq) applySharedSessionId(session.id);
       // The lifter moved on while it was out: the server started it (its session_state brings the session in), but
       // this client keeps the newer pick and asks for no load.
-      if (seq !== workoutStartSeqRef.current || lifterSeq !== lifterChangeSeqRef.current) return 'superseded';
+      if (seq !== workoutStartSeqRef.current || !ownerMatches) return 'superseded';
+      if (templateSeq !== templateChangeSeqRef.current) {
+        showMotorNotice('Workout details changed during start. Check the trainer before lifting.');
+        return 'superseded';
+      }
       // Moved on again as the new routine goes in: a set logged on the old routine while the start was out, whose
       // reply comes after this, then doesn't advance the new routine with the old one's step or ask for its load.
       // Sets logged on the new routine read the seq when they start, so they still advance.

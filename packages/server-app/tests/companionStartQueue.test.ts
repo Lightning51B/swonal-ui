@@ -25,7 +25,7 @@ describe("the Companion's Start of a workout", () => {
     expect(at).toBeGreaterThanOrEqual(0);
     const handler = view.slice(view.lastIndexOf('onClick={', at), view.indexOf('</button>', at));
     expect(handler).toContain('void startWorkoutTemplate(tpl).then(result => {');
-    expect(handler).toContain("if (result === 'started' && current()) return queueTemplateToTonal(tpl.id, tpl.name);");
+    expect(handler).toContain("if (current() && shouldQueueAfterStart(result, requiresProgramTargets(tpl.blocks)))");
     // Nowhere else in that handler.
     expect(handler.split('queueTemplateToTonal(').length - 1).toBe(1);
   });

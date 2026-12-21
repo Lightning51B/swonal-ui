@@ -240,7 +240,7 @@ describe('a workout start or finish changes this client only once the server sai
     expect(moved, 'the start moves the workout sequence on before it awaits anything').toBeGreaterThanOrEqual(0);
     expect(moved).toBeLessThan(body.indexOf('await '));
     const notOk = body.indexOf('if (!resp.ok) {');
-    const sameSeq = body.indexOf("if (seq !== workoutStartSeqRef.current || lifterSeq !== lifterChangeSeqRef.current) return 'superseded';");
+    const sameSeq = body.indexOf("if (seq !== workoutStartSeqRef.current || !ownerMatches) return 'superseded';");
     expect(sameSeq).toBeGreaterThan(notOk);
     for (const change of ['setActiveTemplateName(template.name);', 'setRoutineSteps(steps);', 'setSelectedExerciseId(', 'sendStepIntent(']) {
       expect(body.indexOf(change), change).toBeGreaterThan(sameSeq);
@@ -327,7 +327,7 @@ describe('a workout start or finish changes this client only once the server sai
 
   it('a start moves the routine seq on as it installs the new routine, so an old-routine set log does not advance it', () => {
     const start = callback('startWorkoutTemplate');
-    const check = start.indexOf("if (seq !== workoutStartSeqRef.current || lifterSeq !== lifterChangeSeqRef.current) return 'superseded';");
+    const check = start.indexOf("if (seq !== workoutStartSeqRef.current || !ownerMatches) return 'superseded';");
     expect(check).toBeGreaterThanOrEqual(0);
     const bump = start.indexOf('workoutStartSeqRef.current += 1;', check);
     expect(bump).toBeGreaterThan(check);

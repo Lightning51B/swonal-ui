@@ -1,3 +1,4 @@
+import { readCurrentTemplate } from '../utils/workoutStart';
 import { useEffect, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import type { WorkoutTemplate } from '../types';
@@ -105,6 +106,7 @@ export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onSta
   async function start(workoutId: string) {
     const current = beginSelection();
     const signal = request.current?.signal;
+    if (!signal || signal.aborted) return;
     setStarting(workoutId);
     setError('');
     try {
@@ -114,7 +116,9 @@ export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onSta
       });
       if (!response.ok) throw new Error();
       const template: WorkoutTemplate = await response.json();
-      if (current() && !signal?.aborted && template.userId === userId) onStart(template);
+      if (!current() || signal.aborted || template.userId !== userId) return;
+      const verified = await readCurrentTemplate(userId, template.id, signal, template);
+      if (current() && !signal.aborted) onStart(verified);
     } catch {
       if (!signal?.aborted) setError('Could not prepare this workout. Check that its movements are available.');
     } finally {

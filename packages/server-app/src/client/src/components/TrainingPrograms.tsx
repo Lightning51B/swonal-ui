@@ -1,3 +1,4 @@
+import { readCurrentTemplate } from '../utils/workoutStart';
 import { useProgramShelf } from './useProgramShelf';
 import { CompanionLibrary } from './CompanionLibrary';
 import { CatalogImport, CatalogWorkouts } from './CatalogImport';
@@ -431,8 +432,14 @@ function WeeklyCalendar({
 // Invalidate delayed preparations when another workout is chosen, even in a sibling list.
 export function useWorkoutSelection(userId?: string, tab?: string) {
   const generation = useRef(0);
-  useLayoutEffect(() => () => { generation.current++; }, [userId, tab]);
-  return () => {
+  const expectedOwner = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => () => { generation.current++; }, [tab]);
+  useLayoutEffect(() => {
+    if (!expectedOwner.current || userId !== expectedOwner.current) generation.current++;
+    expectedOwner.current = undefined;
+  }, [userId]);
+  return (owner?: string) => {
+    expectedOwner.current = owner;
     const selected = ++generation.current;
     return () => generation.current === selected;
   };
@@ -557,7 +564,8 @@ export function TrainingPrograms({
         setError('This schedule changed. Review the updated calendar before continuing.');
         return;
       }
-      onStart(template);
+      const verified = await readCurrentTemplate(userId, template.id, controller.signal, template);
+      if (!controller.signal.aborted && current()) onStart(verified);
     } catch {
       if (!controller.signal.aborted && current()) {
         setPlans([]);
@@ -1286,18 +1294,14 @@ function ReferenceSchedule({
         setNotice('Program complete');
         return;
       }
-      const list = await fetch('/api/templates?archived=include&userId=' + encodeURIComponent(userId), {
-        signal: controller.signal,
-      });
-      if (!list.ok) throw new Error();
-      const saved: WorkoutTemplate[] = await list.json();
-      const next = saved.find((t) => t.id === id && t.userId === userId);
-      if (!next) throw new Error();
       const latest = (await readPlans(userId, controller.signal)).find(p => p.id === program.id);
       if (!controller.signal.aborted && current()) {
         if (latest?.run?.status !== 'active' || latest.run.revision !== program.run.revision ||
             latest.completed !== program.completed || latest.weeks.flat()[latest.completed] !== id) onEnroll();
-        else onStart(next);
+        else {
+          const next = await readCurrentTemplate(userId, id, controller.signal);
+          if (!controller.signal.aborted && current()) onStart(next);
+        }
       }
     } catch {
       if (!controller.signal.aborted)

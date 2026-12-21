@@ -1,3 +1,4 @@
+import { shouldQueueAfterStart } from '../utils/workoutStart';
 import { requiresProgramTargets, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../../routineCompatibility';
 import { ProgramInterval } from './ProgramInterval';
 import { WorkInControl } from './WorkInControl';
@@ -1364,7 +1365,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     }
   };
 
-  const queueTemplateToTonal = async (templateId: string, name: string) => {
+  const queueTemplateToTonal = async (templateId: string, name: string, userId = activeUser?.id) => {
     beginSelection();
     if (!swonal.programsAvailable && requiresProgramTargets(templates.find(t => t.id === templateId)?.blocks)) {
       showToast(PROGRAM_TARGETS_TRAINER_NOTICE);
@@ -1373,7 +1374,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     const resp = await fetch(`/api/templates/${encodeURIComponent(templateId)}/queue`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: activeUser?.id }),
+      body: JSON.stringify({ userId }),
     });
     if (resp.ok) {
       showToast(`Sent "${name}" to Tonal Kiosk!`);
@@ -2607,9 +2608,11 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                               showToast('This workout has incomplete per-set targets. Refresh the program before starting.');
                               return;
                             }
-                            const current = beginSelection();
+                            const current = beginSelection(tpl.userId);
                             void startWorkoutTemplate(tpl).then(result => {
-                              if (result === 'started' && current()) return queueTemplateToTonal(tpl.id, tpl.name);
+                              if (current() && shouldQueueAfterStart(result, requiresProgramTargets(tpl.blocks))) {
+                                return queueTemplateToTonal(tpl.id, tpl.name, tpl.userId);
+                              }
                             });
                           }}
                           disabled={swonal.busy !== null}
