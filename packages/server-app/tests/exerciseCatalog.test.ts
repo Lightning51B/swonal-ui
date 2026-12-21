@@ -1,3 +1,4 @@
+import rules from '../../catalog/program-import.json';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -69,7 +70,7 @@ describe('Exercise catalog (packages/catalog/exercises.json)', () => {
   });
 
   it('every entry has exactly the known fields with the right types', () => {
-    expect(RAW.exercises.length).toBe(146);
+    expect(RAW.exercises.length).toBe(331);
     for (const entry of RAW.exercises) {
       expect(Object.keys(entry).sort(), String(entry.key)).toEqual(Object.keys(FIELDS).sort());
       for (const [field, type] of Object.entries(FIELDS)) {
@@ -141,12 +142,12 @@ describe('Exercise catalog (packages/catalog/exercises.json)', () => {
     expect(legacyKeys.size).toBe(50);
     expect(CATALOG_EXERCISES.slice(0, 50).every((e) => legacyKeys.has(e.key))).toBe(true);
     const newer = CATALOG_EXERCISES.slice(50);
-    expect(newer).toHaveLength(96);
+    expect(newer).toHaveLength(281);
     for (const e of newer) expect(legacyKeys.has(e.key), e.key).toBe(false);
     // A newer move's name is no older seed's name either, so it can never adopt an old seed's row by name.
     const oldNames = new Set(LEGACY_SEED.flatMap((l) => l.values.map((v) => v.name.toLowerCase())));
     for (const e of newer) expect(oldNames.has(e.name.toLowerCase()), e.key).toBe(false);
-    expect(newer.filter((e) => e.accessory === 'ANKLE_STRAPS').map((e) => e.key)).toHaveLength(5);
+    expect(newer.filter((e) => e.accessory === 'ANKLE_STRAPS').map((e) => e.key)).toHaveLength(9);
   });
 
   it('uses the attachment a Tonal uses for the moves fixed in rev 2; Barbell Bench Press keeps the bar version', () => {
@@ -294,7 +295,7 @@ describe('legacy-seed.json (the values older seeds wrote)', () => {
 });
 
 describe('Fresh-install seed reads the catalog', () => {
-  it('seeds exactly the catalog entries under their catalog ids, plus the demo data', async () => {
+  it('seeds exactly the core catalog entries under their catalog ids, plus the demo data', async () => {
     // This file has its own copy of the test DB (tests/setup/isolateDatabase.ts): empty it, then seed.
     await prisma.setLog.deleteMany();
     await prisma.user.deleteMany(); // cascades sessions, templates, PRs, friends, music
@@ -398,4 +399,11 @@ describe('Fresh-install seed reads the catalog', () => {
     expect(await prisma.setLog.count({ where: { exerciseId: bench.id } })).toBeGreaterThan(0);
     expect(await prisma.setLog.count()).toBe(8);
   });
+});
+
+it('keeps program movements separate from the core catalog', () => {
+  const optional = new Set(rules.programKeys);
+  const keys = CATALOG_EXERCISES.filter((entry) => optional.has(entry.key));
+  expect(keys).toHaveLength(optional.size);
+  expect(CATALOG_EXERCISES.length - keys.length).toBe(146);
 });

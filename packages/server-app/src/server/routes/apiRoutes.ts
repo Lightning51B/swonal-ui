@@ -939,19 +939,20 @@ const PUBLIC_USER_SELECT = {
   router.post('/sessions', async (req, res, next) => {
     try {
       const parsed = CreateSessionSchema.parse(req.body);
-      if (parsed.templateId && req.get('X-Swonal-Program-Targets') !== '1') {
-        const template = await prisma.workoutTemplate.findUnique({ where: { id: parsed.templateId } });
-        if (template && requiresProgramTargetsJson(template.blocksJson)) {
-          res.status(409).json({ error: PROGRAM_TARGETS_TRAINER_NOTICE });
-          return;
+      const supportsTargets = req.get('X-Swonal-Program-Targets') === '1';
+      const session = await prisma.$transaction(async tx => {
+        if (parsed.templateId && !supportsTargets) {
+          const template = await tx.workoutTemplate.findUnique({ where: { id: parsed.templateId } });
+          if (template && requiresProgramTargetsJson(template.blocksJson)) return null;
         }
-      }
-      const session = await prisma.workoutSession.create({
-        data: {
-          userId: parsed.userId,
-          templateId: parsed.templateId ?? null,
-        },
+        return tx.workoutSession.create({
+          data: { userId: parsed.userId, templateId: parsed.templateId ?? null },
+        });
       });
+      if (!session) {
+        res.status(409).json({ error: PROGRAM_TARGETS_TRAINER_NOTICE });
+        return;
+      }
       sessionCoordinator.setActiveUser(parsed.userId);
       sessionCoordinator.setActiveSession(session.id);
       res.status(201).json(session);

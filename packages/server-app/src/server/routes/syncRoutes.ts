@@ -1,6 +1,6 @@
 import { shelfSchema, syncShelf, unpackShelf } from '../services/programShelf';
 import { exportCatalog, programCatalogFingerprint, programIds, receiveCatalog } from '../services/catalogSync';
-import { insertProgram, programRecord, unpackProgram, withDays } from '../services/programs';
+import { InvalidProgram, insertProgram, programRecord, unpackProgram, withDays } from '../services/programs';
 import { Router, type Request } from 'express';
 import { requiresProgramTargets, requiresProgramTargetsJson } from '../../routineCompatibility';
 import { endDeletedActiveSession, sessionCoordinator } from '../services/sessionState';
@@ -381,6 +381,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         personalRecords: 0,
         friends: 0,
       };
+      const rejectedPrograms: string[] = [];
       const rejectedTemplates: Array<{ id: string; name: string; unknownExerciseIds: string[] }> = [];
 
       await prisma.$transaction(async (tx) => {
@@ -585,8 +586,14 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
           acceptedCounts.programShelves++;
         }
         for (const plan of bundle.programs) {
-          await insertProgram(tx, plan, true);
-          acceptedCounts.programs++;
+          try {
+            await insertProgram(tx, plan, true);
+            acceptedCounts.programs++;
+          } catch (error) {
+            // Validation runs before any program write. Storage failures must still roll back.
+            if (!(error instanceof InvalidProgram)) throw error;
+            rejectedPrograms.push(plan.id);
+          }
         }
 
         // 4. Sessions (idempotent upsert, preserve completedAt; the deletion mark is update-if-newer)
@@ -617,6 +624,9 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
             await tx.workoutSession.update({
               where: { id: s.id },
               data: {
+                // A legacy server could previously have stored this session without its native routine.
+                ...(existing.templateId === null && existing.userId === s.userId && validTemplate
+                  ? { templateId: validTemplate.id } : {}),
                 completedAt:
                   existing.completedAt ??
                   (s.completedAt ? toSafeDate(null, s.completedAt) : null),
@@ -864,7 +874,9 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         syncProtocolVersion: SYNC_PROTOCOL_VERSION,
         serverTimeMs: Date.now(),
         exerciseIdRemap,
-        acceptedCounts,
+        // Older kiosks acknowledge every program when the collection key is present.
+        acceptedCounts: rejectedPrograms.length ? { ...acceptedCounts, programs: undefined } : acceptedCounts,
+        rejectedPrograms,
         rejectedTemplates,
         // Tells an edit-aware kiosk that this server stores edits and deletion marks (PR 14b).
         historyEditSync: true,
@@ -874,7 +886,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
     }
   });
 
-  async function buildPullPayload(sinceMs: number, includeParentTombstones: boolean, supportsProgramTargets: boolean) {
+  async function buildPullPayload(sinceMs: number, includeParentTombstones: boolean, supportsProgramTargets: boolean, portableBackup = false) {
     const sinceDate = sinceMs > 0 ? new Date(sinceMs) : null;
     const serverTimeMs = Date.now();
     // Always include parent tombstones on full pulls/restore bundles so foreign-key integrity
@@ -1008,18 +1020,19 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
       programs: programs.map(unpackProgram),
       templates: templates.map((t) => {
         const incompatible = !supportsProgramTargets && requiresProgramTargetsJson(t.blocksJson);
-        // Keep a tombstone for history foreign keys and hide any previously synced copy on old kiosks.
+        // Legacy sync needs a tombstone. Portable backups retain native targets separately.
         return {
           id: t.id,
           userId: t.userId,
           name: t.name,
           description: t.description,
           blocksJson: incompatible ? '[]' : t.blocksJson,
+          ...(portableBackup && incompatible ? { nativeBlocksJson: t.blocksJson } : {}),
           scheduleDays: parseScheduleDays(t.scheduleDays),
           createdAt: t.createdAt.toISOString(),
           updatedAt: t.updatedAt.toISOString(),
           updatedAtMs: t.updatedAt.getTime(),
-          deletedAtMs: incompatible ? t.updatedAt.getTime() : t.deletedAt ? t.deletedAt.getTime() : null,
+          deletedAtMs: incompatible && !portableBackup ? t.updatedAt.getTime() : t.deletedAt ? t.deletedAt.getTime() : null,
           archivedAtMs: t.archivedAt ? t.archivedAt.getTime() : null,
         };
       }),
@@ -1110,7 +1123,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
 
   const handleRestoreBundle = async (req: Request, res: { json: (v: unknown) => void }, next: (e: unknown) => void) => {
     try {
-      const bundle = await buildPullPayload(0, true, req.method === 'GET' || req.get('X-Swonal-Program-Targets') === '1');
+      const bundle = await buildPullPayload(0, true, req.get('X-Swonal-Program-Targets') === '1', req.method === 'GET');
       res.json({
         version: 1,
         exportedAt: new Date().toISOString(),

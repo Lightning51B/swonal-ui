@@ -370,6 +370,27 @@ describe('Routine archive: REST, sync and MCP', () => {
       await client.close();
     });
 
+    it('keeps history when a program needs a missing routine and acknowledges the repaired retry', async () => {
+      const id = randomUUID();
+      const session = { id: randomUUID(), userId: USER_ID, startedAt: new Date().toISOString(), totalVolume: 0, updatedAtMs: Date.now() };
+      const push = async (templateId: string, userId = USER_ID) => (await post('/api/sync/push', {
+        deviceId: 'program-test', sessions: [session],
+        programs: [{ id, userId, name: 'Retry', createdAtMs: Date.now(), weeks: [[templateId]] }],
+      })).json();
+      try {
+        const partial = await push(randomUUID());
+        expect(partial.rejectedPrograms).toEqual([id]);
+        expect(partial.acceptedCounts).not.toHaveProperty('programs');
+        expect(await prisma.workoutSession.findUnique({ where: { id: session.id } })).toBeTruthy();
+        expect((await push(ids.older)).acceptedCounts.programs).toBe(1);
+        expect((await push(ids.older, randomUUID())).rejectedPrograms).toEqual([id]);
+        expect((await push(ids.older)).acceptedCounts.programs).toBe(1);
+      } finally {
+        await prisma.trainingProgram.deleteMany({ where: { id } });
+        await prisma.workoutSession.deleteMany({ where: { id: session.id } });
+      }
+    });
+
     it('creates an ordered program via MCP, syncs it and counts each finished workout once', async () => {
       const input = { userId: USER_ID, name: 'Two weeks', weeks: [[ids.older], [ids.older, ids.newer]] };
       const plan = textOf(await client.callTool({ name: 'create_training_program', arguments: input }));

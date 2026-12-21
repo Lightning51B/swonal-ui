@@ -51,11 +51,8 @@ export class InvalidProgram extends Error {}
 export async function insertProgram(tx: Prisma.TransactionClient, record: Program, syncing = false) {
   const { id, userId, createdAtMs, ...plan } = record;
   const existing = syncing && (await tx.trainingProgram.findUnique({ where: { id } }));
-  if (
-    existing &&
-    (existing.userId !== userId || !plan.run || unpackRun(existing).revision >= plan.run.revision)
-  )
-    return;
+  if (existing && existing.userId !== userId) throw new InvalidProgram('Program belongs to another lifter.');
+  if (existing && (!plan.run || unpackRun(existing).revision >= plan.run.revision)) return;
   const run = plan.run ?? newRun(id, createdAtMs, plan.weekdays);
   if (
     Object.keys(run.extraTemplates).some((i) => !(i in run.extras)) ||
