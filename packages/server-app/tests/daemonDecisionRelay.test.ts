@@ -49,11 +49,11 @@ describe("server-app's frames and daemon readings for the browser", () => {
     );
     linkId = browser.got.filter((m) => m.type === 'daemon_status').pop()!.daemonLinkId as string;
     // The snapshot a browser gets on connecting is no reading of the daemon: it carries no source.
-    const snapshot = browser.got.find((m) => m.type === 'telemetry' && m.snapshot === true);
-    if (snapshot) {
-      expect(snapshot).not.toHaveProperty('source');
-      expect(snapshot).not.toHaveProperty('daemonLinkId');
-    }
+    // The socket can deliver daemon_status and the initial snapshot in separate ticks.
+    await until('the initial snapshot', () => browser.got.some((m) => m.type === 'telemetry' && m.snapshot === true));
+    const snapshot = browser.got.find((m) => m.type === 'telemetry' && m.snapshot === true)!;
+    expect(snapshot).not.toHaveProperty('source');
+    expect(snapshot).not.toHaveProperty('daemonLinkId');
   });
 
   afterAll(async () => {
