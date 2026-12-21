@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { unzipSync, zipSync } from 'fflate';
 import { DatabaseSync } from 'node:sqlite';
 import type { Prisma } from '@prisma/client';
-import { existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync, truncateSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, writeFileSync, mkdtempSync, readFileSync, rmSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -43,7 +43,23 @@ it('imports only program workouts and their missing movements, without overwriti
     expect(await (await fetch(url)).json()).toEqual([]);
     const backupUrl = url.replace('/program-library', '/admin/backup/program-library');
     expect((await fetch(backupUrl)).status).toBe(404);
+    const invalidId = new DatabaseSync(src);
+    invalidId.exec(`
+      PRAGMA foreign_keys=OFF;
+      UPDATE programs SET id='p'||char(0)||'x';
+      UPDATE program_workouts SET program_id='p'||char(0)||'x';
+      UPDATE program_cadence SET program_id='p'||char(0)||'x';
+    `);
+    invalidId.close();
+    expect((await upload()).status).toBe(400);
+    expect(existsSync(target)).toBe(false);
     const invalidPosition = new DatabaseSync(src);
+    invalidPosition.exec(`
+      PRAGMA foreign_keys=OFF;
+      UPDATE programs SET id='p';
+      UPDATE program_workouts SET program_id='p';
+      UPDATE program_cadence SET program_id='p';
+    `);
     invalidPosition.exec("UPDATE workout_sets SET position=2 WHERE workout_id='w'");
     invalidPosition.close();
     expect((await upload()).status).toBe(400);
@@ -70,7 +86,18 @@ it('imports only program workouts and their missing movements, without overwriti
     corrupt[corrupt.lastIndexOf(Buffer.from('PK\x01\x02')) + 16] ^= 1;
     expect((await upload(corrupt)).status).toBe(400);
     expect(await prisma.exercise.count({ where: { catalogKey: key } })).toBe(0);
-    const imported = await upload(zipped({ 'program-library.db': data }));
+    const stdout = vi.spyOn(console, 'log');
+    const stderr = vi.spyOn(console, 'error');
+    const imported = await upload(zipped({ 'program-library.db': data })).finally(() => {
+      const catalogMessages = expect.stringContaining('[catalog]');
+      try {
+        expect(stdout).not.toHaveBeenCalledWith(catalogMessages);
+        expect(stderr).toHaveBeenCalledWith(catalogMessages);
+      } finally {
+        stdout.mockRestore();
+        stderr.mockRestore();
+      }
+    });
     expect(await (await fetch(url + '/movements')).json()).toEqual({ p: 'Bench Press' });
     expect(await imported.json()).toEqual({ programs: 1, workouts: 1, movementsAdded: 1 });
     const backup = await fetch(backupUrl);
@@ -269,13 +296,41 @@ it('creates new movements once and rejects a mismatched V1 setup before publicat
       expect(observed).toBe(404);
       expect((await fetch(clipUrl)).status).toBe(404);
     } finally { rollback.mockRestore(); }
-    expect((await (await upload('neutral-curl', 1)).json()).movementsAdded).toBeGreaterThanOrEqual(2);
+    // Lose access to staged media immediately after the primary commit.
+    const media = join(dir, 'media');
+    const offline = join(dir, 'offline');
+    const afterCommit = vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (run: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+      const result = await transact(run);
+      renameSync(media, offline);
+      return result;
+    }) as typeof prisma.$transaction);
+    const pending = await upload('neutral-curl', 1).finally(() => afterCommit.mockRestore());
+    expect(pending.status).toBe(503);
+    expect(await pending.json()).toMatchObject({ committed: true, publicationPending: true });
+    expect(await prisma.exercise.count({ where })).toBe(2);
+    expect(existsSync(target + '.publication.json')).toBe(true);
+    const pull = async () => {
+      const response = await fetch('http://127.0.0.1:' + server.port + '/api/sync/pull?since=0');
+      expect(response.ok).toBe(true);
+      return response.json();
+    };
+    expect((await pull()).programCatalogSha256).toBeUndefined();
+    expect(existsSync(target + '.publication.json')).toBe(true);
+    renameSync(offline, media);
+    const expected = createHash('sha256').update('p').digest('hex');
+    expect((await pull()).programCatalogSha256).toBe(expected);
+    expect((await pull()).programCatalogSha256).toBe(expected);
+    expect(existsSync(target + '.publication.json')).toBe(false);
     expect((await fetch(clipUrl)).status).toBe(200);
     expect((await (await upload('neutral-curl', 2)).json()).movementsAdded).toBe(0);
     expect(readFileSync(join(dir, 'media/program-neutral-curl.mp4')).at(-1)).toBe(1);
     // A receiver can have the canonical URL from exercise sync before the clip arrives.
     rmSync(join(dir, 'media/program-neutral-curl.mp4'));
     expect((await upload('neutral-curl', 3)).status).toBe(200);
+    const notify = vi.fn(() => { throw new Error('observer unavailable'); });
+    const retry = () => mergeCatalog(src, join(dir, 'notify-' + attempt++ + '.db'), () => true, new Map(), notify);
+    await expect(retry()).resolves.toMatchObject({ programs: 0, workouts: 0, movementsAdded: 0 });
+    expect(notify).toHaveBeenCalledTimes(1);
     expect(readFileSync(join(dir, 'media/program-neutral-curl.mp4')).at(-1)).toBe(3);
     const bench = await prisma.exercise.findFirstOrThrow({ where: { catalogKey: 'bench-press' } });
     try {

@@ -6,13 +6,13 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
 import { ZipFile } from 'yazl';
-import { z } from 'zod';
+import { catalogIdsSchema, readCatalogIds } from './programIds';
 import rules from '../../../../catalog/program-import.json';
 import { isRequestAuthenticated } from './authService';
 import { guardCatalogRead, openCatalog, programLibraryPath } from './programLibrary';
-import { MAX_BYTES, MAX_ANIMATIONS, MAX_CLIP, animationKey, mediaDirectory, importCatalog } from './programImport';
-
-const idsSchema = z.array(z.string().min(1).max(128).refine((id) => !id.includes('\0'))).max(5000);
+import {
+  MAX_BYTES, MAX_ANIMATIONS, MAX_CLIP, animationKey, mediaDirectory, importCatalog, recoverCatalogPublication,
+} from './programImport';
 
 export function programIds(): string[] {
   const path = programLibraryPath();
@@ -22,8 +22,7 @@ export function programIds(): string[] {
   try {
     db.exec('PRAGMA trusted_schema=OFF');
     if (db.prepare('PRAGMA user_version').get()?.user_version !== 3) throw new Error('Incompatible catalog');
-    return idsSchema.parse(db.prepare('SELECT id FROM programs ORDER BY id COLLATE BINARY LIMIT 5001')
-      .all().map((row) => row.id));
+    return readCatalogIds(db);
   } finally {
     db.close();
     check();
@@ -39,13 +38,23 @@ export function programCatalogFingerprint() {
   }
 }
 
-export async function receiveCatalog(req: Request, res: Response) {
+// Pull is also the retry path when a pending publication hides the fingerprint.
+// Catalog failures must not interrupt ordinary workout sync.
+export async function recoverCatalogForSync(onExercisesChanged?: () => void) {
+  try {
+    await recoverCatalogPublication(onExercisesChanged);
+  } catch {
+    console.warn('[programs] Catalog recovery pending. Retrying on the next sync.');
+  }
+}
+
+export async function receiveCatalog(req: Request, res: Response, onExercisesChanged?: () => void) {
   const sha = req.get('X-Catalog-SHA256');
   if (!sha || !/^[a-f0-9]{64}$/.test(sha)) {
     res.status(400).json({ error: 'Expected catalog checksum.' });
     return;
   }
-  await importCatalog(req, res, sha);
+  await importCatalog(req, res, sha, onExercisesChanged);
 }
 
 // Create a fresh database so only requested programs and their referenced rows leave the server.
@@ -70,7 +79,7 @@ function buildSubset(path: string, ids: string[]) {
 
 let exporting = false;
 export async function exportCatalog(req: Request, res: Response) {
-  const ids = idsSchema.min(1).safeParse(req.body);
+  const ids = catalogIdsSchema.min(1).safeParse(req.body);
   if (!ids.success) {
     res.status(400).json({ error: 'Expected program IDs.' });
     return;

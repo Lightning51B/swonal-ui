@@ -65,7 +65,8 @@ const setTarget = z.strictObject({
   seconds: z.number().int().min(1).max(3600).nullish(),
   mode: z.enum([...RESISTANCE_MODES, ...COMPOSITE_MODES]).nullish(),
   modifierPct: z.number().int().min(0).max(100).nullish(),
-  restSeconds: z.number().int().min(0).max(600).nullish(),
+  // Enrollment can combine several consecutive rest rows into one set target.
+  restSeconds: z.number().int().min(0).max(3600000).nullish(),
   programLoadPct: percentage,
   sourceSet: z.string().max(160).nullish(),
   note: z.string().max(500).nullish(),
@@ -598,10 +599,10 @@ function resolveRunningServerUrl(): string | null {
 }
 
 /**
- * Best-effort notification to a co-located HTTP server after an exercise write when no
+ * Best-effort notification to a co-located HTTP server after a catalog or program write when no
  * in-process callback was supplied (e.g. the standalone stdio MCP entrypoint).
  */
-export async function notifyRunningServerExercisesUpdated(): Promise<void> {
+async function notifyRunningServer(resource: 'exercises' | 'programs'): Promise<void> {
   const baseUrl = resolveRunningServerUrl();
   if (!baseUrl) return;
 
@@ -611,7 +612,7 @@ export async function notifyRunningServerExercisesUpdated(): Promise<void> {
   const headers: Record<string, string> = apiToken ? { Authorization: `Bearer ${apiToken}` } : {};
 
   try {
-    const res = await fetch(`${baseUrl}/api/exercises/notify-updated`, {
+    const res = await fetch(`${baseUrl}/api/${resource}/notify-updated`, {
       method: 'POST',
       headers,
       signal: AbortSignal.timeout(1500),
@@ -622,13 +623,16 @@ export async function notifyRunningServerExercisesUpdated(): Promise<void> {
   }
 }
 
+export const notifyRunningServerExercisesUpdated = () => notifyRunningServer('exercises');
+
 export interface SwonalMcpServerOptions {
+  onProgramsChanged?: () => void | Promise<void>;
   /** Called after a tool adds or changes an exercise (the HTTP server tells web clients and the Tonal to refresh). */
-  onProgramsChanged?: () => void;
   onExercisesChanged?: () => void | Promise<void>;
 }
 
 export function createSwonalMcpServer(options: SwonalMcpServerOptions = {}): McpServer {
+  const notifyProgramsChanged = options.onProgramsChanged ?? (() => notifyRunningServer('programs'));
   const notifyExercisesChanged = options.onExercisesChanged ?? notifyRunningServerExercisesUpdated;
   const server = new McpServer({
     name: 'swonal-ui-mcp',
@@ -883,7 +887,7 @@ export function createSwonalMcpServer(options: SwonalMcpServerOptions = {}): Mcp
     schema: libraryInput,
   }, async args => {
     const program = await enrollLibraryProgram(args);
-    options.onProgramsChanged?.();
+    await notifyProgramsChanged();
     return { content: [{ type: 'text', text: JSON.stringify(program) }] };
   });
 
@@ -893,7 +897,7 @@ export function createSwonalMcpServer(options: SwonalMcpServerOptions = {}): Mcp
     schema: libraryProgramInput,
   }, async args => {
     const result = await createLibraryProgram(args);
-    if (result.created) options.onProgramsChanged?.();
+    if (result.created) await notifyProgramsChanged();
     if (result.movementsAdded) await notifyExercisesChanged();
     return { content: [{ type: 'text', text: JSON.stringify(result) }] };
   });
@@ -904,7 +908,7 @@ export function createSwonalMcpServer(options: SwonalMcpServerOptions = {}): Mcp
     schema: programInput,
   }, async args => {
     const program = await createProgram(args);
-    options.onProgramsChanged?.();
+    await notifyProgramsChanged();
     return { content: [{ type: 'text', text: JSON.stringify(program) }] };
   });
 
@@ -914,7 +918,7 @@ export function createSwonalMcpServer(options: SwonalMcpServerOptions = {}): Mcp
     schema: changeSchema,
   }, async args => {
     const program = await changeProgram(args);
-    options.onProgramsChanged?.();
+    await notifyProgramsChanged();
     return { content: [{ type: 'text', text: JSON.stringify(program) }] };
   });
 

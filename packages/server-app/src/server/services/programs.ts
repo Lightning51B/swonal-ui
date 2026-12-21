@@ -49,14 +49,19 @@ export function unpackProgram(row: TrainingProgram & { days: TrainingProgramDay[
 export class InvalidProgram extends Error {}
 
 export async function insertProgram(tx: Prisma.TransactionClient, record: Program, syncing = false) {
-  const { id, userId, createdAtMs, ...plan } = record;
+  const { id, userId, createdAtMs: requestedAt, ...plan } = record;
   const existing = syncing && (await tx.trainingProgram.findUnique({ where: { id }, include: withDays }));
   if (existing && existing.userId !== userId) throw new InvalidProgram('Program belongs to another lifter.');
   if (existing && (!plan.run || unpackRun(existing).revision >= plan.run.revision)) return false;
   // A run update never replaces the stored schedule. Validate against that exact schedule.
   if (existing && JSON.stringify(unpackProgram(existing).weeks) !== JSON.stringify(plan.weeks))
     throw new InvalidProgram('Program schedule changed.');
-  const run = plan.run ?? newRun(id, createdAtMs, plan.weekdays);
+  // Sync retains the peer's timestamps. Local creation, library enrollment and repeat
+  // must use the same instant for closing the prior run and opening the new one.
+  const createdAtMs = syncing ? requestedAt : await pauseOthers(tx, userId, requestedAt);
+  const run = plan.run
+    ? syncing ? plan.run : { ...plan.run, since: createdAtMs, revision: createdAtMs }
+    : newRun(id, createdAtMs, plan.weekdays);
   validateRun(run);
   const slots = plan.weeks.flat();
   if ([run.moves, run.skips, run.overrides].some((map) => Object.keys(map).some((i) => Number(i) >= slots.length)))
@@ -66,7 +71,6 @@ export async function insertProgram(tx: Prisma.TransactionClient, record: Progra
     Object.keys(run.extras).some((i) => !(i in run.extraTemplates))
   )
     throw new InvalidProgram('Incomplete extra workout.');
-  if (!syncing) await pauseOthers(tx, userId, createdAtMs);
   const ids = [
     ...new Set([...slots, ...Object.values(run.overrides), ...Object.values(run.extraTemplates)]),
   ];
@@ -220,13 +224,23 @@ async function saveRun(tx: Prisma.TransactionClient, id: string, run: Run) {
   });
 }
 async function pauseOthers(tx: Prisma.TransactionClient, userId: string, now: number, except?: string) {
-  for (const row of await tx.trainingProgram.findMany({ where: { userId } })) {
-    const run = unpackRun(row);
-    if (row.id !== except && run.status === 'active') {
-      closeRun(run, transitionTime(run, now), 'paused');
-      await saveRun(tx, row.id, run);
+  const rows = await tx.trainingProgram.findMany({ where: { userId } });
+  const runs = rows.map(row => ({ id: row.id, run: unpackRun(row) }));
+  // Synced clocks can lead the server. A closed window also supersedes earlier activations.
+  let activation = Math.max(now, Date.now());
+  for (const { run } of runs) {
+    for (const [start] of run.windows) activation = Math.max(activation, start + 1);
+    activation = transitionTime(run, activation);
+  }
+  // Prisma DateTime cannot persist an expanded (six-digit) ISO year on creation.
+  if (activation > 253402300799999) throw new InvalidProgram('Program revision limit reached.');
+  for (const { id, run } of runs) {
+    if (id !== except && run.status === 'active') {
+      closeRun(run, activation, 'paused');
+      await saveRun(tx, id, run);
     }
   }
+  return activation;
 }
 
 export async function changeProgram(input: unknown) {
@@ -243,7 +257,7 @@ export async function changeProgram(input: unknown) {
     const run = unpackRun(row);
     if (run.revision !== (q.revision ?? plan.run.revision) || run.revision !== plan.run.revision)
       throw new InvalidProgram('Program changed. Refresh and try again.');
-    const now = transitionTime(run, Date.now());
+    let now = transitionTime(run, Date.now());
     if (action === 'repeat') {
       id = randomUUID();
       await insertProgram(tx, {
@@ -262,7 +276,7 @@ export async function changeProgram(input: unknown) {
     if (action === 'resume') {
       if (plan.completed === days.length || run.status === 'left')
         throw new InvalidProgram('Repeat this run instead.');
-      await pauseOthers(tx, plan.userId, now, id);
+      now = await pauseOthers(tx, plan.userId, now, id);
       if (plan.run.status !== 'active') {
         if (run.status === 'active') closeRun(run, now, 'paused');
         run.since = now;

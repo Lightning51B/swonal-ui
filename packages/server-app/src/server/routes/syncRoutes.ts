@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
+import { newRun, runSchema } from '../services/programRun';
 import { shelfSchema, syncShelf, unpackShelf } from '../services/programShelf';
-import { exportCatalog, programCatalogFingerprint, programIds, receiveCatalog } from '../services/catalogSync';
+import { exportCatalog, programCatalogFingerprint, programIds, receiveCatalog, recoverCatalogForSync } from '../services/catalogSync';
 import { InvalidProgram, insertProgram, programRecord, unpackProgram, withDays } from '../services/programs';
 import { Router, type Request } from 'express';
 import { requiresProgramTargets, requiresProgramTargetsJson } from '../../routineCompatibility';
@@ -348,7 +350,8 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
   const router = Router();
 
   router.get('/program-catalog', (_req, res) => { res.json(programIds()); });
-  router.post('/program-catalog', receiveCatalog);
+  const notifyCatalogExercises = () => deps.broadcastToClients({ type: 'exercises_updated' });
+  router.post('/program-catalog', (req, res) => receiveCatalog(req, res, notifyCatalogExercises));
   router.post('/program-catalog/export', exportCatalog);
 
   router.get('/status', async (_req, res, next) => {
@@ -606,7 +609,25 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
             continue;
           }
           try {
-            if (await insertProgram(tx, plan, true)) programsChanged = true;
+            if (await insertProgram(tx, plan, true)) {
+              programsChanged = true;
+            } else if (plan.run) {
+              // The kiosk ignores equal revisions on pull. Acknowledge only a true replay
+              // at that revision, otherwise leave the local edit dirty for reconciliation.
+              const row = await tx.trainingProgram.findUniqueOrThrow({
+                where: { id: plan.id }, select: { runJson: true, createdAt: true },
+              });
+              const stored = row.runJson
+                ? runSchema.parse(JSON.parse(row.runJson))
+                : newRun(plan.id, row.createdAt.getTime());
+              if (stored.revision === plan.run.revision && !isDeepStrictEqual(
+                { ...stored, libraryId: stored.libraryId ?? null },
+                { ...plan.run, libraryId: plan.run.libraryId ?? null },
+              )) {
+                rejectedPrograms.push(plan.id);
+                continue;
+              }
+            }
             acceptedCounts.programs++;
           } catch (error) {
             // Validation runs before any program write. Storage failures must still roll back.
@@ -1122,6 +1143,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
     try {
       const sinceRaw = typeof req.query.since === 'string' ? Number(req.query.since) : 0;
       const sinceMs = Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : 0;
+      await recoverCatalogForSync(notifyCatalogExercises);
       const payload = await buildPullPayload(sinceMs, sinceMs > 0, req.get('X-Swonal-Program-Targets') === '1');
       res.json({ ...payload, programCatalogSha256: programCatalogFingerprint() });
     } catch (err) {

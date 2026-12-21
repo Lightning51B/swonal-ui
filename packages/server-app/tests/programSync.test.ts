@@ -104,3 +104,27 @@ it('rejects fixed-weight percentages from sync before queueing or replaying them
     await prisma.appSetting.delete({ where: { key } });
   }
 });
+
+it('acknowledges identical run retries but retains conflicting equal revisions until a newer edit', async () => {
+  const id = randomUUID();
+  const template = { id: randomUUID(), name: 'Tie', userId };
+  const run = { root: id, revision: 2, since: 1, moves: { 0: 22 } };
+  const program = { id, userId, name: 'Tie', createdAtMs: 1, weeks: [[template.id]], run };
+  expect((await push({ templates: [template], programs: [program] })).acceptedCounts.programs).toBe(1);
+  poke.mockClear();
+  const retry = { ...program, run: { ...run, libraryId: null, status: 'active', skips: {} } };
+  expect((await push({ programs: [retry] })).acceptedCounts.programs).toBe(1);
+  const edit = { ...run, moves: { 0: 33 } };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const conflict = await push({ programs: [{ ...program, run: edit }] });
+    expect(conflict.rejectedPrograms).toEqual([id]);
+    expect(conflict.acceptedCounts).not.toHaveProperty('programs');
+  }
+  const stored = async () => JSON.parse((await prisma.trainingProgram.findUniqueOrThrow({ where: { id } })).runJson!);
+  expect(await stored()).toMatchObject(run);
+  expect(poke).not.toHaveBeenCalled();
+  const newer = { ...program, run: { ...edit, revision: 3 } };
+  expect((await push({ programs: [newer] })).acceptedCounts.programs).toBe(1);
+  expect(await stored()).toMatchObject(newer.run);
+  expect(poke).toHaveBeenCalledTimes(1);
+});

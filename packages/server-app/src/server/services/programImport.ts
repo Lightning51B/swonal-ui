@@ -11,7 +11,7 @@ import rules from '../../../../catalog/program-import.json';
 import { prisma } from '../db';
 import type { Prisma } from '@prisma/client';
 import { isRequestAuthenticated } from './authService';
-import { stableId } from './programIds';
+import { readCatalogIds, stableId } from './programIds';
 import { type CatalogExercise, CATALOG_EXERCISES, reconcileExerciseCatalog } from './exerciseCatalog';
 import { catalogVersion, guardCatalogRead, openCatalog, programLibraryPath } from './programLibrary';
 
@@ -106,6 +106,8 @@ async function addMovements(path: string, beforeCommit?: () => void, animation?:
     await markCommitted?.(tx);
   });
   const result = await reconcileExerciseCatalog(prisma, {
+    // This same path is used by stdio MCP, whose stdout is reserved for protocol frames.
+    log: { log: console.error, warn: console.warn },
     entries, legacy: [], insertOnly: true, beforeCommit: validateAndPublish, animation, beforeWrite,
   });
   if (result.errors.length) throw new Error('Invalid movements');
@@ -129,13 +131,15 @@ export function validateProgramCatalog(db: DatabaseSync) {
       JSON.stringify(objects.map((r) => r.sql).sort()) !== JSON.stringify([...rules.schema].sort()) ||
       db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok' ||
       db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Invalid schema');
+  readCatalogIds(db);
   const counts = db.prepare(rules.validate).get();
   if (!counts) throw new Error('Invalid schedule');
   const [programs, workouts] = Object.values(counts).map(Number);
   if (!(programs > 0 && programs <= 5000 && workouts > 0 && workouts <= 50000)) throw new Error('Invalid size');
 }
 
-export async function mergeCatalog(upload: string, staged: string, authorized: () => boolean, clips = new Map<string, string>()) {
+export async function mergeCatalog(upload: string, staged: string, authorized: () => boolean, clips = new Map<string, string>(),
+    onExercisesChanged?: () => void) {
   const source = openCatalog(upload, { readOnly: true });
   try {
     validateProgramCatalog(source);
@@ -144,7 +148,7 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
       for (const key of clips.keys()) if (!keys.has(key)) throw new Error('Unreferenced clip');
     }
   } finally { source.close(); }
-  await recoverCatalogPublication();
+  await recoverCatalogPublication(onExercisesChanged);
   const path = programLibraryPath();
   const version = catalogVersion(path);
   const existing = !!version;
@@ -169,6 +173,7 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
     db.close();
   }
   const movementsAdded = await publishCatalog(staged, path, version, authorized, clips);
+  notifyExercisesChanged(onExercisesChanged);
   return { programs, workouts, movementsAdded };
 }
 
@@ -229,16 +234,30 @@ function recoverPublicationLocked(path: string, committedId: string) {
     }
   }
   rmSync(journal);
-  rmSync(previousPath(path), { force: true });
+  try { rmSync(previousPath(path), { force: true }); }
+  catch { console.warn('[programs] Could not remove the previous catalog copy.'); }
+  return publication.id === committedId;
 }
 
-export async function recoverCatalogPublication() {
+function notifyExercisesChanged(notify?: () => void) {
+  try { notify?.(); }
+  catch { console.warn('[programs] Catalog published but the exercise notification failed.'); }
+}
+
+export async function recoverCatalogPublication(onExercisesChanged?: () => void) {
   const path = programLibraryPath();
   if (!existsSync(journalPath(path))) return;
-  await prisma.$transaction(async tx => {
+  const published = await prisma.$transaction(async tx => {
     const marker = await lockPublication(tx);
-    recoverPublicationLocked(path, marker.value);
+    return recoverPublicationLocked(path, marker.value);
   });
+  if (published) notifyExercisesChanged(onExercisesChanged);
+}
+
+class CatalogPublicationPending extends Error {
+  constructor() {
+    super('Catalog saved. Finalization is pending. Retry sync or restart the server.');
+  }
 }
 
 // The HTTP server and stdio MCP can run in separate processes. Keep the recovery
@@ -247,8 +266,9 @@ async function publishCatalog(staged: string, path: string, version: string | un
     authorized: () => boolean, clips: Map<string, string>) {
   if (!authorized()) throw new Error('Authentication expired');
   const publication: Publication = { id: randomUUID(), previous: !!version, files: [], stagedMedia: true };
+  let movementsAdded: number;
   try {
-    return await addMovements(staged, () => {
+    movementsAdded = await addMovements(staged, () => {
       if (!authorized()) throw new Error('Authentication expired');
       renameSync(staged, path);
     }, (key, protectedUrl) => {
@@ -277,9 +297,18 @@ async function publishCatalog(staged: string, path: string, version: string | un
       await tx.appSetting.update({ where: { key: publicationKey }, data: { value: publication.id } });
       if (!authorized()) throw new Error('Authentication expired');
     });
-  } finally {
+  } catch (error) {
     await recoverCatalogPublication();
+    throw error;
   }
+  // The primary transaction has committed. Keep its journal on any finalization
+  // failure so the next pull can finish without uploading the archive again.
+  try {
+    await recoverCatalogPublication();
+  } catch {
+    if (existsSync(journalPath(path))) throw new CatalogPublicationPending();
+  }
+  return movementsAdded;
 }
 
 // Sniff the uploaded bytes. Neither the filename nor the archive controls the output path.
@@ -381,7 +410,8 @@ export async function appendLibraryProgram(write: (db: DatabaseSync) => boolean)
   }
 }
 
-export async function importCatalog(req: Request, res: Response, expectedSha?: string) {
+export async function importCatalog(req: Request, res: Response, expectedSha?: string,
+    onExercisesChanged?: () => void) {
   const size = Number(req.headers['content-length']);
   if (!req.is('application/octet-stream') || req.headers['content-encoding'] ||
       req.headers['transfer-encoding'] || !Number.isSafeInteger(size) || size < 512 || size > MAX_BYTES) {
@@ -405,8 +435,12 @@ export async function importCatalog(req: Request, res: Response, expectedSha?: s
     if (digest && digest.digest('hex') !== expectedSha) throw new Error('Catalog checksum mismatch');
     const clips = new Map<string, string>();
     const source = await catalogSource(upload, temp, clips);
-    res.json(await mergeCatalog(source, join(temp, 'merged.db'), () => isRequestAuthenticated(req), clips));
-  } catch {
+    res.json(await mergeCatalog(source, join(temp, 'merged.db'), () => isRequestAuthenticated(req), clips, onExercisesChanged));
+  } catch (error) {
+    if (error instanceof CatalogPublicationPending) {
+      res.status(503).json({ committed: true, publicationPending: true, error: error.message });
+      return;
+    }
     res.status(400).json({ error: 'Could not import. Check the version 3 catalog and available storage.' });
   } finally {
     importing = false;

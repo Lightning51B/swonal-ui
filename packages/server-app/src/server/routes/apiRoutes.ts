@@ -597,6 +597,11 @@ const PUBLIC_USER_SELECT = {
   };
 
   // Cross-process notification for local MCP stdio writes when sharing the SQLite database.
+  router.post('/programs/notify-updated', (_req, res) => {
+    bridge.broadcastToClients({ type: 'templates_updated' });
+    res.json({ ok: true });
+  });
+
   router.post('/exercises/notify-updated', (_req, res) => {
     bridge.broadcastToClients({ type: 'exercises_updated' });
     res.json({ ok: true });
@@ -718,11 +723,14 @@ const PUBLIC_USER_SELECT = {
     }
   });
 
-  router.post('/program-library/import', (req, res) => importCatalog(req, res));
+  router.post('/program-library/import', (req, res) =>
+    importCatalog(req, res, undefined, () => bridge.broadcastToClients({ type: 'exercises_updated' })));
   router.get('/program-library/workouts', (_req, res) => { res.json(programWorkouts()); });
   router.post('/program-library/workouts', async (req, res, next) => {
     try {
-      res.json(await standaloneWorkout(req.body));
+      const template = await standaloneWorkout(req.body);
+      bridge.broadcastToClients({ type: 'templates_updated' });
+      res.json(template);
     } catch (err) {
       if (err instanceof InvalidProgram) res.status(400).json({ error: err.message });
       else next(err);

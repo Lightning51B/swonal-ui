@@ -1,3 +1,5 @@
+import WebSocket from 'ws';
+import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -116,6 +118,27 @@ it('publishes through MCP, syncs and only enrolls when separately requested', as
       body: Buffer.from(await download.arrayBuffer()),
     });
     expect(await upload.json()).toMatchObject({ programs: 1, workouts: 1 });
+    const browser = new WebSocket(base.replace('http:', 'ws:') + '/ws');
+    const trainer = new WebSocket(base.replace('http:', 'ws:') + '/ws/sync');
+    const events: string[] = [];
+    const pokes: string[] = [];
+    browser.on('message', data => events.push(JSON.parse(data.toString()).type));
+    trainer.on('message', data => pokes.push(JSON.parse(data.toString()).type));
+    try {
+      await Promise.all([once(browser, 'open'), once(trainer, 'open')]);
+      const prepared = await fetch(base + '/api/program-library/workouts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: user.id, workoutId }),
+      });
+      expect(prepared.status).toBe(200);
+      await vi.waitFor(() => {
+        expect(events).toContain('templates_updated');
+        expect(pokes).toContain('sync_poke');
+      });
+    } finally {
+      browser.close();
+      trainer.close();
+    }
     const plan = await call('enroll_library_program', { userId: user.id, libraryId });
     expect(plan.weeks).toHaveLength(2);
     const template = await prisma.workoutTemplate.findUniqueOrThrow({ where: { id: plan.weeks[0][0] } });
