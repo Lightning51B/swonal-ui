@@ -2,11 +2,15 @@ import { changeProgram, listPrograms } from '../src/server/services/programs';
 import { queueWorkoutForSession, getPendingQueuedWorkout } from '../src/server/mcp/mcpServer';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import type { Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { DEFAULT_USERS } from '../prisma/seed';
 import { prisma } from '../src/server/db';
+import { invalidateRuntimeSettingsCache } from '../src/server/services/runtimeSettings';
 import { createSyncRouter } from '../src/server/routes/syncRoutes';
 
 let server: Server;
@@ -277,7 +281,17 @@ it('backfills missing program clocks once on replay and retains them on pull and
   }
 });
 
-it('restores the missing owner before replaying a session without dirty sets or templates', async () => {
+it('restores the missing owner before replaying a session without dirty sets or templates', async ({ onTestFinished }) => {
+  // Creating a missing profile also persists its demo-PiP setting.
+  const settingsFile = join(tmpdir(), `swonal-program-sync-${randomUUID()}.json`);
+  vi.stubEnv('SWONAL_SETTINGS_FILE', settingsFile);
+  invalidateRuntimeSettingsCache();
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    invalidateRuntimeSettingsCache();
+    rmSync(settingsFile, { force: true });
+  });
+
   const id = randomUUID(), owner = randomUUID();
   const startedAt = new Date().toISOString();
   const sessions = [{ id, userId: owner, templateId: randomUUID(), startedAt, completedAt: startedAt, programClocks: {} }];
