@@ -123,12 +123,12 @@ private fun sessionStarts(c: SQLiteConnection, userId: String, at: Long): Set<Lo
 internal fun transitionProgram(c: SQLiteConnection, original: TrainingProgram, at: Long, status: String): ProgramRun {
     val plans = readPrograms(c, original.userId)
     val effective = resolveRunWindows(plans)
-    val starts = sessionStarts(c, original.userId, at)
     val settle = status == "active" || plans.indices.any { plans[it].id == original.id && effective[it].status == "active" }
     // A legacy resume takes effect at the selected run's next revision.
     // Sessions with a snapshot use their recorded owner immediately.
     val resume = status == "active" && plans.any { it.id == original.id }
     val boundary = if (resume) original.state.nextRevision(at) else at
+    val starts = sessionStarts(c, original.userId, boundary)
     var target = original.state
     var revision = maxOf(at, target.revision)
     for (plan in plans) {
@@ -139,18 +139,19 @@ internal fun transitionProgram(c: SQLiteConnection, original: TrainingProgram, a
     val reserved = starts.map { listOf(it, it + 1) }.toMutableList()
     for ((i, plan) in plans.withIndex()) {
         val run = plan.state
-        val overlaps = status == "active" && run.windows.any { it[0] < at && at < it[1] }
+        val overlaps = status == "active" && run.windows.any { it[0] < boundary && boundary < it[1] }
         if ((run.status == "active" && (settle || plan.id == original.id)) || overlaps) {
             val current = effective[i]
             val prior = run.prior.toMutableList()
             for ((start, end) in current.windows) {
-                if (end > at) prior.add(listOf(maxOf(start, at), end, revision))
+                if (end > boundary) prior.add(listOf(maxOf(start, boundary), end, revision))
             }
-            val until = maxOf(boundary, run.revision + 1)
-            if (current.status == "active" && until > maxOf(run.since, at))
+            // A higher outgoing revision must not extend ownership past the resumed start.
+            val until = run.revision + 1
+            if (!resume && current.status == "active" && until > maxOf(run.since, at))
                 prior.add(listOf(maxOf(run.since, at), until, revision))
             val closed = run.copy(prior = prior, status = if (run.status == "active") "paused" else run.status,
-                revision = revision, windows = effective[i].closedWindows(at, starts))
+                revision = revision, windows = current.closedWindows(boundary, starts))
             if (plan.id == original.id) target = closed else saveRun(c, plan, closed, true)
             reserved.addAll(closed.windows)
         } else reserved.addAll(run.windows)

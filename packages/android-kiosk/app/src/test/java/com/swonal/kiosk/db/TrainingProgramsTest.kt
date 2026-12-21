@@ -13,6 +13,7 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -498,7 +499,8 @@ class TrainingProgramsTest {
 
     @Test
     fun legacyResumeKeepsEarlierOwnerOrStandaloneGap() = runBlocking {
-        for (previous in listOf(false, true)) {
+        for (offset in listOf(null, -1000L, 120000L)) {
+            val previous = offset != null
             val db = SwonalDatabase(":memory:")
             try {
                 val user = db.createUser("Lifter")
@@ -508,7 +510,7 @@ class TrainingProgramsTest {
                 val a = java.util.UUID.randomUUID().toString()
                 val b = java.util.UUID.randomUUID().toString()
                 val old = TrainingProgram(user.id, "Previous", listOf(listOf(template.id)),
-                    id = a, createdAtMs = now - 1000, run = ProgramRun(a, now - 1000))
+                    id = a, createdAtMs = now - 1000, run = ProgramRun(a, now + (offset ?: -1000L), since = now - 1000))
                 val next = old.copy(id = b, createdAtMs = now - 3000, run = ProgramRun(b, now + 60000,
                     since = now - 3000, status = "paused", windows = listOf(listOf(now - 3000, now - 2000))))
                 db.applyPulledSync(SyncPullResponse(programs = if (previous) listOf(old, next) else listOf(next)))
@@ -520,6 +522,20 @@ class TrainingProgramsTest {
                 val plans = db.listPrograms(user.id)
                 if (previous) assertEquals(1, plans.single { it.id == a }.completed)
                 assertEquals(0, plans.single { it.id == b }.completed)
+
+                val boundary = now + 60001
+                val timestamp = com.swonal.kiosk.util.IsoTime.formatUtc(boundary)
+                val delayed = SyncPullResponse(
+                    sessions = listOf(session.copy(id = "new", startedAt = timestamp, completedAt = timestamp, updatedAtMs = boundary)),
+                    setLogs = listOf(log.copy(id = "new-log", sessionId = "new", timestamp = timestamp, updatedAtMs = boundary))
+                )
+                repeat(2) { db.applyPulledSync(delayed) }
+                assertEquals(1, db.listPrograms(user.id).single { it.id == b }.completed)
+                if (previous) {
+                    val legacy = db.collectSyncPushRequest().programs.single { it.id == a }.state.copy(prior = emptyList())
+                    assertTrue(legacy.activeAt(boundary - 1))
+                    assertFalse(legacy.activeAt(boundary))
+                }
             } finally { db.close() }
         }
     }

@@ -202,23 +202,41 @@ it('uses the recorded run for delayed sessions and keeps explicit standalone ses
   expect(current.find(p => p.id === second)?.completed).toBe(0);
 });
 
-it.each([false, true])('honors the legacy resume boundary with an earlier active run = %s', async previous => {
+it.each([null, -1000, 120000])('honors the legacy resume boundary with outgoing revision offset %s', async offset => {
+  const previous = offset !== null;
   const { id: userId } = await prisma.user.create({ data: { name: 'Legacy' } });
   const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
   const a = randomUUID(), b = randomUUID(), first = randomUUID(), second = randomUUID();
   const time = Date.now();
   const revision = time + 60000;
   const old = { id: first, userId, name: 'Old', weeks: [[a]], createdAtMs: time - 1000,
-    run: { root: first, since: time - 1000, revision: time - 1000 } };
+    run: { root: first, since: time - 1000, revision: time + (offset ?? -1000) } };
   const next = { id: second, userId, name: 'New', weeks: [[b]], createdAtMs: time - 3000,
     run: { root: second, since: time - 3000, revision, status: 'paused', windows: [[time - 3000, time - 2000]] } };
   await push({ templates: [a, b].map(id => ({ id, userId, name: id })), programs: previous ? [old, next] : [next] });
   await changeProgram({ userId, programId: second, action: 'resume' });
   const sessionId = randomUUID();
   const timestamp = new Date(time + 30000).toISOString();
-  await push({ sessions: [{ id: sessionId, userId, templateId: previous ? a : b, startedAt: timestamp, completedAt: timestamp }],
+  const accepted = await push({ sessions: [{ id: sessionId, userId, templateId: previous ? a : b, startedAt: timestamp, completedAt: timestamp }],
     setLogs: [{ id: randomUUID(), sessionId, exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 5, timestamp }] });
+  expect(accepted.acceptedCounts).toMatchObject({ sessions: 1, setLogs: 1 });
   const plans = await listPrograms(userId);
   if (previous) expect(plans.find(p => p.id === first)?.completed).toBe(1);
   expect(plans.find(p => p.id === second)?.completed).toBe(0);
+
+  const id = randomUUID();
+  const startedAt = new Date(revision + 1).toISOString();
+  const delayed = {
+    sessions: [{ id, userId, templateId: b, startedAt, completedAt: startedAt }],
+    setLogs: [{ id: randomUUID(), sessionId: id, exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 5, timestamp: startedAt }],
+  };
+  await push(delayed);
+  await push(delayed);
+  const resumed = (await listPrograms(userId)).find(p => p.id === second)!;
+  expect(resumed.history.map(h => h.completedAtMs)).toEqual([revision + 1]);
+  if (previous) {
+    // Target kiosks only read ordinary windows, ignoring prior.
+    const stored = await prisma.trainingProgram.findUniqueOrThrow({ where: { id: first } });
+    expect(JSON.parse(stored.runJson!).windows).toEqual([[time - 1000, revision + 1]]);
+  }
 });

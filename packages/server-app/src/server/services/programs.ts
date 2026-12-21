@@ -286,11 +286,15 @@ async function transition(tx: Prisma.TransactionClient, userId: string, id: stri
   const rows = await tx.trainingProgram.findMany({ where: { userId } });
   const plans = rows.map(row => ({ id: row.id, createdAtMs: row.createdAt.getTime(), run: unpackRun(row) }));
   const effective = resolveRunWindows(plans);
+  // Older peers had no session snapshot. A resume on those peers took effect
+  // at the resumed run's next revision, including a future preference edit.
+  const resume = status === 'active' && plans.some(plan => plan.id === id);
+  const boundary = resume ? transitionTime(initial, at) : at;
   // Work In set ownership can differ from session ownership. Include in-flight
   // sessions as well, since completion can arrive after a pause.
   const sessions = await tx.workoutSession.findMany({
     where: {
-      startedAt: { gte: new Date(at) }, deletedAtMs: null, templateId: { not: null },
+      startedAt: { gte: new Date(boundary) }, deletedAtMs: null, templateId: { not: null },
       OR: [{ userId }, { setLogs: { some: participantLogs(userId) } }],
     },
     select: { startedAt: true },
@@ -302,25 +306,23 @@ async function transition(tx: Prisma.TransactionClient, userId: string, id: stri
   for (const plan of plans) {
     if (plan.id === id || status === 'active' || (settle && plan.run.status === 'active')) revision = transitionTime(plan.run, revision);
   }
-  // Older peers had no session snapshot. A resume on those peers took effect
-  // at the resumed run's next revision, including a future preference edit.
-  const resume = status === 'active' && plans.some(plan => plan.id === id);
-  const boundary = resume ? transitionTime(initial, at) : at;
   let target = initial;
   // A session recorded while paused must not become a completion on resume.
   const reserved = starts.map(start => [start, start + 1]);
   for (const [i, plan] of plans.entries()) {
     const run = plan.run;
-    const overlaps = status === 'active' && run.windows.some(([start, end]) => start < at && at < end);
+    const overlaps = status === 'active' && run.windows.some(([start, end]) => start < boundary && boundary < end);
     if ((run.status === 'active' && (settle || plan.id === id)) || overlaps) {
-      const windows = closeRun(effective[i], at, starts);
+      const windows = closeRun(effective[i], boundary, starts);
       const prior = [...run.prior];
       const current = effective[i];
       for (const [start, end] of current.windows) {
-        if (end > at) prior.push([Math.max(start, at), end, revision]);
+        if (end > boundary) prior.push([Math.max(start, boundary), end, revision]);
       }
-      const end = Math.max(boundary, run.revision + 1);
-      if (current.status === 'active' && end > Math.max(run.since, at))
+      // A resume already closed the outgoing window at the incoming start.
+      // A higher outgoing revision must never extend ownership past it.
+      const end = run.revision + 1;
+      if (!resume && current.status === 'active' && end > Math.max(run.since, at))
         prior.push([Math.max(run.since, at), end, revision]);
       const closed: Run = { ...run, windows, prior, status: run.status === 'active' ? 'paused' : run.status, revision };
       if (plan.id === id) target = closed;
