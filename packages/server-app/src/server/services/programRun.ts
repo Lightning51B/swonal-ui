@@ -79,8 +79,27 @@ export function activeAt(run: Run, time: number) {
     run.windows.some(([start, end]) => time >= start && time < end)
   );
 }
-export function closeRun(run: Run, now: number, status: 'paused' | 'left') {
-  if (run.status === 'active') run.windows.push([run.since, now]);
-  run.status = status;
-  run.revision = now;
+// The sync format uses half-open millisecond intervals. End local eligibility
+// now, retaining only already observed starts on the far side of a clock skew.
+export function closeRun(run: Run, at: number, starts: number[]) {
+  const windows = run.windows.filter(([start]) => start < at)
+    .map(([start, end]) => [start, Math.min(at, end)]);
+  if (run.status === 'active' && run.since < at) windows.push([run.since, at]);
+  for (const start of starts) {
+    if (activeAt(run, start)) windows.push([start, start + 1]);
+  }
+  return windows;
+}
+
+// An activation supersedes earlier intervals on both engines. Split around
+// reserved starts so neither a fast peer nor the local session steals credit.
+export function openRun(run: Run, at: number, revision: number, reserved: number[][]): Run {
+  const windows = [...run.windows];
+  let since = at;
+  for (const [start, end] of reserved.sort(([a], [b]) => a - b)) {
+    if (start < at || end <= start) continue;
+    if (since < start) windows.push([since, start]);
+    since = Math.max(since, end);
+  }
+  return { ...run, status: 'active', windows, since, revision: Math.max(revision, since) };
 }

@@ -1,4 +1,4 @@
-import { changeProgram } from '../src/server/services/programs';
+import { changeProgram, listPrograms } from '../src/server/services/programs';
 import { queueWorkoutForSession, getPendingQueuedWorkout } from '../src/server/mcp/mcpServer';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
@@ -76,17 +76,27 @@ it('isolates malformed runs, protects all routine owners and does not poke on mi
 it('preserves sparse extra workouts on the next addition and can pause the result', async () => {
   const id = randomUUID();
   const templateId = randomUUID();
-  const now = Date.now() + 5000;
+  const now = Date.now() + 3_600_000;
   const run = { root: id, since: now, revision: now, extras: { 1: 22 }, extraTemplates: { 1: templateId } };
   expect((await push({
     templates: [{ userId, name: 'Slot', id: templateId }],
-    programs: [{ userId, id, name: 'Sparse', weeks: [[templateId]], createdAtMs: now, run }],
+    programs: [{ userId, id, name: 'Sparse', weeks: [[templateId, templateId]], createdAtMs: now, run }],
   })).acceptedCounts.programs).toBe(1);
   const updated = await changeProgram({ userId, programId: id, action: 'extra', templateId, day: 33 });
   expect(updated.run.extras).toEqual({ 0: 33, 1: 22 });
   expect(updated.run.extraTemplates[1]).toBe(templateId);
+  const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
+  await prisma.workoutSession.create({
+    data: {
+      userId, templateId, startedAt: new Date(now + 1000), completedAt: new Date(now + 2000),
+      setLogs: { create: [{ exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 10, volumeLb: 200 }] },
+    },
+  });
+  expect((await listPrograms(userId)).find(p => p.id === id)?.completed).toBe(1);
   const paused = await changeProgram({ userId, programId: id, action: 'pause' });
-  expect(paused.run.windows).toEqual([[now, now + 2]]);
+  expect(paused.completed).toBe(1);
+  expect(paused.run.revision).toBe(now + 2);
+  expect(paused.run.windows).toEqual([[now + 1000, now + 1001]]);
 });
 
 it('rejects fixed-weight percentages from sync before queueing or replaying them', async () => {

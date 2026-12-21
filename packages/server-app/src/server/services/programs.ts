@@ -1,4 +1,4 @@
-import { resolveRunWindows, activeAt, changeSchema, closeRun, newRun, runSchema, weekdays, type Run } from './programRun';
+import { resolveRunWindows, activeAt, changeSchema, closeRun, openRun, newRun, runSchema, weekdays, type Run } from './programRun';
 import { stableId } from './programIds';
 import { randomUUID } from 'node:crypto';
 import type { Prisma, TrainingProgram, TrainingProgramDay } from '@prisma/client';
@@ -58,10 +58,9 @@ export async function insertProgram(tx: Prisma.TransactionClient, record: Progra
     throw new InvalidProgram('Program schedule changed.');
   // Sync retains the peer's timestamps. Local creation, library enrollment and repeat
   // must use the same instant for closing the prior run and opening the new one.
-  const createdAtMs = syncing ? requestedAt : await pauseOthers(tx, userId, requestedAt);
-  const run = plan.run
-    ? syncing ? plan.run : { ...plan.run, since: createdAtMs, revision: createdAtMs }
-    : newRun(id, createdAtMs, plan.weekdays);
+  const createdAtMs = syncing ? requestedAt : Date.now();
+  const initial = plan.run ?? newRun(id, createdAtMs, plan.weekdays);
+  const run = syncing ? initial : await transition(tx, userId, id, initial, createdAtMs, 'active');
   validateRun(run);
   const slots = plan.weeks.flat();
   if ([run.moves, run.skips, run.overrides].some((map) => Object.keys(map).some((i) => Number(i) >= slots.length)))
@@ -114,11 +113,20 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
     orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
   });
   if (!rows.length) return [];
-  const logged = { deletedAtMs: null, OR: [{ userId }, { userId: null, session: { userId } }] };
+  const runs = resolveRunWindows(rows.map((row) => ({
+    id: row.id, createdAtMs: row.createdAt.getTime(), run: unpackRun(row),
+  })));
+  const logged = participantLogs(userId);
+  // A local resume can predate the peer's creation timestamp.
+  let earliest = rows[rows.length - 1].createdAt.getTime();
+  for (const run of runs) {
+    earliest = Math.min(earliest, run.since);
+    for (const [start] of run.windows) earliest = Math.min(earliest, start);
+  }
   const sessions = await db.workoutSession.findMany({
     where: {
       deletedAtMs: null,
-      startedAt: { gte: rows[rows.length - 1].createdAt },
+      startedAt: { gte: new Date(earliest) },
       completedAt: { not: null },
       templateId: { not: null },
       setLogs: { some: logged },
@@ -136,9 +144,6 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
       },
     },
   });
-  const runs = resolveRunWindows(rows.map((row) => ({
-    id: row.id, createdAtMs: row.createdAt.getTime(), run: unpackRun(row),
-  })));
   return rows.map((row, i) => {
     const plan = unpackProgram(row);
     const run = runs[i];
@@ -223,24 +228,45 @@ async function saveRun(tx: Prisma.TransactionClient, id: string, run: Run) {
     data: { runJson: JSON.stringify(run), receivedAt: new Date() },
   });
 }
-async function pauseOthers(tx: Prisma.TransactionClient, userId: string, now: number, except?: string) {
+function participantLogs(userId: string) {
+  return { deletedAtMs: null, OR: [{ userId }, { userId: null, session: { userId } }] };
+}
+
+async function transition(tx: Prisma.TransactionClient, userId: string, id: string, initial: Run,
+  at: number, status: Run['status']): Promise<Run> {
   const rows = await tx.trainingProgram.findMany({ where: { userId } });
-  const runs = rows.map(row => ({ id: row.id, run: unpackRun(row) }));
-  // Synced clocks can lead the server. A closed window also supersedes earlier activations.
-  let activation = Math.max(now, Date.now());
-  for (const { run } of runs) {
-    for (const [start] of run.windows) activation = Math.max(activation, start + 1);
-    activation = transitionTime(run, activation);
+  const plans = rows.map(row => ({ id: row.id, createdAtMs: row.createdAt.getTime(), run: unpackRun(row) }));
+  const effective = resolveRunWindows(plans);
+  // Work In set ownership can differ from session ownership. Include in-flight
+  // sessions as well, since completion can arrive after a pause.
+  const sessions = await tx.workoutSession.findMany({
+    where: {
+      startedAt: { gte: new Date(at) }, deletedAtMs: null, templateId: { not: null },
+      OR: [{ userId }, { setLogs: { some: participantLogs(userId) } }],
+    },
+    select: { startedAt: true },
+  });
+  const starts = [...new Set(sessions.map(s => s.startedAt.getTime()))];
+  let revision = Math.max(at, initial.revision);
+  for (const plan of plans) {
+    if (status === 'active' || plan.id === id) revision = transitionTime(plan.run, revision);
   }
-  // Prisma DateTime cannot persist an expanded (six-digit) ISO year on creation.
-  if (activation > 253402300799999) throw new InvalidProgram('Program revision limit reached.');
-  for (const { id, run } of runs) {
-    if (id !== except && run.status === 'active') {
-      closeRun(run, activation, 'paused');
-      await saveRun(tx, id, run);
+  let target = initial;
+  // A session recorded while paused must not become a completion on resume.
+  const reserved = starts.map(start => [start, start + 1]);
+  for (const [i, plan] of plans.entries()) {
+    const run = plan.run;
+    if (run.status === 'active' && (status === 'active' || plan.id === id)) {
+      const windows = closeRun(effective[i], at, starts);
+      const closed: Run = { ...run, windows, status: 'paused', revision };
+      if (plan.id === id) target = closed;
+      else await saveRun(tx, plan.id, closed);
+      for (const window of windows) reserved.push(window);
+    } else {
+      for (const window of run.windows) reserved.push(window);
     }
   }
-  return activation;
+  return status === 'active' ? openRun(target, at, revision, reserved) : { ...target, status, revision };
 }
 
 export async function changeProgram(input: unknown) {
@@ -257,7 +283,7 @@ export async function changeProgram(input: unknown) {
     const run = unpackRun(row);
     if (run.revision !== (q.revision ?? plan.run.revision) || run.revision !== plan.run.revision)
       throw new InvalidProgram('Program changed. Refresh and try again.');
-    let now = transitionTime(run, Date.now());
+    const now = transitionTime(run, Date.now());
     if (action === 'repeat') {
       id = randomUUID();
       await insertProgram(tx, {
@@ -276,15 +302,14 @@ export async function changeProgram(input: unknown) {
     if (action === 'resume') {
       if (plan.completed === days.length || run.status === 'left')
         throw new InvalidProgram('Repeat this run instead.');
-      now = await pauseOthers(tx, plan.userId, now, id);
-      if (plan.run.status !== 'active') {
-        if (run.status === 'active') closeRun(run, now, 'paused');
-        run.since = now;
-      }
-      run.status = 'active';
+      const resumed = await transition(tx, plan.userId, id, run, Date.now(), 'active');
+      await saveRun(tx, id, resumed);
+      return;
     } else if (action === 'pause' || action === 'leave') {
       if (run.status === 'left') throw new InvalidProgram('Already left.');
-      closeRun(run, now, action === 'pause' ? 'paused' : 'left');
+      const stopped = await transition(tx, plan.userId, id, run, Date.now(), action === 'pause' ? 'paused' : 'left');
+      await saveRun(tx, id, stopped);
+      return;
     } else if (action === 'favorite') run.favorite = !run.favorite;
     else if (action === 'remind') run.remind = !run.remind;
     else {

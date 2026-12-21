@@ -24,8 +24,12 @@ data class ProgramRun(
     }
     fun nextExtraIndex() = (0..363).firstOrNull { it !in extras && it !in extraTemplates }
         ?: throw IllegalArgumentException("Program is full")
-    fun close(now: Long, state: String) = copy(revision = now, status = state,
-        windows = if (status == "active") windows + listOf(listOf(since, now)) else windows)
+    fun closedWindows(at: Long, starts: Set<Long>): List<List<Long>> {
+        val kept = windows.filter { it[0] < at }.map { listOf(it[0], minOf(it[1], at)) }.toMutableList()
+        if (status == "active" && since < at) kept.add(listOf(since, at))
+        for (start in starts) if (activeAt(start)) kept.add(listOf(start, start + 1))
+        return kept
+    }
     fun validate() {
         require(status in listOf("active","paused","left") && revision in 1L until 8640000000000000L && since in 1L..revision)
         require(windows.all { it.size == 2 && it.first() <= it.last() })
@@ -84,12 +88,54 @@ internal fun saveRun(c: SQLiteConnection, plan: TrainingProgram, run: ProgramRun
     }
 }
 
-internal fun pauseOthers(c: SQLiteConnection, userId: String, now: Long, except: String? = null) {
-    for (plan in readPrograms(c,userId)) {
-        val run = plan.state
-        if (plan.id != except && run.status == "active")
-            saveRun(c,plan,run.close(run.nextRevision(now),"paused"),true)
+// Match the server's participant attribution, including Work In and unfinished sessions.
+private fun sessionStarts(c: SQLiteConnection, userId: String, at: Long): Set<Long> {
+    val starts = mutableSetOf<Long>()
+    c.prepare("""
+        SELECT ws.started_at FROM workout_sessions ws
+        WHERE ws.started_at >= ? AND ws.template_id IS NOT NULL AND ws.deleted_at_ms IS NULL
+          AND (ws.user_id = ? OR EXISTS (
+            SELECT 1 FROM set_logs sl WHERE sl.session_id = ws.id AND sl.deleted_at_ms IS NULL AND sl.user_id = ?
+          ))
+    """.trimIndent()).useStmt { stmt ->
+        stmt.bindText(1, IsoTime.formatUtc(at))
+        stmt.bindText(2, userId)
+        stmt.bindText(3, userId)
+        while (stmt.step()) starts.add(IsoTime.parseUtcMs(stmt.getText(0)))
     }
+    return starts
+}
+
+// Keep sync order independent of eligibility. Pin recorded starts from a fast
+// clock and open the local run in the gaps using ordinary half-open windows.
+internal fun transitionProgram(c: SQLiteConnection, original: TrainingProgram, at: Long, status: String): ProgramRun {
+    val plans = readPrograms(c, original.userId)
+    val effective = resolveRunWindows(plans)
+    val starts = sessionStarts(c, original.userId, at)
+    var target = original.state
+    var revision = maxOf(at, target.revision)
+    for (plan in plans) {
+        if (status == "active" || plan.id == original.id) revision = plan.state.nextRevision(revision)
+    }
+    // An already recorded standalone session must remain outside the next run.
+    val reserved = starts.map { listOf(it, it + 1) }.toMutableList()
+    for ((i, plan) in plans.withIndex()) {
+        val run = plan.state
+        if (run.status == "active" && (status == "active" || plan.id == original.id)) {
+            val closed = run.copy(status = "paused", revision = revision, windows = effective[i].closedWindows(at, starts))
+            if (plan.id == original.id) target = closed else saveRun(c, plan, closed, true)
+            reserved.addAll(closed.windows)
+        } else reserved.addAll(run.windows)
+    }
+    if (status != "active") return target.copy(status = status, revision = revision)
+    var since = at
+    val windows = target.windows.toMutableList()
+    for ((start, end) in reserved.sortedBy { it[0] }) {
+        if (start < at || end <= start) continue
+        if (since < start) windows.add(listOf(since, start))
+        since = maxOf(since, end)
+    }
+    return target.copy(status = status, windows = windows, since = since, revision = maxOf(revision, since))
 }
 
 internal fun Exercise.compatibleWith(other: Exercise) = id != other.id && accessory == other.accessory &&
@@ -103,12 +149,13 @@ suspend fun SwonalDatabase.changeProgram(q: ProgramChange, authorized: () -> Boo
     val original = readPrograms(c,q.userId).first { it.id == plan.id }
     var run = original.state
     require(q.revision == null || q.revision == run.revision) { "Refresh this program." }
-    val now = run.nextRevision(System.currentTimeMillis())
+    val wall = System.currentTimeMillis()
+    val now = run.nextRevision(wall)
     val days = plan.weeks.flatten()
     val at = q.index ?: plan.completed
     if (q.action == "repeat") {
         val id = UUID.randomUUID().toString()
-        insertProgram(c,original.copy(id=id,createdAtMs=now,run=ProgramRun(run.root,now,
+        insertProgram(c,original.copy(id=id,createdAtMs=wall,run=ProgramRun(run.root,now,
             libraryId=run.libraryId,weekdays=run.weekdays,favorite=run.favorite,remind=run.remind)),true)
         val repeated = listProgramsUnlocked(c, q.userId).first { it.id == id }
         requireProgramWrite(authorized)
@@ -117,16 +164,11 @@ suspend fun SwonalDatabase.changeProgram(q: ProgramChange, authorized: () -> Boo
     when(q.action) {
         "resume" -> {
             require(plan.completed < days.size && run.status != "left")
-            pauseOthers(c,q.userId,now,plan.id)
-            if (plan.state.status != "active") {
-                // Preserve the original activation before opening another window.
-                if (run.status == "active") run = run.close(now, "paused")
-                run = run.copy(status = "active", since = now)
-            }
+            run = transitionProgram(c, original, wall, "active")
         }
         "pause","leave" -> {
             require(run.status != "left")
-            run = run.close(now,if (q.action=="pause") "paused" else "left")
+            run = transitionProgram(c, original, wall, if (q.action == "pause") "paused" else "left")
         }
         "favorite" -> run = run.copy(favorite=!run.favorite)
         "remind" -> run = run.copy(remind=!run.remind)
@@ -153,7 +195,7 @@ suspend fun SwonalDatabase.changeProgram(q: ProgramChange, authorized: () -> Boo
             }
         }
     }
-    saveRun(c,original,run.copy(revision=now),true)
+    saveRun(c,original,run.copy(revision=maxOf(now, run.revision)),true)
     val updated = listProgramsUnlocked(c, q.userId).first { it.id == plan.id }
     requireProgramWrite(authorized)
     updated

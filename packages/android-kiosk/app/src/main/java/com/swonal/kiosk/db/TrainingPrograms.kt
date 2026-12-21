@@ -74,7 +74,7 @@ internal fun ensureProgramTables(c: SQLiteConnection) {
         }
         if (legacy) {
             c.prepare("SELECT plan_json, dirty_sync FROM old_training_programs").useStmt { s ->
-                while (s.step()) insertProgram(c, SwonalJson.decodeFromString<TrainingProgram>(s.getText(0)), s.getInt(1) == 1)
+                while (s.step()) insertProgram(c, SwonalJson.decodeFromString<TrainingProgram>(s.getText(0)), s.getInt(1) == 1, activate = false)
             }
             c.execSQL("DROP TABLE old_training_programs")
             c.execSQL("COMMIT")
@@ -106,7 +106,7 @@ internal fun requireProgramTemplateOwners(c: SQLiteConnection, plan: TrainingPro
     }
 }
 
-internal fun insertProgram(c: SQLiteConnection, plan: TrainingProgram, dirty: Boolean) {
+internal fun insertProgram(c: SQLiteConnection, plan: TrainingProgram, dirty: Boolean, activate: Boolean = dirty) {
     plan.validate()
     require(UUID.fromString(plan.id).toString() == plan.id && plan.createdAtMs > 0)
     val storedRevision = c.prepare("SELECT user_id, run_revision FROM training_programs WHERE id=?").useStmt { stmt ->
@@ -135,8 +135,9 @@ internal fun insertProgram(c: SQLiteConnection, plan: TrainingProgram, dirty: Bo
             return
         }
     }
-    if (dirty) pauseOthers(c,plan.userId,plan.createdAtMs,plan.id)
-    if (dirty || plan.run != null) saveRun(c,plan,plan.state,dirty)
+    // Until its days are inserted the new row is absent from readPrograms.
+    val run = if (activate) transitionProgram(c, plan, System.currentTimeMillis(), "active") else plan.state
+    if (dirty || plan.run != null) saveRun(c, plan, run, dirty)
     c.prepare("INSERT INTO training_program_days(program_id,week,day,template_id) VALUES(?,?,?,?)").useStmt { s ->
         plan.weeks.forEachIndexed { i, week ->
             week.forEachIndexed { j, id ->
@@ -190,8 +191,9 @@ suspend fun SwonalDatabase.createProgram(input: TrainingProgram, authorized: () 
     val ids = listTemplatesUnlocked(c, plan.userId).map { it.id }.toSet()
     require(plan.weeks.flatten().all { it in ids }) { "Choose saved workouts belonging to this lifter." }
     insertProgram(c, plan, true)
+    val created = listProgramsUnlocked(c, input.userId).single { it.id == id }
     requireProgramWrite(authorized)
-    plan
+    created
 }
 
 suspend fun SwonalDatabase.listPrograms(userId: String): List<TrainingProgram> = withDb { c ->
@@ -238,7 +240,8 @@ internal fun listProgramsUnlocked(c: SQLiteConnection, userId: String): List<Tra
         ORDER BY ws.completed_at, ws.id, sl.timestamp, sl.id
     """.trimIndent()).useStmt { s ->
         s.bindText(1, userId)
-        s.bindText(2, IsoTime.formatUtc(plans.minOf { it.createdAtMs }))
+        val earliest = runs.minOf { run -> minOf(run.since, run.windows.minOfOrNull { it[0] } ?: run.since) }
+        s.bindText(2, IsoTime.formatUtc(minOf(earliest, plans.minOf { it.createdAtMs })))
         var session = ""
         var matching = emptyList<Int>()
         val names = linkedSetOf<String>()

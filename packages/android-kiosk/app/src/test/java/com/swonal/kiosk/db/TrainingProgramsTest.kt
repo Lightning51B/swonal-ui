@@ -155,7 +155,7 @@ class TrainingProgramsTest {
         assertEquals(0, run.nextExtraIndex())
         val future = run.copy(since = 20)
         assertTrue(runCatching { future.validate() }.isFailure)
-        future.close(future.nextRevision(11), "paused").validate()
+        assertTrue(future.closedWindows(11, emptySet()).isEmpty())
         assertTrue(runCatching { run.copy(revision = Long.MAX_VALUE).nextRevision(11) }.isFailure)
     }
 
@@ -325,6 +325,55 @@ class TrainingProgramsTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun offlineSwitchPreservesFastPeerCreditAndStopsAtPause() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val exercise = db.createExercise("Press", "Chest")
+            val template = db.createTemplate(user.id, "Upper", null, emptyList())
+            val input = TrainingProgram(user.id, "Plan", listOf(listOf(template.id, template.id)))
+            val future = System.currentTimeMillis() + 3_600_000
+            val id = java.util.UUID.randomUUID().toString()
+            val peer = input.copy(id = id, createdAtMs = future, run = ProgramRun(id, future))
+            db.applyPulledSync(SyncPullResponse(programs = listOf(peer)))
+            suspend fun finish(start: Long) {
+                val session = db.createSession(user.id, template.id)
+                checkNotNull(db.insertSetAndEvaluatePr(
+                    session.id, user.id, exercise.id, setNumber = 1, mode = "STANDARD", modifierPct = 0,
+                    weightLb = 20.0, repsCompleted = 10, volumeLb = 200.0, rpe = null, oneRepMaxEst = 26.0
+                ))
+                db.markSessionCompleted(session.id)
+                db.withTx { c ->
+                    c.prepare("UPDATE workout_sessions SET started_at=?, completed_at=? WHERE id=?").useStmt {
+                        it.bindText(1, com.swonal.kiosk.util.IsoTime.formatUtc(start))
+                        it.bindText(2, com.swonal.kiosk.util.IsoTime.formatUtc(start + 100))
+                        it.bindText(3, session.id)
+                        it.step()
+                    }
+                }
+            }
+            finish(future + 1000)
+            assertEquals(1, db.listPrograms(user.id).single().completed)
+            val local = db.createProgram(input)
+            assertTrue(local.state.revision > future)
+            assertTrue(local.state.activeAt(System.currentTimeMillis()))
+            finish(System.currentTimeMillis())
+            val paused = db.changeProgram(ProgramChange(user.id, local.id, "pause", local.state.revision))
+            assertEquals(1, paused.completed)
+            finish(System.currentTimeMillis() + 60_000)
+            assertEquals(listOf(1, 1), db.listPrograms(user.id).map { it.completed })
+            db.applyPulledSync(SyncPullResponse(programs = listOf(peer)))
+            assertEquals(listOf(1, 1), db.listPrograms(user.id).map { it.completed })
+            val resumed = db.changeProgram(ProgramChange(user.id, id, "resume"))
+            assertTrue(resumed.state.activeAt(System.currentTimeMillis()))
+            assertEquals(1, resumed.completed)
+            val repeated = db.changeProgram(ProgramChange(user.id, id, "repeat"))
+            assertTrue(repeated.state.activeAt(System.currentTimeMillis()))
+            assertEquals(0, repeated.completed)
+        } finally { db.close() }
     }
 
     @Test
