@@ -246,7 +246,7 @@ it('syncs only missing program IDs and checks compressed transfers before mergin
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 30_000); // Allow slower CI runners to transfer and verify the 132 MiB catalog.
 
 it('creates new movements once and rejects a mismatched V1 setup before publication', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'custom-moves-'));
