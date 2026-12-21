@@ -200,6 +200,8 @@ class CloudSyncManagerTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val callOrder = java.util.Collections.synchronizedList(mutableListOf<String>())
         val pushedBody = java.util.concurrent.atomic.AtomicReference("")
+        val batches = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val refused = java.util.concurrent.atomic.AtomicReference("")
         val capable = AtomicBoolean(false)
         val programHeader = java.util.concurrent.atomic.AtomicReference("")
         val pulledCursor = java.util.concurrent.atomic.AtomicReference("")
@@ -221,10 +223,13 @@ class CloudSyncManagerTest {
                         val files = HashMap<String, String>()
                         runCatching { session.parseBody(files) }
                         pushedBody.set(files["postData"].orEmpty())
+                        batches.add(pushedBody.get())
+                        val rejected = refused.get().takeIf { it.isNotEmpty() && pushedBody.get().contains(it) }
+                            ?.let { """[{"id":"$it","unknownExerciseIds":[]}]""" } ?: "[]"
                         newFixedLengthResponse(
                             Response.Status.OK,
                             "application/json",
-                            """{"ok":true,"serverTimeMs":3000000,"exerciseIdRemap":{},"acceptedCounts":{"users":1}}"""
+                            """{"ok":true,"rejectedTemplates":$rejected,"serverTimeMs":3000000,"exerciseIdRemap":{},"acceptedCounts":{"users":1}}"""
                         )
                     }
                     "/api/sync/pull" -> {
@@ -278,11 +283,20 @@ class CloudSyncManagerTest {
                 assertTrue(pushedBody.get().contains(session.id), "Legacy history still syncs")
                 assertEquals(native.id, db.getSessionWithLogs(session.id)?.templateId)
                 capable.set(true)
+                refused.set(native.id)
+                repeat(2) {
+                    batches.clear()
+                    assertTrue(syncManager.syncNow().isSuccess)
+                    if (it == 0) assertEquals("0", pulledCursor.get())
+                    assertTrue(batches.any { body -> body.contains(native.id) && body.contains("setTargets") })
+                    assertTrue(batches.none { body -> body.contains(session.id) }, "Rejected parent must not trigger repeated session uploads")
+                }
+                refused.set("")
+                batches.clear()
                 assertTrue(syncManager.syncNow().isSuccess)
-                assertTrue(pushedBody.get().contains(native.id))
-                assertTrue(pushedBody.get().contains("setTargets"))
-                assertTrue(pushedBody.get().contains(session.id), "Recovered server receives the native link")
-                assertEquals("0", pulledCursor.get())
+                val parent = batches.indexOfFirst { it.contains(native.id) && it.contains("setTargets") }
+                val child = batches.indexOfFirst { it.contains(session.id) && it.contains(native.id) }
+                assertTrue(parent >= 0 && child > parent, "Recovered server receives the native link after its prescription")
                 capable.set(false)
                 assertTrue(syncManager.syncNow().isSuccess)
                 assertEquals(null, db.getSetting("program_targets_sync_base"))
