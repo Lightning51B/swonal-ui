@@ -109,11 +109,15 @@ internal fun requireProgramTemplateOwners(c: SQLiteConnection, plan: TrainingPro
 internal fun insertProgram(c: SQLiteConnection, plan: TrainingProgram, dirty: Boolean) {
     plan.validate()
     require(UUID.fromString(plan.id).toString() == plan.id && plan.createdAtMs > 0)
-    requireProgramTemplateOwners(c, plan)
-    c.prepare("SELECT user_id FROM training_programs WHERE id=?").useStmt { stmt ->
+    val storedRevision = c.prepare("SELECT user_id, run_revision FROM training_programs WHERE id=?").useStmt { stmt ->
         stmt.bindText(1, plan.id)
-        require(!stmt.step() || stmt.getText(0) == plan.userId) { "Program owner does not match." }
+        if (stmt.step()) {
+            require(stmt.getText(0) == plan.userId) { "Program owner does not match." }
+            stmt.getLong(1)
+        } else null
     }
+    if (!dirty && storedRevision != null && (plan.run?.revision ?: 0L) <= storedRevision) return
+    requireProgramTemplateOwners(c, plan)
     c.prepare("""
         INSERT INTO training_programs(id,user_id,name,description,level,created_at_ms,dirty_sync,cadence)
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING id

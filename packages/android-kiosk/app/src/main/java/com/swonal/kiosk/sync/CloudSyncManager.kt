@@ -281,7 +281,10 @@ class CloudSyncManager(
         // If a parent is rejected, sending its session in the same POST would
         // repeatedly notify peers of an unlinked session on every retry.
         val pendingParents = bundle.templates.mapTo(mutableSetOf()) { it.id }
-        if (bundle.sessions.none { it.templateId in pendingParents } && bundle.fitsServer()) return sendBatch(bundle)
+        val pendingLinks = pendingParents.filterTo(mutableSetOf()) { db.getSetting("pending_session_link:$it") != null }
+        if (pendingLinks.isEmpty() && bundle.sessions.none { it.templateId in pendingParents } && bundle.fitsServer()) {
+            return sendBatch(bundle)
+        }
 
         // Parents must exist before templates. A server can canonicalize exercise IDs,
         // so read the rewritten references before sending dependent rows.
@@ -304,7 +307,7 @@ class CloudSyncManager(
             val fits = row.wireBytes() <= available
             if (!fits) {
                 deferred.add(row.id)
-                warnings.add("Workout '${row.name.take(100)}' exceeds 2 MiB. Shorten or split it to sync its history.")
+                warnings.add("Workout '${row.name.take(100)}' exceeds 2 MiB. Shorten or split it to restore its history links.")
             }
             fits
         }
@@ -312,14 +315,21 @@ class CloudSyncManager(
             val response = sendBatch(envelope.copy(templates = rows))
             response.rejectedTemplates.mapTo(deferred) { it.getValue("id").jsonPrimitive.content }
         }
-        // Keep failed prescriptions and their children dirty, without blocking other uploads or the pull.
+        // A rejected prescription must not withhold otherwise valid history.
+        // Keep its local link and durably schedule a repair before sending the
+        // unlinked copy. A retry sends nothing for an already backed-up session.
         if (deferred.isNotEmpty()) {
-            val held = bundle.sessions.filter { it.templateId in deferred }.mapTo(mutableSetOf()) { it.id }
+            val held = bundle.sessions.mapNotNull { it.templateId }.toSet().intersect(deferred)
+            for (id in held) db.setSetting("pending_session_link:$id", "1")
             bundle = bundle.copy(
-                sessions = bundle.sessions.filterNot { it.id in held },
-                setLogs = bundle.setLogs.filterNot { it.sessionId in held },
+                sessions = bundle.sessions.map { if (it.templateId in deferred) it.copy(templateId = null) else it },
                 programs = bundle.programs.filterNot { it.referencesAny(deferred) }
             )
+        }
+        val repaired = pendingLinks - deferred
+        if (repaired.isNotEmpty()) {
+            val linked = dirtyBundle(programTargets).sessions.filter { it.templateId in repaired }
+            bundle = bundle.copy(sessions = linked + bundle.sessions.filterNot { it.templateId in repaired })
         }
         // Preserve dependency order across requests, including profiles for partner sets.
         bundle = bundle.copy(
@@ -409,6 +419,15 @@ class CloudSyncManager(
                 pushBundle.programs.filterNot { it.id in pushResp.rejectedPrograms || it.referencesAny(rejected) } else emptyList(),
             programShelves = if ("programShelves" in pushResp.acceptedCounts) pushBundle.programShelves else emptyList()
         )
+        // Requeue before acknowledging the parent. If interrupted, either the
+        // parent remains dirty or the session is already queued for repair.
+        val repaired = acknowledged.templates.map { it.id }.filterTo(mutableSetOf()) {
+            db.getSetting("pending_session_link:$it") != null
+        }
+        if (repaired.isNotEmpty()) {
+            db.markProgramLinkedSessionsDirty(repaired)
+            for (id in repaired) db.deleteSetting("pending_session_link:$id")
+        }
         db.markPushedClean(acknowledged, pushResp.exerciseIdRemap, missing)
         return pushResp
     }

@@ -129,6 +129,9 @@ describe('Scheduled backups survive restarts', () => {
     try {
       const paired = await createRotatingSqliteBackup(prisma, dir);
       fs.utimesSync(paired, 1, 1);
+      const damaged = await createRotatingSqliteBackup(prisma, dir);
+      fs.utimesSync(damaged, 2, 2);
+      fs.writeFileSync(damaged.replace(/\.db$/, '.program-library.db'), 'truncated');
       fs.writeFileSync(source, 'broken');
       for (let i = 0; i < 8; i++) await createRotatingSqliteBackup(prisma, dir);
       expect(fs.existsSync(paired)).toBe(true);

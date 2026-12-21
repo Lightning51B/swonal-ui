@@ -9,6 +9,21 @@ const MAX_BACKUPS = 7;
 const isPrimaryBackup = (name: string) => /^swonal-backup-\d{8}-\d{6}(?:-[a-f0-9]{8})?(?:-primary-only)?\.db$/.test(name);
 const catalogSnapshotPath = (primary: string) => primary.replace(/\.db$/, '.program-library.db');
 
+function readableSnapshot(file: string): boolean {
+  try {
+    const db = openCatalog(file, { readOnly: true });
+    try {
+      db.exec('PRAGMA trusted_schema=OFF');
+      return db.prepare('PRAGMA integrity_check(1)').get()?.integrity_check === 'ok' &&
+        !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' LIMIT 1").get();
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 /** Snapshot the optional catalog independently, including data in its SQLite WAL. */
 export function snapshotProgramLibrary(destination: string): boolean {
   const source = programLibraryPath();
@@ -144,10 +159,13 @@ export async function createRotatingSqliteBackup(
   // Keep the latest complete pair even through a prolonged catalog outage.
   const latestPair = entries.find(entry => {
     const catalog = fs.statSync(catalogSnapshotPath(entry.fullPath), { throwIfNoEntry: false });
-    return catalog?.isFile() && catalog.size > 0;
+    return catalog?.isFile() && catalog.size > 0 &&
+      readableSnapshot(catalogSnapshotPath(entry.fullPath)) && readableSnapshot(entry.fullPath);
   });
   for (const stale of entries.slice(MAX_BACKUPS)) {
-    if (stale === latestPair) continue;
+    // If SQLite inspection is unavailable, retain candidate pairs until
+    // a verified replacement exists. Continue rotating primary-only backups.
+    if (stale === latestPair || (!latestPair && fs.existsSync(catalogSnapshotPath(stale.fullPath)))) continue;
     try {
       fs.unlinkSync(stale.fullPath);
       fs.rmSync(catalogSnapshotPath(stale.fullPath), { force: true });

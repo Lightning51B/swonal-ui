@@ -289,7 +289,11 @@ class CloudSyncManagerTest {
                     assertTrue(syncManager.syncNow().isSuccess)
                     if (it == 0) assertEquals("0", pulledCursor.get())
                     assertTrue(batches.any { body -> body.contains(native.id) && body.contains("setTargets") })
-                    assertTrue(batches.none { body -> body.contains(session.id) }, "Rejected parent must not trigger repeated session uploads")
+                    val history = batches.filter { body -> body.contains(session.id) }
+                    if (it == 0) {
+                        assertTrue(!history.single().contains(native.id), "Back up independent history without a rejected parent")
+                        assertEquals(native.id, db.getSessionWithLogs(session.id)?.templateId)
+                    } else assertTrue(history.isEmpty(), "Do not send the same history again on rejection")
                 }
                 refused.set("")
                 batches.clear()

@@ -132,6 +132,24 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun staleInvalidRunDoesNotRollBackOtherRestoredRecords() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val template = db.createTemplate(user.id, "Workout", null, emptyList())
+            val plan = TrainingProgram(user.id, "Plan", listOf(listOf(template.id)),
+                id = java.util.UUID.randomUUID().toString(), createdAtMs = 10, run = ProgramRun("root", 30))
+            db.applyPulledSync(SyncPullResponse(programs = listOf(plan)))
+            val stale = plan.copy(run = ProgramRun("root", 10, since = 20))
+            db.applyPulledSync(SyncPullResponse(programs = listOf(stale),
+                programShelves = listOf(ProgramShelf(user.id, stars = listOf("saved"), updatedAtMs = 40))))
+            val restored = db.exportRestoreBundle()
+            assertEquals(30L, restored.programs.single().run?.revision)
+            assertEquals(listOf("saved"), restored.programShelves.single().stars)
+        } finally { db.close() }
+    }
+
+    @Test
     fun sparseExtrasAndFutureTimestampsCannotDestroyRunState() {
         val run = ProgramRun("p", 10, extras = mapOf(1 to 22L), extraTemplates = mapOf(1 to "workout"))
         assertEquals(0, run.nextExtraIndex())
