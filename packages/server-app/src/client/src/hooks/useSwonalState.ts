@@ -2107,11 +2107,11 @@ export function useSwonalState() {
         // In a routine, the step's own load for this lifter, as Next and Prev load it (its weight, mode and %, or
         // their AUTO weight on a kiosk); in a free lift, 85% of their best on the exercise, in the mode shown.
         let load: WeightLoad | null = null;
+        if (currentStep && !canLoadExercise(activeExercise, currentStep.accessory)) {
+          showMotorNotice(LOAD_NOT_SENT);
+          return;
+        }
         if (currentStep) {
-          if (!canLoadExercise(activeExercise, currentStep.accessory)) {
-            showMotorNotice(LOAD_NOT_SENT);
-            return;
-          }
           load = routineStepLoad(currentStep);
         } else {
           const prsResp = await fetch(`/api/prs/${encodeURIComponent(userId)}`);
@@ -2929,23 +2929,22 @@ export function useSwonalState() {
         if (finishesInFlightRef.current > 0 || startsInFlightRef.current > 0) return 'unchanged';
         const nextIdx = Math.max(0, Math.min(routineSteps.length - 1, currentStepIdx + delta));
         // A press at either end changes nothing, so it leaves a pending start alone.
-        if (nextIdx === currentStepIdx) return 'unchanged';
+        const step = routineSteps[nextIdx];
+        const ex = exercises.find((e) => e.id === step.exerciseId);
+        if (nextIdx === currentStepIdx || !canLoadExercise(ex, step.accessory)) {
+          if (nextIdx !== currentStepIdx) showMotorNotice(LOAD_NOT_SENT);
+          return 'unchanged';
+        }
         if (!socketOpen) {
           showMotorNotice(NOT_CONNECTED);
           return 'not_connected';
         }
         workoutStartSeqRef.current += 1;
         setCurrentStepIdx(nextIdx);
-        const step = routineSteps[nextIdx];
         setSelectedExerciseId(step.exerciseId);
         // Asked for even with the weight on: a kiosk owes it until the weight is off, server-app refuses it (this
         // client then owes it until the weight is off, and the lifter is told). For the lifter shown, so
         // a lifter switch this client hasn't heard of yet drops it rather than loading this step for another.
-        const ex = exercises.find((e) => e.id === step.exerciseId);
-        if (!canLoadExercise(ex, step.accessory)) {
-          showMotorNotice(LOAD_NOT_SENT);
-          return 'moved';
-        }
         sendStepIntent(
           ex ? resolveAccessory(ex.accessory, step.accessory) : null,
           routineStepLoad(step, routineSteps.length),
