@@ -2,6 +2,8 @@
 
 ## Import from a phone
 
+Program controls require a compatible trainer or a Home Server with the programs API. Older servers still support ordinary workouts. A running interval follows the active set across tabs. Use Start for bodyweight work or when already under load.
+
 1. Open the trainer's companion in your phone browser and select the lifter. Tap the calendar next to your profile, then **Import catalog**. When connected to a sync server, use **Workouts** instead.
 2. Select a trusted version 3 SQLite catalog (.db) or its ZIP file directly. A ZIP contains one root database and can include [movement animations](PROGRAM_UPLOAD.md). Demos replace generic category diagrams. Verified V1 demos can upgrade matching legacy clips. Custom media stays in place. Both the upload and the combined extracted files must fit within 128 MiB. Choose **Import to trainer** or **Import to server**. This adds to the connected device for all profiles. When server sync is enabled, missing programs transfer automatically between compatible peers.
 3. Review the added counts. Existing program and workout IDs keep their saved versions. Shared workouts appear once. Only workouts linked to programs and missing movements used by those workouts are added. The package can include new exercises, including their instructions and a compatible V1 setup. User edits and deleted movements are preserved. If a movement is unavailable, check for a deleted exercise or a conflicting name.

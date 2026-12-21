@@ -1,3 +1,4 @@
+import { useProgramInterval } from './useProgramInterval';
 import { requiresProgramTargets } from '../../../routineCompatibility';
 import { programWeight } from '../../../programModes';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -292,7 +293,7 @@ function buildWorkoutSummary(
 }
 
 /** How a workout start ended: the server started it, or it didn't (refused or unanswered; the lifter is told). */
-export type WorkoutStartOutcome = 'started' | 'failed';
+export type WorkoutStartOutcome = 'started' | 'failed' | 'superseded';
 
 /** A random tag for this page's step_load ids, so two browsers' ids never collide (the counter keeps them apart here). */
 const STEP_LOAD_ID_PREFIX = Math.random().toString(36).slice(2, 10);
@@ -706,6 +707,29 @@ export function useSwonalState() {
     return routineSteps[Math.min(currentStepIdx, routineSteps.length - 1)] ?? null;
   }, [routineSteps, currentStepIdx]);
 
+  const [programUser, setProgramUser] = useState<string>();
+  const programsAvailable = wsConnected && !!activeUser && programUser === activeUser.id;
+  useEffect(() => {
+    setProgramUser(undefined);
+    if (!wsConnected || !activeUser?.id) return;
+    const user = activeUser.id;
+    const controller = new AbortController();
+    let retry: number | undefined;
+    async function checkPrograms() {
+      try {
+        const response = await fetch('/api/programs?userId=' + encodeURIComponent(user), { signal: controller.signal });
+        if (response.ok && Array.isArray(await response.json())) {
+          if (!controller.signal.aborted) setProgramUser(user);
+          return;
+        }
+        if (response.status === 404) return;
+      } catch { /* retry a temporary connection failure */ }
+      if (!controller.signal.aborted) retry = window.setTimeout(checkPrograms, 15000);
+    }
+    void checkPrograms();
+    return () => { controller.abort(); window.clearTimeout(retry); };
+  }, [wsConnected, activeUser?.id]);
+
   const activeExercise = useMemo(() => {
     const targetId = currentStep?.exerciseId || selectedExerciseId;
     if (targetId) {
@@ -715,6 +739,14 @@ export function useSwonalState() {
     }
     return exercises[0] ?? null;
   }, [exercises, currentStep, selectedExerciseId]);
+  const interval = useProgramInterval(
+    JSON.stringify([sessionState.activeSessionId, activeUser?.id, currentStepIdx, currentStep?.exerciseId]),
+    currentStep?.targetSeconds ?? 0,
+    !!activeExercise && activeExercise.accessory !== 'BODYWEIGHT' && !restSecondsRemaining && wsConnected,
+  );
+  const intervalFrame = useRef(interval.frame);
+  intervalFrame.current = interval.frame;
+
 
   // The step's (or selection's) exercise id when it isn't in the library (deleted, or a routine from
   // another install). Null while exercises are still loading.
@@ -752,7 +784,7 @@ export function useSwonalState() {
   // The target the rep cues count toward (repCues.ts): the routine step's, as for the weight-off
   // auto-log; none in Free Lift.
   const repCueTargetRef = useRef<number | null>(null);
-  repCueTargetRef.current = activeTemplateName && currentStep ? currentStep.targetReps : null;
+  repCueTargetRef.current = activeTemplateName && currentStep && !(currentStep.targetSeconds && currentStep.targetReps === 1) ? currentStep.targetReps : null;
   // The set a log just used up (this client's, or a matching `set_logged`): until the step advances,
   // reps counted on it get no countdown cues (repCueTarget).
   const loggedSetMarkRef = useRef<LoggedSetMark | null>(null);
@@ -998,11 +1030,11 @@ export function useSwonalState() {
   }, [activeUser]);
 
   /** Sends [payload] on the socket if it is open; whether it did (nothing is queued while it isn't). */
-  const [pausedRest, setPausedRest] = useState(0);
+
   const sendWs = useCallback((payload: Record<string, unknown>): boolean => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(payload));
-      if (payload.type === 'skip_rest_timer' || payload.type === 'start_rest_timer') setPausedRest(0);
+
       // The lifter's own weight (setWeight, or a coach weight they tapped, setCoachWeight: the only set_weights sent
       // here): a lifter switch's pending load gives way.
       if (payload.type === 'set_weight') manualWeightSeqRef.current += 1;
@@ -1407,8 +1439,30 @@ export function useSwonalState() {
     }
   }, [activeUser?.id, activeProviderId, refreshUserHistory, refreshMusic]);
 
-  const restContext=sessionState.activeSessionId+'-'+activeUser?.id;
-  useEffect(()=>{setPausedRest(0);},[restContext,telemetry.weight_enabled]);
+  const pauseKey = JSON.stringify(['swonal-rest', sessionState.activeSessionId, activeUser?.id]);
+  const [pause, setPause] = useState<{ key: string; seconds: number }>();
+  const pausedRest = pause?.key === pauseKey && !sessionState.restTimerEndsAt && !telemetry.weight_enabled
+    ? pause.seconds : 0;
+  useEffect(() => {
+    if (!wsConnected) return;
+    if (sessionState.restTimerEndsAt || telemetry.weight_enabled) {
+      setPause(undefined);
+      try { sessionStorage.removeItem(pauseKey); } catch { /* memory only */ }
+      return;
+    }
+    try {
+      const seconds = Number(sessionStorage.getItem(pauseKey));
+      if (seconds > 0 && seconds <= 3600) setPause({ key: pauseKey, seconds });
+    } catch { /* memory only */ }
+  }, [pauseKey, wsConnected, sessionState.restTimerEndsAt, telemetry.weight_enabled]);
+  function rememberRest(seconds: number) {
+    setPause(seconds ? { key: pauseKey, seconds } : undefined);
+    try {
+      if (seconds) sessionStorage.setItem(pauseKey, String(seconds));
+      else sessionStorage.removeItem(pauseKey);
+    } catch { /* memory only */ }
+  }
+
   // Live Rest Timer ticker + 3-2-1 audio cue
   useEffect(() => {
     const updateTimer = () => {
@@ -1563,6 +1617,7 @@ export function useSwonalState() {
             const generationBefore = setRepTrackerRef.current.generation;
             const setReps = trackSetReps(setRepTrackerRef.current, frame, setKeyRef.current);
             publishSetReps(setReps);
+            intervalFrame.current(frame);
             if (!frame.snapshot) {
               // A frame's attachment never clears this client's declaration (see AccessoryDeclaration): with a
               // paired kiosk streaming, it can be the kiosk's view rather than the daemon's.
@@ -2185,6 +2240,10 @@ export function useSwonalState() {
 
   const startWorkoutTemplate = useCallback(
     async (template: Pick<WorkoutTemplate, 'id' | 'name' | 'blocks'> & { userId?: string }): Promise<WorkoutStartOutcome> => {
+      if (requiresProgramTargets(template.blocks) && !programsAvailable) {
+        showMotorNotice('Connect to a trainer or server with program support to start this workout.');
+        return 'failed';
+      }
       if (requiresProgramTargets(template.blocks) && !hasCompleteProgramTargets(template.blocks)) {
         showMotorNotice('This workout has incomplete per-set targets. Refresh the program before starting.');
         return 'failed';
@@ -2248,7 +2307,7 @@ export function useSwonalState() {
       if (session?.id && sessionObservationSeqRef.current === sessionObsSeq) applySharedSessionId(session.id);
       // The lifter moved on while it was out: the server started it (its session_state brings the session in), but
       // this client keeps the newer pick and asks for no load.
-      if (seq !== workoutStartSeqRef.current) return 'started';
+      if (seq !== workoutStartSeqRef.current || lifterSeq !== lifterChangeSeqRef.current) return 'superseded';
       // Moved on again as the new routine goes in: a set logged on the old routine while the start was out, whose
       // reply comes after this, then doesn't advance the new routine with the old one's step or ask for its load.
       // Sets logged on the new routine read the seq when they start, so they still advance.
@@ -2287,6 +2346,7 @@ export function useSwonalState() {
       return 'started';
     },
     [
+      programsAvailable,
       activeUser?.id,
       exercises,
       sessionState.queuedWorkout,
@@ -3077,6 +3137,8 @@ export function useSwonalState() {
         : null,
     daemonConnected,
     wsConnected,
+    programsAvailable,
+    interval,
     safetyEvent,
     clearSafetyEvent: () => setSafetyEvent(null),
     lastPrBanner,
@@ -3094,11 +3156,12 @@ export function useSwonalState() {
     routineSteps,
     currentStep,
     currentStepIdx,
-    restSecondsRemaining:pausedRest||restSecondsRemaining,
+    restSecondsRemaining: pausedRest || restSecondsRemaining,
     pausedRest,
-    toggleRestPause:()=>{
-      if (pausedRest) sendWs({ type: 'start_rest_timer', seconds: pausedRest });
-      else if (restSecondsRemaining && sendWs({ type: 'skip_rest_timer' })) setPausedRest(restSecondsRemaining);
+    toggleRestPause: () => {
+      if (pausedRest) {
+        if (sendWs({ type: 'start_rest_timer', seconds: pausedRest })) rememberRest(0);
+      } else if (restSecondsRemaining && sendWs({ type: 'skip_rest_timer' })) rememberRest(restSecondsRemaining);
     },
     musicProviders,
     musicConfigured:
@@ -3152,10 +3215,10 @@ export function useSwonalState() {
     dismissUnconfirmedLoad,
     busy,
     dismissWorkoutSummary: () => setLastCompletedWorkoutSummary(null),
-    skipRestTimer: () => sendWs({ type: 'skip_rest_timer' }),
-    skipRest: () => sendWs({ type: 'skip_rest_timer' }),
+    skipRestTimer: () => { rememberRest(0); return sendWs({ type: 'skip_rest_timer' }); },
+    skipRest: () => { rememberRest(0); return sendWs({ type: 'skip_rest_timer' }); },
     extendRestTimer: (sec = 15) =>
-      pausedRest ? setPausedRest(Math.min(3600,pausedRest+sec)) : sendWs({ type: 'start_rest_timer', seconds: restSecondsRemaining + sec }),
+      pausedRest ? rememberRest(Math.min(3600, pausedRest + sec)) : sendWs({ type: 'start_rest_timer', seconds: restSecondsRemaining + sec }),
     toggleMusicPlay,
     nextTrack,
     previousTrack,

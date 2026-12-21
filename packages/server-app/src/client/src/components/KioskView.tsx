@@ -89,7 +89,7 @@ import { useSwonalState } from '../hooks/useSwonalState';
 import { PostWorkoutSummaryModal } from './PostWorkoutSummaryModal';
 import { RepCountDialog } from './RepCountDialog';
 import { MusicPickerDialog } from './MusicPickerDialog';
-import { TrainingPrograms } from './TrainingPrograms';
+import { TrainingPrograms, useWorkoutSelection } from './TrainingPrograms';
 import { RoutineListControls, useRoutineSort } from './RoutineListControls';
 import { archiveRoutine, isArchived, visibleRoutines } from '../utils/routineList';
 import { nextKeypadDraft } from '../utils/keypadDraft';
@@ -260,6 +260,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [libraryTab, setLibraryTab] = useState<'routines' | 'exercises' | 'programs'>('routines');
+  const beginSelection = useWorkoutSelection(activeUser?.id, libraryTab);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [routineUserFilter, setRoutineUserFilter] = useState<string>('ACTIVE');
   const [routineSort, setRoutineSort] = useRoutineSort();
@@ -1133,8 +1134,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             weightEnabled={telemetry.weight_enabled}
           />
 
-          {activeUser && <button type="button" className="elevated-pill rounded-full px-3 min-h-12 font-bold text-sm"
+          {activeUser && swonal.programsAvailable && <button type="button" className="elevated-pill rounded-full px-3 min-h-12 font-bold text-sm"
             disabled={telemetry.weight_enabled} onClick={() => {
+              setLibraryOpen(true);
               setLibraryTab('programs');
               libraryDialogRef.current?.showModal();
             }}>Calendar</button>}
@@ -1615,8 +1617,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               )}
             {currentStep?.sourceSet && <div className="text-xs opacity-80">{currentStep.sourceSet}</div>}
             {currentStep?.note && <div className="text-sm break-words max-h-16 overflow-auto">{currentStep.note}</div>}
-                  {!!currentStep?.targetSeconds&&<ProgramInterval key={[sessionState.activeSessionId,activeUser?.id,currentStepIdx,currentStep.exerciseId].join(':')} seconds={currentStep.targetSeconds}
-                    engaged={telemetry.weight_enabled} cable={activeExercise?.accessory!=='BODYWEIGHT'} resting={restSecondsRemaining>0}/>}
+                  {!!currentStep?.targetSeconds&&<ProgramInterval interval={swonal.interval} resting={restSecondsRemaining > 0} />}
                 </div>
           </div>
 
@@ -2599,10 +2600,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               >
                 Free Lift Catalog ({exercises.length})
               </button>
-              <button type="button" className="elevated-pill px-4 min-h-12 rounded-xl text-sm font-bold"
+              {swonal.programsAvailable && <button type="button" className="elevated-pill px-4 min-h-12 rounded-xl text-sm font-bold"
                 aria-pressed={libraryTab === 'programs'} onClick={() => setLibraryTab('programs')}>
                 Programs
-              </button>
+              </button>}
             </div>
           </div>
           <button
@@ -2614,14 +2615,14 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </button>
         </div>
 
-        {libraryTab === 'programs' ? (
-          activeUser && <TrainingPrograms server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
+        {libraryTab === 'programs' && swonal.programsAvailable ? (
+          activeUser && swonal.programsAvailable && <TrainingPrograms beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
             busy={swonal.busy !== null} onStart={tpl => {
               void startWorkoutTemplate(tpl);
               libraryDialogRef.current?.close();
               setLibraryTab('routines');
             }}/>
-        ) : libraryTab === 'routines' ? (
+        ) : libraryTab !== 'exercises' ? (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-end gap-2">
               <RoutineListControls

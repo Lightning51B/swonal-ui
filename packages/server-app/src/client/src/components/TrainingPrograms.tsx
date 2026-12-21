@@ -2,7 +2,7 @@ import { useProgramShelf } from './useProgramShelf';
 import { CompanionLibrary } from './CompanionLibrary';
 import { CatalogImport, CatalogWorkouts } from './CatalogImport';
 import { ChevronRight } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { calendarDays, dayMs, localDay, type ProgramHistory } from '../utils/programCalendar';
 import type { Exercise, WorkoutTemplate } from '../types';
 
@@ -64,6 +64,7 @@ function RunControls({
   templates,
   exercises,
   onStart,
+  action,
   disabled,
 }: {
   plan: Plan;
@@ -71,7 +72,8 @@ function RunControls({
   change: Change;
   templates: Map<string, WorkoutTemplate>;
   exercises: Exercise[];
-  onStart: (t: WorkoutTemplate) => void;
+  onStart: (t: WorkoutTemplate, extra: string) => void;
+  action: string;
   disabled: boolean;
 }) {
   const run = plan.run;
@@ -320,8 +322,8 @@ function RunControls({
           const t = templates.get(run.extraTemplates[n]);
           return (
             t && (
-              <button type="button" className={control} key={n} onClick={() => onStart(t)}>
-                {stamp(day)} · Start {t.name}
+              <button type="button" className={control} key={n} onClick={() => onStart(t, n)}>
+                {stamp(day)} · {action === 'Queue next' ? 'Queue' : 'Start'} {t.name}
               </button>
             )
           );
@@ -426,7 +428,27 @@ function WeeklyCalendar({
   );
 }
 
+// Invalidate delayed preparations when another workout is chosen, even in a sibling list.
+export function useWorkoutSelection(userId?: string, tab?: string) {
+  const generation = useRef(0);
+  useLayoutEffect(() => () => { generation.current++; }, [userId, tab]);
+  return () => {
+    const selected = ++generation.current;
+    return () => generation.current === selected;
+  };
+}
+
+async function readPlans(userId: string, signal: AbortSignal): Promise<Plan[]> {
+  const response = await fetch(`/api/programs?userId=${encodeURIComponent(userId)}`, { signal, cache: 'no-store' });
+  if (!response.ok) throw new Error();
+  const data = await response.json();
+  if (!Array.isArray(data)) throw new Error();
+  return data;
+}
+
 export function TrainingPrograms({
+  beginSelection,
+  sessions,
   companion,
   userId,
   userName,
@@ -442,6 +464,8 @@ export function TrainingPrograms({
   exercises: Exercise[];
   templates: WorkoutTemplate[];
   busy: boolean;
+  beginSelection: () => () => boolean;
+  sessions: readonly unknown[];
   companion?: 'available' | 'locked';
   server?: boolean;
   action?: string;
@@ -485,7 +509,11 @@ export function TrainingPrograms({
   const [editing, setEditing] = useState(false);
   const [weeks, setWeeks] = useState<string[][]>([[]]);
   const [error, setError] = useState('');
-  const [pending, setPending] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [saving, setPending] = useState(false);
+  const pending = loading || saving;
+  const preparing = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => preparing.current?.abort(), []);
   const [reload, refresh] = useState(0);
   const routines = templates.filter((t) => t.userId === userId);
   const names = new Map(exercises.map((e) => [e.id, e.name]));
@@ -493,23 +521,53 @@ export function TrainingPrograms({
 
   useEffect(() => {
     const controller = new AbortController();
-    setPending(true);
+    setLoading(true);
     setError('');
-    fetch(`/api/programs?userId=${encodeURIComponent(userId)}`, { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error();
-        const data = await response.json();
-        if (!Array.isArray(data)) throw new Error();
+    readPlans(userId, controller.signal)
+      .then((data) => {
         if (!controller.signal.aborted) setPlans(data);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setError('Could not load programs.');
+        if (!controller.signal.aborted) {
+          setPlans([]);
+          setError('Could not load programs.');
+        }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setPending(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [userId, reload]);
+  }, [userId, reload, templates, sessions]);
+
+  async function startCurrent(plan: Plan, template: WorkoutTemplate, extra?: string) {
+    if (busy || pending || preparing.current) return;
+    const current = beginSelection();
+    const controller = new AbortController();
+    preparing.current = controller;
+    setPending(true);
+    setError('');
+    try {
+      const latest = await readPlans(userId, controller.signal);
+      if (controller.signal.aborted || !current()) return;
+      setPlans(latest);
+      const p = latest.find(candidate => candidate.id === plan.id);
+      const id = extra === undefined ? p?.weeks.flat()[p.completed] : p?.run?.extraTemplates[extra];
+      if (!p || p.run?.status !== 'active' || p.run.revision !== plan.run?.revision ||
+          p.completed !== plan.completed || id !== template.id) {
+        setError('This schedule changed. Review the updated calendar before continuing.');
+        return;
+      }
+      onStart(template);
+    } catch {
+      if (!controller.signal.aborted && current()) {
+        setPlans([]);
+        setError('Could not verify this workout. Refresh the calendar and try again.');
+      }
+    } finally {
+      preparing.current = null;
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
 
   useEffect(() => {
     const c = new AbortController();
@@ -564,6 +622,7 @@ export function TrainingPrograms({
         const t = await fetch('/api/templates?archived=include&userId=' + encodeURIComponent(userId));
         if (t.ok) setCopies(await t.json());
       }
+      setPending(false);
       refresh((n) => n + 1);
     } catch {
       setError('Could not update this run. Refresh and check your selection.');
@@ -627,6 +686,7 @@ export function TrainingPrograms({
         </button>
         <ReferenceSchedule
           plan={p}
+          beginSelection={beginSelection}
           routines={routines}
           userId={userId}
           busy={busy || pending}
@@ -643,7 +703,8 @@ export function TrainingPrograms({
             refresh((n) => n + 1);
             onStart(tpl);
           }}
-          onCopy={(schedule) => {
+          onCopy={(schedule, weekdays) => {
+            setPreferred(weekdays);
             setBrowsing(false);
             clearFilters();
             setReference(p);
@@ -670,6 +731,7 @@ export function TrainingPrograms({
             setWorkouts(false);
             setEditing(!editing);
             setReference(undefined);
+            setPreferred([]);
             setWeeks([[]]);
             setError('');
           }}
@@ -711,19 +773,21 @@ export function TrainingPrograms({
               setEditing(true);
               setWeeks([[]]);
               setReference(undefined);
+              setPreferred([]);
               setError('');
             }
           }}
         />
       )}
       {workouts ? (
-        <CatalogWorkouts key={reload} userId={userId} disabled={busy || pending} queue={action === 'Queue next'} onStart={onStart} />
+        <CatalogWorkouts beginSelection={beginSelection} key={reload} userId={userId} disabled={busy || pending} queue={action === 'Queue next'} onStart={onStart} />
       ) : editing ? (
         <form
           className="space-y-3"
           onSubmit={async (e) => {
             e.preventDefault();
-            const fields = Object.fromEntries(new FormData(e.currentTarget));
+            const fields: Record<string, FormDataEntryValue> = {};
+            new FormData(e.currentTarget).forEach((value, key) => { fields[key] = value; });
             setPending(true);
             setError('');
             try {
@@ -735,9 +799,9 @@ export function TrainingPrograms({
               if (!response.ok) throw new Error();
               setEditing(false);
               setWeeks([[]]);
-              setQuery('');
-              setDifficulty('');
-              setLength('');
+              setPreferred([]);
+              setReference(undefined);
+              clearFilters();
               refresh((n) => n + 1);
             } catch {
               setError('Could not save. Check the name and selected routines and try again.');
@@ -844,7 +908,7 @@ export function TrainingPrograms({
       ) : (
         <>
           {companion && <div className="flex flex-wrap gap-2">
-            {plans.length > 1 && <>
+            {(plans.length > 1 || order === 'Favorites' || !!query) && <>
               <input className={control + ' min-w-0 flex-1'} aria-label="Search my programs"
                 placeholder="Search my programs" value={query} onChange={e => setQuery(e.target.value)} />
               <button type="button" className={control} aria-pressed={order === 'Favorites'}
@@ -1023,7 +1087,8 @@ export function TrainingPrograms({
                   exercises={exercises}
                   disabled={busy || pending}
                   change={(a, f) => change(p, a, f)}
-                  onStart={onStart}
+                  action={action}
+                  onStart={(tpl, extra) => void startCurrent(p, tpl, extra)}
                 />
                 {p.run?.remind &&
                   p.run.status === 'active' &&
@@ -1051,7 +1116,7 @@ export function TrainingPrograms({
                     style={accent}
                     disabled={busy || pending}
                     type="button"
-                    onClick={() => onStart(next)}
+                    onClick={() => void startCurrent(p, next)}
                   >
                     {action} · {next.name}
                   </button>
@@ -1156,6 +1221,7 @@ type LibraryDay = {
 };
 
 function ReferenceSchedule({
+  beginSelection,
   plan,
   routines,
   onCopy,
@@ -1172,7 +1238,8 @@ function ReferenceSchedule({
   busy: boolean;
   plan: Reference;
   routines: WorkoutTemplate[];
-  onCopy: (weeks: string[][]) => void;
+  beginSelection: () => () => boolean;
+  onCopy: (weeks: string[][], weekdays: number[]) => void;
 }) {
   const [days, setDays] = useState<LibraryDay[]>([]);
   const [links, setLinks] = useState<Record<string, string>>({});
@@ -1185,6 +1252,8 @@ function ReferenceSchedule({
   useEffect(() => () => request.current?.abort(), []);
   async function startLibrary() {
     if (busy || request.current) return;
+    const current = beginSelection();
+    const enrollOnly = preferred.length > 0 && !preferred.includes(new Date().getDay());
     const controller = new AbortController();
     request.current = controller;
     setPreparing(true);
@@ -1206,6 +1275,12 @@ function ReferenceSchedule({
         setNotice('Restart this program from history.');
         return;
       }
+      if (controller.signal.aborted || !current()) return;
+      if (enrollOnly || program.run?.status !== 'active' ||
+          (preferred.length && calendarDays(program)[program.completed] > localDay(Date.now()))) {
+        onEnroll();
+        return;
+      }
       const id = program.weeks.flat()[program.completed];
       if (!id) {
         setNotice('Program complete');
@@ -1218,8 +1293,10 @@ function ReferenceSchedule({
       const saved: WorkoutTemplate[] = await list.json();
       const next = saved.find((t) => t.id === id && t.userId === userId);
       if (!next) throw new Error();
-      if (!controller.signal.aborted) {
-        if (preferred.length && calendarDays(program)[program.completed] > localDay(Date.now())) onEnroll();
+      const latest = (await readPlans(userId, controller.signal)).find(p => p.id === program.id);
+      if (!controller.signal.aborted && current()) {
+        if (latest?.run?.status !== 'active' || latest.run.revision !== program.run.revision ||
+            latest.completed !== program.completed || latest.weeks.flat()[latest.completed] !== id) onEnroll();
         else onStart(next);
       }
     } catch {
@@ -1283,8 +1360,8 @@ function ReferenceSchedule({
                 <select
                   aria-label={`Week ${d.week} day ${d.day} routine`}
                   className={control + ' w-full mt-1'}
-                  value={links[d.workoutId] ?? ''}
-                  onChange={(e) => setLinks({ ...links, [d.workoutId]: e.target.value })}
+                  value={links[d.number] ?? ''}
+                  onChange={(e) => setLinks({ ...links, [d.number]: e.target.value })}
                 >
                   <option value="">Choose a saved routine</option>
                   {routines.map((t) => (
@@ -1303,8 +1380,8 @@ function ReferenceSchedule({
           type="button"
           className={control}
           style={accent}
-          disabled={weeks.some((w) => !w.length || w.length > 7 || w.some((d) => !links[d.workoutId]))}
-          onClick={() => onCopy(weeks.map((w) => w.map((d) => links[d.workoutId])))}
+          disabled={weeks.some((w) => !w.length || w.length > 7 || w.some((d) => !links[d.number]))}
+          onClick={() => onCopy(weeks.map((w) => w.map((d) => links[d.number])), preferred)}
         >
           Review my version
         </button>

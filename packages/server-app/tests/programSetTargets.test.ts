@@ -1,3 +1,4 @@
+import { autoStepFieldForLog } from '../src/client/src/utils/setPlan';
 import { it, expect } from 'vitest';
 import { requiresProgramTargets } from '../src/routineCompatibility';
 import type { WorkoutBlock } from '../src/client/src/types';
@@ -62,4 +63,12 @@ it('recognizes native prescriptions while allowing complete and legacy templates
   const legacy = [{ ...blocks[0], items: [{ ...item, targetSeconds: undefined, programLoadPct: undefined, note: undefined }] }];
   expect(requiresProgramTargets(legacy)).toBe(false);
   expect(hasCompleteProgramTargets(legacy)).toBe(true);
+});
+
+it('never learns an AUTO rep weight from a timed set without a percentage', () => {
+  const [step] = flattenTemplateBlocks([{ blockType: 'STRAIGHT_SET', restSeconds: 30, items: [{
+    exerciseId: 'row', sets: 1, targetReps: 1, targetSeconds: 30, autoWeight: true,
+    mode: 'standard', modifierPct: 0, targetWeightLb: 5,
+  }] }]);
+  expect(autoStepFieldForLog(step, 'row')).toEqual({});
 });

@@ -58,7 +58,7 @@ export interface AutoStepField {
  */
 export function autoStepFieldForLog(step: RoutineStep | null | undefined, exerciseId: string): AutoStepField {
   if (!step || step.exerciseId !== exerciseId || step.autoWeight !== true) return {};
-  if (step.programLoadPct != null && (step.programLoadPct !== 100 || step.targetSeconds != null || step.blockType === 'WARMUP')) return {};
+  if (step.targetSeconds != null || (step.programLoadPct != null && (step.programLoadPct !== 100 || step.blockType === 'WARMUP'))) return {};
   return { autoStep: { targetReps: step.targetReps, mode: step.mode, modifierPct: step.modifierPct } };
 }
 

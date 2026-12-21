@@ -55,8 +55,7 @@ export function CatalogImport({ disabled, server, onImported }: {
     <details className="rounded-xl border border-current/20 px-3">
       <summary className="cursor-pointer py-3 font-bold"><Upload className="inline mr-2" size={17} />Import catalog</summary>
       <div className="space-y-3 pb-3 text-sm">
-        <p>Imports for all profiles. With server sync enabled, paired trainers and servers
-          share missing programs automatically. Existing programs, workouts and movements are kept.</p>
+        <p>Imports for all profiles. Existing programs, workouts and movements are kept.</p>
         <label className="block">Version 3 catalog (.zip or .db) · up to 128 MiB
           <input type="file" accept=".zip,.db,.sqlite,.sqlite3" ref={input} disabled={uploading}
             className="mt-2 block w-full file:mr-2 file:rounded-xl file:px-3 file:min-h-12"
@@ -77,10 +76,11 @@ export function CatalogImport({ disabled, server, onImported }: {
   );
 }
 
-export function CatalogWorkouts({ userId, disabled, queue, onStart }: {
+export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onStart }: {
   userId: string;
   disabled: boolean;
   queue: boolean;
+  beginSelection: () => () => boolean;
   onStart: (template: WorkoutTemplate) => void;
 }) {
   const [workouts, setWorkouts] = useState<Workout[]>();
@@ -103,6 +103,7 @@ export function CatalogWorkouts({ userId, disabled, queue, onStart }: {
   }, []);
 
   async function start(workoutId: string) {
+    const current = beginSelection();
     const signal = request.current?.signal;
     setStarting(workoutId);
     setError('');
@@ -113,7 +114,7 @@ export function CatalogWorkouts({ userId, disabled, queue, onStart }: {
       });
       if (!response.ok) throw new Error();
       const template: WorkoutTemplate = await response.json();
-      if (!signal?.aborted && template.userId === userId) onStart(template);
+      if (current() && !signal?.aborted && template.userId === userId) onStart(template);
     } catch {
       if (!signal?.aborted) setError('Could not prepare this workout. Check that its movements are available.');
     } finally {

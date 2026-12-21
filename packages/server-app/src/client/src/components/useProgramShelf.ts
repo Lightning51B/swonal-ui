@@ -19,9 +19,10 @@ function legacy(user: string): Shelf {
     return {
       stars: ids(data?.stars).slice(0, 5000),
       recent: ids(data?.recent).slice(0, 20),
-      filters: Object.fromEntries(
-        filters.filter((k) => typeof f?.[k] === 'string' && f[k]).map((k) => [k, f[k]]),
-      ),
+      filters: filters.reduce<Filters>((result, key) => {
+        if (typeof f?.[key] === 'string' && f[key]) result[key] = f[key];
+        return result;
+      }, {}),
     };
   } catch {
     return empty;
@@ -79,7 +80,7 @@ export function getProgramShelfOutbox(user: string): Outbox {
   const existing = outboxes.get(user);
   if (existing) return existing;
   const edits = loadPendingEdits(user);
-  const result: Outbox = { edits, saved: edits.at(-1)?.saved ?? legacy(user), busy: false, initialized: edits.length > 0 };
+  const result: Outbox = { edits, saved: edits[edits.length - 1]?.saved ?? legacy(user), busy: false, initialized: edits.length > 0 };
   // Migrate the previous single-key queue. The individual keys are durable before
   // removing the original record.
   try {
