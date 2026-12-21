@@ -338,7 +338,8 @@ data class SyncPushResponse(
     val exerciseIdRemap: Map<String, String> = emptyMap(),
     val acceptedCounts: Map<String, Int> = emptyMap(),
     /** The server stores history edits and deletion marks (PR 14b); an older server omits it. */
-    val historyEditSync: Boolean = false
+    val historyEditSync: Boolean = false,
+    val programClocksSync: Boolean = false
 )
 
 @Serializable

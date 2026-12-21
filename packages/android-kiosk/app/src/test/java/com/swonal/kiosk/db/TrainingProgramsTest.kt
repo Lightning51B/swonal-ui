@@ -187,6 +187,43 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun fixedPercentageSyncRetainsInertPrescriptionsAndUnrelatedHistory() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val exercise = db.createExercise("Press", "Chest")
+            val fixed = com.swonal.kiosk.model.WorkoutBlockItem(exercise.id, sets = 1, targetReps = 10,
+                targetWeightLb = 45.0, autoWeight = false)
+            val templates = listOf(fixed.copy(programLoadPct = 60.0),
+                fixed.copy(setTargets = listOf(com.swonal.kiosk.model.SetTarget(programLoadPct = 60.0))))
+                .mapIndexed { index, item ->
+                    val blocks = listOf(com.swonal.kiosk.model.WorkoutBlock(items = listOf(item)))
+                    assertTrue(runCatching { db.createTemplate(user.id, "Invalid", null, blocks) }.isFailure)
+                    StoredTemplateSyncRecord("legacy-$index", user.id, "Legacy", blocksJson = SwonalJson.encodeToString(blocks),
+                        updatedAtMs = 10)
+                }
+            val started = com.swonal.kiosk.util.IsoTime.nowIso()
+            val history = StoredSessionSyncRecord("history", user.id, startedAt = started, completedAt = started)
+            val pull = SyncPullResponse(templates = templates, sessions = listOf(history))
+            repeat(2) { db.applyPulledSync(pull) }
+            val backup = db.exportRestoreBundle()
+            assertTrue(backup.sessions.any { it.id == history.id })
+            for (template in templates) {
+                val saved = backup.templates.single { it.id == template.id }
+                assertEquals("[]", saved.blocksJson)
+                assertEquals(template.blocksJson, saved.nativeBlocksJson)
+                val blocks = db.getTemplateById(template.id)!!.blocks
+                assertTrue(blocks.isNotEmpty())
+                assertTrue(Units.flattenTemplateBlocks(blocks).isEmpty())
+            }
+            val corrected = templates.first().copy(blocksJson = "[]", updatedAtMs = 11)
+            db.applyPulledSync(SyncPullResponse(templates = listOf(corrected)))
+            db.applyPulledSync(pull)
+            assertEquals("[]", db.getTemplateById(corrected.id)!!.blocksJson)
+        } finally { db.close() }
+    }
+
+    @Test
     fun programWritesRecheckAuthorizationBeforeCommit() = runBlocking {
         val db = SwonalDatabase(":memory:")
         try {
@@ -499,7 +536,7 @@ class TrainingProgramsTest {
 
     @Test
     fun legacyResumeKeepsEarlierOwnerOrStandaloneGap() = runBlocking {
-        for (offset in listOf(null, -1000L, 120000L)) {
+        for ((offset, pause) in listOf(null to false, -1000L to false, 120000L to false, 120000L to true)) {
             val previous = offset != null
             val db = SwonalDatabase(":memory:")
             try {
@@ -514,6 +551,7 @@ class TrainingProgramsTest {
                 val next = old.copy(id = b, createdAtMs = now - 3000, run = ProgramRun(b, now + 60000,
                     since = now - 3000, status = "paused", windows = listOf(listOf(now - 3000, now - 2000))))
                 db.applyPulledSync(SyncPullResponse(programs = if (previous) listOf(old, next) else listOf(next)))
+                if (pause) db.changeProgram(ProgramChange(user.id, a, "pause"))
                 db.changeProgram(ProgramChange(user.id, b, "resume"))
                 val started = com.swonal.kiosk.util.IsoTime.formatUtc(now + 30000)
                 val session = StoredSessionSyncRecord("late", user.id, template.id, started, started, updatedAtMs = now + 30000)
@@ -531,7 +569,7 @@ class TrainingProgramsTest {
                 )
                 repeat(2) { db.applyPulledSync(delayed) }
                 assertEquals(1, db.listPrograms(user.id).single { it.id == b }.completed)
-                if (previous) {
+                if (previous && !pause) {
                     val legacy = db.collectSyncPushRequest().programs.single { it.id == a }.state.copy(prior = emptyList())
                     assertTrue(legacy.activeAt(boundary - 1))
                     assertFalse(legacy.activeAt(boundary))

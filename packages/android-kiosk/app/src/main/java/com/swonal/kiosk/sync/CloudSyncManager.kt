@@ -10,6 +10,7 @@ import com.swonal.kiosk.db.markAllLocalDataDirtyForInitialPush
 import com.swonal.kiosk.db.countDirtySyncRows
 import com.swonal.kiosk.db.markPushedClean
 import com.swonal.kiosk.db.programTargetTemplateIds
+import com.swonal.kiosk.db.queueProgramClockReplay
 import com.swonal.kiosk.db.markProgramLinkedSessionsDirty
 import com.swonal.kiosk.db.history.noteServerHistoryEditSync
 import com.swonal.kiosk.engine.LocalWorkoutEngine
@@ -190,7 +191,12 @@ class CloudSyncManager(
             // 1. Push dirty local rows idempotently. The first push a server answers as edit-aware
             // (PR 14b) marks the history edits and deletions an older server dropped, and pushes them.
             val pushResp = pushDirtyRows(base, programTargets)
-            if (db.noteServerHistoryEditSync(pushResp.historyEditSync) > 0) pushDirtyRows(base, programTargets)
+            // Program targets predate attribution. Only trust an explicit push acknowledgement.
+            val replayClocks = pushResp.programClocksSync && db.getSetting("program_clocks_sync_base") != base &&
+                db.queueProgramClockReplay(base)
+            if (db.noteServerHistoryEditSync(pushResp.historyEditSync) > 0 || replayClocks) {
+                pushDirtyRows(base, programTargets)
+            }
 
             // 2. Pull from server (full pull on initial sync, delta cursor thereafter)
             val fullProgramPull = programTargets && db.getSetting("program_targets_sync_base") != base
@@ -433,6 +439,8 @@ class CloudSyncManager(
             db.markProgramLinkedSessionsDirty(repaired)
             for (id in repaired) db.deleteSetting("pending_session_link:$id")
         }
+        // A rollback can occur between batches. Invalidate before any old response clears dirty rows.
+        if (!pushResp.programClocksSync) db.deleteSetting("program_clocks_sync_base")
         db.markPushedClean(acknowledged, pushResp.exerciseIdRemap, missing)
         return pushResp
     }

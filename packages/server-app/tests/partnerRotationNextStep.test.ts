@@ -255,6 +255,30 @@ describe('Partner Work-In rotation weight for the routine step lifted next', () 
     expect(rotatedBroadcast()?.exerciseId).toBe(loggedExerciseId);
   });
 
+  it("keeps the next exercise's light load even when its source label is too long", async () => {
+    const { status } = await logSet({
+      weightLb: 80,
+      nextStep: { exerciseId: freshExerciseId, mode: 'standard', modifierPct: 0, targetWeightLb: 5, sourceSet: 'x'.repeat(161) },
+    });
+    expect(status).toBe(201);
+    expect(rotationWeights()).toEqual([
+      { type: 'set_weight', weight_lb: 5, profile: 'standard', modifier_pct: 0, require_disengaged: true },
+    ]);
+    expect(rotatedBroadcast()?.exerciseId).toBe(freshExerciseId);
+  });
+
+  it.each([0, 101, '50'])('refuses invalid program load %s before writing or rotating', async programLoadPct => {
+    const { status, sessionId } = await logSet({
+      weightLb: 80,
+      nextStep: { exerciseId: freshExerciseId, mode: 'standard', modifierPct: 0, targetWeightLb: 5, programLoadPct },
+    });
+    expect(status).toBe(400);
+    expect(await prisma.setLog.count({ where: { sessionId } })).toBe(0);
+    expect(sessionCoordinator.getState().activeUserId).toBe(DEFAULT_USERS.USER_ONE_ID);
+    expect(rotatedBroadcast()).toBeUndefined();
+    expect(sent).toEqual([]);
+  });
+
   it("ignores a malformed next step (an older or broken client's): the set is saved and the logged step's load sized", async () => {
     const { status, body } = await logSet({
       mode: 'eccentric',

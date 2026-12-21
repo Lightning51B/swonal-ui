@@ -203,6 +203,7 @@ class CloudSyncManagerTest {
         val batches = java.util.Collections.synchronizedList(mutableListOf<String>())
         val refused = java.util.concurrent.atomic.AtomicReference("")
         val capable = AtomicBoolean(false)
+        val clocks = AtomicBoolean(false)
         val programHeader = java.util.concurrent.atomic.AtomicReference("")
         val pulledCursor = java.util.concurrent.atomic.AtomicReference("")
         val restoreSupportsPrograms = AtomicBoolean(false)
@@ -229,7 +230,7 @@ class CloudSyncManagerTest {
                         newFixedLengthResponse(
                             Response.Status.OK,
                             "application/json",
-                            """{"ok":true,"rejectedTemplates":$rejected,"serverTimeMs":3000000,"exerciseIdRemap":{},"acceptedCounts":{"users":1}}"""
+                            """{"ok":true,"programClocksSync":${clocks.get()},"rejectedTemplates":$rejected,"serverTimeMs":3000000,"exerciseIdRemap":{},"acceptedCounts":{"users":1}}"""
                         )
                     }
                     "/api/sync/pull" -> {
@@ -315,6 +316,20 @@ class CloudSyncManagerTest {
                 val templateBatch = batches.indexOfFirst { it.contains("After rollback") }
                 assertTrue(profileBatch >= 0 && templateBatch > profileBatch)
                 assertTrue(batches.indexOfFirst { it.contains(linkedSession.id) } > templateBatch)
+                // Same URL and unchanged program-target support. A new server must receive
+                // previously acknowledged standalone snapshots once, including after rollback.
+                repeat(2) {
+                    clocks.set(true)
+                    repeat(2) { attempt ->
+                        batches.clear()
+                        assertTrue(syncManager.syncNow().isSuccess)
+                        val sent = batches.filter { it.contains(linkedSession.id) }
+                        assertEquals(if (attempt == 0) 1 else 0, sent.size)
+                        if (attempt == 0) assertTrue(sent.single().contains("\"programClocks\":{}"))
+                    }
+                    clocks.set(false)
+                    assertTrue(syncManager.syncNow().isSuccess)
+                }
                 capable.set(false)
                 assertTrue(syncManager.syncNow().isSuccess)
                 assertEquals(null, db.getSetting("program_targets_sync_base"))
@@ -338,6 +353,27 @@ class CloudSyncManagerTest {
             mockServer.stop()
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `pull backfills legacy clocks once including standalone snapshots`() = runBlocking {
+        val db = SwonalDatabase(":memory:", PlaintextTestCipher)
+        try {
+            val user = db.createUser("Lifter")
+            val other = db.createUser("Partner")
+            val legacy = StoredSessionSyncRecord("legacy", user.id, startedAt = "2026-01-01T00:00:00Z")
+            val active = mapOf(java.util.UUID.randomUUID().toString() to 123L)
+            val sessions = listOf(legacy, legacy.copy(id = "second"))
+            db.applyPulledSync(SyncPullResponse(sessions = sessions))
+            db.applyPulledSync(SyncPullResponse(sessions = sessions.map { it.copy(userId = other.id, programClocks = active) }))
+            assertTrue(db.exportRestoreBundle().sessions.all { it.programClocks == null })
+            val updates = listOf(legacy.copy(programClocks = emptyMap()), sessions.last().copy(programClocks = active))
+            repeat(2) { db.applyPulledSync(SyncPullResponse(sessions = updates)) }
+            db.applyPulledSync(SyncPullResponse(sessions = sessions.map { it.copy(programClocks = mapOf("other" to 1L)) }))
+            val saved = db.exportRestoreBundle().sessions.associateBy { it.id }
+            assertEquals(emptyMap<String, Long>(), saved.getValue("legacy").programClocks)
+            assertEquals(active, saved.getValue("second").programClocks)
+        } finally { db.close() }
     }
 
     @Test

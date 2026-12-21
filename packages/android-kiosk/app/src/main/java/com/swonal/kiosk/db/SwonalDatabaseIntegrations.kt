@@ -475,7 +475,7 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
     val sessions = mutableListOf<StoredSessionSyncRecord>()
     val includeSessions = if (includeLogParents) " OR id IN (SELECT session_id FROM set_logs WHERE dirty_sync=1)" else ""
     c.prepare(
-        "SELECT id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, deleted_at_ms, heart_rate_summary_json, program_clocks FROM workout_sessions WHERE dirty_sync = 1$includeSessions"
+        "SELECT id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, deleted_at_ms, heart_rate_summary_json, program_clocks FROM workout_sessions WHERE prepared = 0 AND (dirty_sync = 1$includeSessions)"
     ).useStmt { s ->
         while (s.step()) {
             sessions += StoredSessionSyncRecord(
@@ -548,13 +548,24 @@ internal suspend fun SwonalDatabase.programTargetTemplateIds(): Set<String> = wi
 }
 
 internal suspend fun SwonalDatabase.markProgramLinkedSessionsDirty(templateIds: Set<String>) = withTx { c ->
-    c.prepare("UPDATE workout_sessions SET dirty_sync=1 WHERE template_id=?").useStmt { stmt ->
+    c.prepare("UPDATE workout_sessions SET dirty_sync=1 WHERE template_id=? AND prepared=0").useStmt { stmt ->
         for (id in templateIds) {
             stmt.bindText(1, id)
             stmt.step()
             stmt.reset()
         }
     }
+}
+
+// Queue old acknowledgements and record the peer together so an interrupted replay stays dirty.
+internal suspend fun SwonalDatabase.queueProgramClockReplay(base: String): Boolean = withTx { c ->
+    c.execSQL("""
+        UPDATE workout_sessions SET dirty_sync=1
+        WHERE prepared=0 AND dirty_sync=0 AND program_clocks IS NOT NULL AND program_clocks <> 'null'
+    """.trimIndent())
+    val queued = c.prepare("SELECT changes()").useStmt { it.step() && it.getLong(0) > 0 }
+    setSettingUnlocked(c, "program_clocks_sync_base", base)
+    queued
 }
 
 suspend fun SwonalDatabase.markPushedClean(
@@ -859,10 +870,10 @@ suspend fun SwonalDatabase.markAllLocalDataDirtyForInitialPush() = withTx { c ->
     ).useStmt { it.step() }
     c.execSQL("""UPDATE program_shelves SET dirty_sync=1 WHERE user_id IN (
         SELECT id FROM users WHERE dirty_sync=1)""")
+    c.execSQL("UPDATE workout_sessions SET dirty_sync = 1 WHERE prepared = 0")
     for (table in listOf(
         "training_programs",
         "workout_templates",
-        "workout_sessions",
         "set_logs",
         "personal_records",
         "friends"
@@ -1122,7 +1133,11 @@ suspend fun SwonalDatabase.applyPulledSync(
             """.trimIndent()
         ).useStmt { s ->
             s.bindText(1, t.id); s.bindText(2, t.userId); s.bindText(3, t.name)
-            bindNullableText(s, 4, t.description); bindTemplateBlocks(s, 5, 13, t.nativeBlocksJson ?: t.blocksJson); s.bindText(6, daysJson)
+            bindNullableText(s, 4, t.description)
+            // Older peers allowed percentages on fixed loads. Preserve these verbatim
+            // in native storage without making them executable or aborting the pull.
+            bindTemplateBlocks(s, 5, 13, t.nativeBlocksJson ?: t.blocksJson, legacySync = true)
+            s.bindText(6, daysJson)
             s.bindText(7, t.createdAt.ifBlank { IsoTime.nowIso() })
             s.bindText(8, t.updatedAt.ifBlank { IsoTime.nowIso() })
             s.bindLong(9, t.updatedAtMs); bindNullableLong(s, 10, t.deletedAtMs)
@@ -1152,6 +1167,12 @@ suspend fun SwonalDatabase.applyPulledSync(
             INSERT INTO workout_sessions(id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, dirty_sync, deleted_at_ms, heart_rate_summary_json, program_clocks)
             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
+                program_clocks = CASE WHEN workout_sessions.user_id = excluded.user_id
+                    AND workout_sessions.prepared=0
+                    AND (workout_sessions.program_clocks IS NULL OR workout_sessions.program_clocks='null')
+                    AND (workout_sessions.template_id IS NULL OR excluded.template_id IS NULL
+                         OR workout_sessions.template_id = excluded.template_id)
+                    THEN excluded.program_clocks ELSE workout_sessions.program_clocks END,
                 template_id = CASE WHEN workout_sessions.user_id = excluded.user_id AND EXISTS (
                     SELECT 1 FROM workout_templates WHERE id = excluded.template_id
                 ) THEN COALESCE(workout_sessions.template_id, excluded.template_id) ELSE workout_sessions.template_id END,

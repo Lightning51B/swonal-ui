@@ -666,6 +666,11 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
             await tx.workoutSession.update({
               where: { id: s.id },
               data: {
+                // Backfill a legacy copy once. An explicit empty map is a recorded standalone workout.
+                ...(existing.userId === s.userId && s.programClocks != null &&
+                  (existing.programClocks == null || existing.programClocks === 'null') &&
+                  (!existing.templateId || !s.templateId || existing.templateId === s.templateId)
+                  ? { programClocks: JSON.stringify(s.programClocks) } : {}),
                 // A legacy server could previously have stored this session without its native routine.
                 ...(existing.templateId === null && existing.userId === s.userId && validTemplate
                   ? { templateId: validTemplate.id } : {}),
@@ -922,6 +927,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         rejectedTemplates,
         // Tells an edit-aware kiosk that this server stores edits and deletion marks (PR 14b).
         historyEditSync: true,
+        programClocksSync: true,
       });
     } catch (err) {
       next(err);

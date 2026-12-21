@@ -2322,9 +2322,9 @@ class SwonalDatabase(
     internal fun queryLongUnlocked(c: SQLiteConnection, sql: String): Long =
         c.prepare(sql).useStmt { s -> if (s.step()) s.getLong(0) else 0L }
 
-    private fun nativeTemplateBlocks(blocksJson: String, validate: Boolean = false): String? {
+    private fun nativeTemplateBlocks(blocksJson: String, validate: Boolean = false, legacySync: Boolean = false): String? {
         val blocks = runCatching { SwonalJson.decodeFromString<List<WorkoutBlock>>(blocksJson) }.getOrNull()
-        if (validate && blocks != null) require(Units.validProgramTargets(blocks)) { "Invalid native workout targets." }
+        if (validate && blocks != null) require(Units.validProgramTargets(blocks, allowLegacyFixedPercent = legacySync)) { "Invalid native workout targets." }
         return blocksJson.takeIf {
             blocks?.any { block -> block.items.any { item ->
                 item.setTargets != null || item.targetSeconds != null || item.programLoadPct != null ||
@@ -2334,8 +2334,11 @@ class SwonalDatabase(
     }
 
     // Older installations see an empty routine, which cannot be started on the trainer.
-    internal fun bindTemplateBlocks(s: SQLiteStatement, legacyIndex: Int, nativeIndex: Int, blocksJson: String, validate: Boolean = true) {
-        val native = nativeTemplateBlocks(blocksJson, validate = validate)
+    internal fun bindTemplateBlocks(
+        s: SQLiteStatement, legacyIndex: Int, nativeIndex: Int, blocksJson: String,
+        validate: Boolean = true, legacySync: Boolean = false
+    ) {
+        val native = nativeTemplateBlocks(blocksJson, validate = validate, legacySync = legacySync)
         s.bindText(legacyIndex, if (native == null) blocksJson else "[]")
         bindNullableText(s, nativeIndex, native)
     }

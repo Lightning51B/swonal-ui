@@ -181,6 +181,10 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
     const clocks: Record<string, number> | null = JSON.parse(session.programClocks ?? 'null');
     if (clocks !== null) return rows.findIndex(row => Object.hasOwn(clocks, row.id));
     const started = session.startedAt.getTime();
+    // Resolved activations supersede rollback history, including when a
+    // separate pause left a prior interval extending into the resumed run.
+    const active = runs.findIndex(run => activeAt(run, started));
+    if (active >= 0) return active;
     let owner = -1;
     let first = Infinity;
     runs.forEach((run, i) => {
@@ -191,7 +195,7 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
         }
       }
     });
-    return owner >= 0 ? owner : runs.findIndex(run => activeAt(run, started));
+    return owner;
   });
   return rows.map((row, i) => {
     const plan = unpackProgram(row);

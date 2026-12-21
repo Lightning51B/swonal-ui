@@ -176,7 +176,7 @@ const NextStepSchema = z.object({
   targetWeightLb: z.number(),
   targetReps: z.number().int().min(1).optional().catch(undefined),
   autoWeight: z.boolean().optional().catch(undefined),
-  sourceSet: z.string().max(160).nullish(),
+  // Descriptive fields such as sourceSet are stripped, never used to select the load.
   programLoadPct: z.number().min(1).max(100).nullish().transform(value => value ?? undefined),
 });
 
@@ -194,8 +194,8 @@ const LogSetSchema = z.object({
   assistedVolumeLb: z.number().min(0).optional().nullable(),
   rpe: z.number().min(1).max(10).optional().nullable(),
   restSeconds: z.number().int().min(0).max(3600000).default(60),
-  // Optional, from newer web clients: one that is missing or malformed is left out, so the set is still saved and
-  // the rotation loads the partner for this set, as for an older client.
+  // Keep the legacy fallback for clients without a program prescription. The route
+  // rejects a supplied prescription that failed parsing before saving or rotating.
   nextStep: NextStepSchema.nullish().catch(undefined),
 }).merge(SetPlanSchema);
 
@@ -974,6 +974,11 @@ const PUBLIC_USER_SELECT = {
   router.post('/sessions/:id/sets', async (req, res, next) => {
     try {
       const parsed = LogSetSchema.parse(req.body);
+      if (req.body.nextStep?.programLoadPct != null && !parsed.nextStep) {
+        // Never substitute the outgoing lifter's load for an invalid program step.
+        res.status(400).json({ error: 'Invalid next program step' });
+        return;
+      }
       const session = await prisma.workoutSession.findFirst({
         where: { id: req.params.id, ...LIVE_SESSION },
       });

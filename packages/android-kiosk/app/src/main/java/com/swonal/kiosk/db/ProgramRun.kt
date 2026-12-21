@@ -268,6 +268,10 @@ internal fun sessionProgramIndex(
 ): Int {
     val clocks = encoded?.let { SwonalJson.decodeFromString<Map<String, Long>?>(it) }
     if (clocks != null) return plans.indexOfFirst { it.id in clocks }
+    // A separate pause can leave rollback history overlapping a resumed run.
+    // As on the server, use that history only outside resolved activations.
+    val active = runs.indexOfFirst { it.activeAt(started) }
+    if (active >= 0) return active
     var first = Long.MAX_VALUE
     var owner = -1
     for ((i, run) in runs.withIndex()) {
@@ -278,7 +282,7 @@ internal fun sessionProgramIndex(
             }
         }
     }
-    return if (owner >= 0) owner else runs.indexOfFirst { it.activeAt(started) }
+    return owner
 }
 
 // Only offer a resume for an unfinished, non-partner session with an intact prefix

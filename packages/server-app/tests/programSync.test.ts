@@ -202,7 +202,12 @@ it('uses the recorded run for delayed sessions and keeps explicit standalone ses
   expect(current.find(p => p.id === second)?.completed).toBe(0);
 });
 
-it.each([null, -1000, 120000])('honors the legacy resume boundary with outgoing revision offset %s', async offset => {
+it.each([
+  { offset: null, pause: false },
+  { offset: -1000, pause: false },
+  { offset: 120000, pause: false },
+  { offset: 120000, pause: true },
+])('honors the legacy resume boundary (offset $offset, separate pause $pause)', async ({ offset, pause }) => {
   const previous = offset !== null;
   const { id: userId } = await prisma.user.create({ data: { name: 'Legacy' } });
   const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
@@ -214,6 +219,7 @@ it.each([null, -1000, 120000])('honors the legacy resume boundary with outgoing 
   const next = { id: second, userId, name: 'New', weeks: [[b]], createdAtMs: time - 3000,
     run: { root: second, since: time - 3000, revision, status: 'paused', windows: [[time - 3000, time - 2000]] } };
   await push({ templates: [a, b].map(id => ({ id, userId, name: id })), programs: previous ? [old, next] : [next] });
+  if (pause) await changeProgram({ userId, programId: first, action: 'pause' });
   await changeProgram({ userId, programId: second, action: 'resume' });
   const sessionId = randomUUID();
   const timestamp = new Date(time + 30000).toISOString();
@@ -234,9 +240,32 @@ it.each([null, -1000, 120000])('honors the legacy resume boundary with outgoing 
   await push(delayed);
   const resumed = (await listPrograms(userId)).find(p => p.id === second)!;
   expect(resumed.history.map(h => h.completedAtMs)).toEqual([revision + 1]);
-  if (previous) {
+  if (previous && !pause) {
     // Target kiosks only read ordinary windows, ignoring prior.
     const stored = await prisma.trainingProgram.findUniqueOrThrow({ where: { id: first } });
     expect(JSON.parse(stored.runJson!).windows).toEqual([[time - 1000, revision + 1]]);
+  }
+});
+
+it('backfills missing program clocks once on replay and retains them on pull and restore', async () => {
+  const other = await prisma.user.create({ data: { name: 'Other lifter' } });
+  const startedAt = new Date().toISOString();
+  const active = { [randomUUID()]: Date.now() };
+  const sessions = [randomUUID(), randomUUID()].map(id => ({ id, userId, startedAt }));
+  expect((await push({ sessions })).programClocksSync).toBe(true);
+  await prisma.workoutSession.update({ where: { id: sessions[0].id }, data: { programClocks: null } });
+  await push({ sessions: sessions.map(row => ({ ...row, userId: other.id, programClocks: active })) });
+  const updates = sessions.map((row, i) => ({ ...row, programClocks: i === 0 ? {} : active }));
+  await push({ sessions: updates });
+  await push({ sessions: updates });
+  await push({ sessions: sessions.map(row => ({ ...row, programClocks: { [randomUUID()]: 1 } })) });
+  const { port } = server.address() as AddressInfo;
+  for (const path of ['pull', 'restore-bundle']) {
+    const result = await fetch(`http://127.0.0.1:${port}/${path}`);
+    expect(result.status).toBe(200);
+    const body = await result.json();
+    for (const row of updates) {
+      expect(body.sessions.find((s: { id: string }) => s.id === row.id)?.programClocks).toEqual(row.programClocks);
+    }
   }
 });
