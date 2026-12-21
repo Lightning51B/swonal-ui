@@ -1,4 +1,4 @@
-import { startOwnerMatches } from '../utils/workoutStart';
+import { invalidateWorkoutData, startOwnerMatches, unchangedWorkout, workoutRevision } from '../utils/workoutStart';
 import { useProgramInterval } from './useProgramInterval';
 import { requiresProgramTargets } from '../../../routineCompatibility';
 import { programWeight } from '../../../programModes';
@@ -631,7 +631,6 @@ export function useSwonalState() {
   // Bumped by each lifter switch, so a switch whose records are still loading doesn't load its lifter's
   // weight after a newer switch to another lifter.
   const switchUserSeqRef = useRef(0);
-  const templateChangeSeqRef = useRef(0);
 
   // Music state
   const [musicProviders, setMusicProviders] = useState<MusicProviderMeta[]>([]);
@@ -1892,7 +1891,7 @@ export function useSwonalState() {
             msg.type === 'templates_updated' ||
             msg.type === 'exercises_updated'
           ) {
-            if (msg.type === 'templates_updated' || msg.type === 'exercises_updated') templateChangeSeqRef.current++;
+            if (msg.type === 'templates_updated' || msg.type === 'exercises_updated') invalidateWorkoutData();
             void refreshBootstrapRef.current();
           } else if (msg.type === 'music_updated') {
             if (activeUserIdRef.current) {
@@ -2264,7 +2263,7 @@ export function useSwonalState() {
       // a voice change) is newer, and the start then leaves it alone; a set log already waiting doesn't advance.
       const seq = ++workoutStartSeqRef.current;
       const switchSeq = switchUserSeqRef.current;
-      const templateSeq = templateChangeSeqRef.current;
+      const templateSeq = workoutRevision();
       // Lifter changes counted before the start is out: another lifter chosen while it is (not the one it starts for,
       // which the server makes active) means its first step's weight is never loaded or owed for them.
       const lifterSeq = lifterChangeSeqRef.current;
@@ -2279,7 +2278,7 @@ export function useSwonalState() {
       setBusy('start');
       startsInFlightRef.current += 1;
       let resp: Response | null = null;
-      // Read before the buttons come back: nothing between here and the routine change below awaits.
+      let verifiedRevision = templateSeq;
       let body: unknown = null;
       try {
         resp = await fetch('/api/sessions', {
@@ -2290,6 +2289,12 @@ export function useSwonalState() {
         body = await resp.json().catch(() => null);
       } catch {
         resp = null;
+      }
+      try {
+        if (templateSeq !== workoutRevision() && seq === workoutStartSeqRef.current) {
+          const checkRevision = workoutRevision();
+          if (await unchangedWorkout(targetUserId, template, exercises)) verifiedRevision = checkRevision;
+        }
       } finally {
         startsInFlightRef.current -= 1;
         setBusy(null);
@@ -2297,7 +2302,7 @@ export function useSwonalState() {
       const ownerMatches = startOwnerMatches(targetUserId, chosenLifterRef.current,
         lifterChangeSeqRef.current - lifterSeq, switchUserSeqRef.current !== switchSeq);
       if ((!resp || !resp.ok) && (seq !== workoutStartSeqRef.current || !ownerMatches ||
-          templateSeq !== templateChangeSeqRef.current)) return 'superseded';
+          verifiedRevision !== workoutRevision())) return 'superseded';
       if (!resp) {
         // No answer: the server may have started it anyway, and its session_state then brings the workout in.
         showMotorNotice(START_UNREACHABLE);
@@ -2317,7 +2322,7 @@ export function useSwonalState() {
       // The lifter moved on while it was out: the server started it (its session_state brings the session in), but
       // this client keeps the newer pick and asks for no load.
       if (seq !== workoutStartSeqRef.current || !ownerMatches) return 'superseded';
-      if (templateSeq !== templateChangeSeqRef.current) {
+      if (verifiedRevision !== workoutRevision()) {
         showMotorNotice('Workout details changed during start. Check the trainer before lifting.');
         return 'superseded';
       }

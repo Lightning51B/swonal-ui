@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { closeLoadedLibrary, readCurrentTemplate, shouldQueueAfterStart, startOwnerMatches } from '../src/client/src/utils/workoutStart';
-import type { WorkoutTemplate } from '../src/client/src/types';
+import { invalidateWorkoutData, unchangedWorkout, closeLoadedLibrary, readCurrentTemplate, shouldQueueAfterStart, startOwnerMatches } from '../src/client/src/utils/workoutStart';
+import type { Exercise, WorkoutTemplate } from '../src/client/src/types';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -37,4 +37,24 @@ it('refuses same-ID load edits and returns only the current prescription on retr
   await expect(readCurrentTemplate('owner', 'routine', signal, template(60))).rejects.toThrow('changed');
   await expect(readCurrentTemplate('owner', 'routine', signal, template(10))).resolves.toEqual(template(10));
   await expect(readCurrentTemplate('other', 'routine', signal)).rejects.toThrow('changed');
+});
+
+it('rejects a delayed calendar read invalidated before its response', async () => {
+  vi.stubGlobal('fetch', async () => {
+    invalidateWorkoutData();
+    return Response.json([{ id: 'routine', userId: 'owner', blocks: [] }]);
+  });
+  await expect(readCurrentTemplate('owner', 'routine', new AbortController().signal)).rejects.toThrow('changed');
+});
+
+it('accepts unrelated edits but refuses a changed attachment during start', async () => {
+  const template = { id: 'routine', userId: 'owner', blocks: [{ items: [{ exerciseId: 'press' }] }] } as WorkoutTemplate;
+  const old = [{ id: 'press', accessory: 'BAR' }] as Exercise[];
+  let accessory = 'BAR';
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url === '/api/exercises'
+    ? [{ id: 'press', accessory, mediaUrl: '/updated' }] : [template, { id: 'other' }]));
+  invalidateWorkoutData();
+  expect(await unchangedWorkout('owner', template, old)).toBe(true);
+  accessory = 'HANDLES';
+  expect(await unchangedWorkout('owner', template, old)).toBe(false);
 });
