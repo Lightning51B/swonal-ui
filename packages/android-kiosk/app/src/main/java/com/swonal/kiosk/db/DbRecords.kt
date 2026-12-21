@@ -208,7 +208,8 @@ data class StoredSessionSyncRecord(
      * never changes an existing one's deletion mark (a missing field keeps the local value).
      */
     val revisionMs: Long? = null,
-    val heartRateSummaryJson: String? = null
+    val heartRateSummaryJson: String? = null,
+    val programClocks: Map<String, Long>? = null
 )
 
 @Serializable

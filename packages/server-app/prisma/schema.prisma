@@ -138,6 +138,7 @@ model WorkoutSession {
   startedAt            DateTime         @default(now())
   completedAt          DateTime?
   totalVolume          Float            @default(0.0)
+  programClocks        String?         // Active run revisions at session start (JSON)
   heartRateSummaryJson String?          // Optional JSON HeartRateSummary (avg/peak BPM, monitoredMs, 5-zone breakdown)
   updatedAt            DateTime         @default(now()) @updatedAt
   // History edits (PR 14b): when the workout was deleted (null = live), and the pushing kiosk's

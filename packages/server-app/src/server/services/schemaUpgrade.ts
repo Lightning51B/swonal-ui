@@ -255,6 +255,7 @@ export async function ensureTemplateColumns(
 /** WorkoutSession columns added after the first release (nullable). */
 const SESSION_COLUMNS: ReadonlyArray<readonly [name: string, sqlType: string]> = [
   ['heartRateSummaryJson', 'TEXT'],
+  ['programClocks', 'TEXT'],
 ];
 
 /**

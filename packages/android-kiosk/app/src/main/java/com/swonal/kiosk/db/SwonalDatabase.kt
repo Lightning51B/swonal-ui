@@ -313,6 +313,7 @@ class SwonalDatabase(
         // Existing installs: 1 = a prepared start not yet admitted (see createSession).
         ensureColumnUnlocked(c, "workout_sessions", "prepared", "INTEGER NOT NULL DEFAULT 0")
         ensureColumnUnlocked(c, "workout_sessions", "heart_rate_summary_json", "TEXT")
+        ensureColumnUnlocked(c, "workout_sessions", "program_clocks", "TEXT")
         c.execSQL(
             """
             CREATE TABLE IF NOT EXISTS set_logs (
@@ -1601,8 +1602,8 @@ class SwonalDatabase(
         val tplName = resolvedTemplateId.second
         c.prepare(
             """
-            INSERT INTO workout_sessions(id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, dirty_sync, prepared)
-            VALUES (?, ?, ?, ?, NULL, 0.0, ?, ?, ?)
+            INSERT INTO workout_sessions(id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, dirty_sync, prepared, program_clocks)
+            VALUES (?, ?, ?, ?, NULL, 0.0, ?, ?, ?, ?)
             """.trimIndent()
         ).useStmt { s ->
             s.bindText(1, id)
@@ -1612,6 +1613,7 @@ class SwonalDatabase(
             s.bindLong(5, nowMs)
             s.bindLong(6, if (dirty) 1L else 0L)
             s.bindLong(7, if (dirty) 0L else 1L)
+            bindNullableText(s, 8, if (effectiveTemplateId == null) null else programClock(c))
             s.step()
         }
         WorkoutSession(

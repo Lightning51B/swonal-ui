@@ -213,6 +213,7 @@ const SyncSessionSchema = z.object({
   totalVolume: z.number().default(0),
   updatedAtMs: z.number().nonnegative().default(0),
   ...historyEditFields,
+  programClocks: z.record(z.string().uuid(), z.number().int().positive().max(8640000000000000)).nullish(),
   heartRateSummaryJson: z.string().max(4096).nullable().optional(),
 });
 
@@ -655,6 +656,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
                 totalVolume: s.totalVolume,
                 deletedAtMs: editAware ? (s.deletedAtMs ?? null) : null,
                 revisionMs: editAware ? s.revisionMs : null,
+                programClocks: JSON.stringify(s.programClocks ?? null),
                 heartRateSummaryJson: s.heartRateSummaryJson ?? null,
               },
             });
@@ -1086,6 +1088,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         updatedAtMs: Math.max(s.updatedAt.getTime(), (s.completedAt ?? s.startedAt).getTime()),
         deletedAtMs: s.deletedAtMs == null ? null : wireMs(s.deletedAtMs),
         revisionMs: wireMs(sessionRevisionMs(s)),
+        programClocks: JSON.parse(s.programClocks ?? "null"),
         heartRateSummaryJson: s.heartRateSummaryJson ?? null,
       })),
       setLogs: setLogs.map((l) => ({

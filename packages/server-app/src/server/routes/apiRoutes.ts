@@ -6,7 +6,7 @@ import { importCatalog, programWorkouts } from '../services/programImport';
 import { enrollLibraryProgram, standaloneWorkout } from '../services/libraryEnrollment';
 import { editSchema, programShelf } from '../services/programShelf';
 import { readProgramLibrary } from '../services/programLibrary';
-import { changeProgram, createProgram, InvalidProgram, listPrograms, programInput } from '../services/programs';
+import { changeProgram, createProgram, InvalidProgram, listPrograms, programInput, programClock } from '../services/programs';
 import { SYNC_PROTOCOL_VERSION } from './syncRoutes';
 import fs from 'fs';
 import os from 'os';
@@ -936,6 +936,7 @@ const PUBLIC_USER_SELECT = {
       res.json(
         sessions.map((s) => ({
           ...s,
+          programClocks: undefined,
           heartRateSummary: parseHeartRateSummaryJson(s.heartRateSummaryJson),
         }))
       );
@@ -953,8 +954,9 @@ const PUBLIC_USER_SELECT = {
           const template = await tx.workoutTemplate.findUnique({ where: { id: parsed.templateId } });
           if (template && requiresProgramTargetsJson(template.blocksJson)) return null;
         }
+        const programClocks = parsed.templateId ? await programClock(tx) : null;
         return tx.workoutSession.create({
-          data: { userId: parsed.userId, templateId: parsed.templateId ?? null },
+          data: { userId: parsed.userId, templateId: parsed.templateId ?? null, programClocks },
         });
       });
       if (!session) {
@@ -963,7 +965,7 @@ const PUBLIC_USER_SELECT = {
       }
       sessionCoordinator.setActiveUser(parsed.userId);
       sessionCoordinator.setActiveSession(session.id);
-      res.status(201).json(session);
+      res.status(201).json({ ...session, programClocks: undefined });
     } catch (err) {
       next(err);
     }

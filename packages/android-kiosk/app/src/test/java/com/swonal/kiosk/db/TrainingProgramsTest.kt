@@ -377,6 +377,40 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun latePeerHistorySurvivesResumeAndClosingTheWinnerDoesNotReactivateAnOlderPeer() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val exercise = db.createExercise("Press", "Chest")
+            val template = db.createTemplate(user.id, "Slot", null, emptyList())
+            val at = System.currentTimeMillis()
+            val id = java.util.UUID.randomUUID().toString()
+            val plan = TrainingProgram(user.id, "History", listOf(listOf(template.id, template.id)),
+                id = id, createdAtMs = at - 1000, run = ProgramRun(id, at + 60000, since = at - 1000))
+            db.applyPulledSync(SyncPullResponse(programs = listOf(plan)))
+            db.changeProgram(ProgramChange(user.id, id, "pause"))
+            val started = com.swonal.kiosk.util.IsoTime.formatUtc(at + 10000)
+            val session = StoredSessionSyncRecord("late", user.id, template.id, started, started,
+                updatedAtMs = at + 10000, programClocks = mapOf(id to plan.state.revision))
+            val log = StoredSetLogSyncRecord("log", session.id, exercise.id, timestamp = started, updatedAtMs = at + 10000)
+            db.applyPulledSync(SyncPullResponse(sessions = listOf(session)))
+            repeat(2) { db.applyPulledSync(SyncPullResponse(sessions = listOf(session), setLogs = listOf(log))) }
+            assertEquals(1, db.listPrograms(user.id).single().completed)
+            val saved = db.exportRestoreBundle().sessions.single()
+            assertEquals(session.programClocks, saved.programClocks)
+            val paused = plan.copy(run = plan.state.copy(revision = at + 70000, status = "paused",
+                windows = listOf(listOf(at - 1000, at + 60000))))
+            db.applyPulledSync(SyncPullResponse(programs = listOf(paused)))
+            assertEquals(1, db.changeProgram(ProgramChange(user.id, id, "resume")).completed)
+            val winner = java.util.UUID.randomUUID().toString()
+            val future = plan.copy(id = winner, createdAtMs = at + 90000, run = ProgramRun(winner, at + 90000))
+            db.applyPulledSync(SyncPullResponse(programs = listOf(future)))
+            db.changeProgram(ProgramChange(user.id, winner, "leave"))
+            assertTrue(db.listPrograms(user.id).none { it.state.status == "active" })
+        } finally { db.close() }
+    }
+
+    @Test
     fun selectedDaysAndOneOffMove() {
         val plan=TrainingProgram("u","Plan", listOf(listOf("a","b","c")),createdAtMs=4*DAY_MS,
             run=ProgramRun("p",4*DAY_MS,weekdays=listOf(1,3,5),moves=mapOf(1 to 9L)))

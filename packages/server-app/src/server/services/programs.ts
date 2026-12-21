@@ -106,6 +106,26 @@ export async function createProgram(input: z.infer<typeof programInput>) {
   return (await listPrograms(record.userId)).find((p) => p.id === record.id)!;
 }
 
+export async function programClock(db: Prisma.TransactionClient) {
+  // Work In participants are only known when their sets arrive.
+  const rows = await db.trainingProgram.findMany({ select: { id: true, userId: true, createdAt: true, runJson: true } });
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    if (!groups.has(row.userId)) groups.set(row.userId, []);
+    groups.get(row.userId)!.push(row);
+  }
+  const clocks: Record<string, number> = {};
+  for (const group of groups.values()) {
+    const runs = resolveRunWindows(group.map(row => ({
+      id: row.id, createdAtMs: row.createdAt.getTime(), run: unpackRun(row),
+    })));
+    runs.forEach((run, i) => {
+      if (run.status === 'active') clocks[group[i].id] = run.revision;
+    });
+  }
+  return JSON.stringify(clocks);
+}
+
 export async function listPrograms(userId: string, db: Prisma.TransactionClient = prisma) {
   const rows = await db.trainingProgram.findMany({
     include: withDays,
@@ -122,6 +142,7 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
   for (const run of runs) {
     earliest = Math.min(earliest, run.since);
     for (const [start] of run.windows) earliest = Math.min(earliest, start);
+    for (const [start] of run.prior) earliest = Math.min(earliest, start);
   }
   const sessions = await db.workoutSession.findMany({
     where: {
@@ -136,6 +157,7 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
       userId: true,
       templateId: true,
       startedAt: true,
+      programClocks: true,
       completedAt: true,
       setLogs: {
         where: logged,
@@ -143,6 +165,25 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
         select: { volumeLb: true, weightLb: true, exercise: { select: { name: true, accessory: true } } },
       },
     },
+  });
+  // Resolve once per session. The first close the sender had not seen owns
+  // delayed history, even if the same template was subsequently repeated.
+  const owners = sessions.map(session => {
+    const started = session.startedAt.getTime();
+    const clocks: Record<string, number> | null = JSON.parse(session.programClocks ?? 'null');
+    let owner = -1;
+    let first = Infinity;
+    if (session.programClocks != null) runs.forEach((run, i) => {
+      const clock = clocks === null ? 0 : clocks[rows[i].id];
+      if (clock === undefined) return;
+      for (const [start, end, closed] of run.prior) {
+        if (clock < closed && started >= start && started < end && closed < first) {
+          first = closed;
+          owner = i;
+        }
+      }
+    });
+    return owner;
   });
   return rows.map((row, i) => {
     const plan = unpackProgram(row);
@@ -171,7 +212,7 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
       }
     };
     consumeSkips();
-    for (const session of sessions) {
+    for (const [n, session] of sessions.entries()) {
       const slot = history.length;
       const expected =
         session.userId === userId
@@ -179,7 +220,7 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
           : slot < days.length && run.libraryId && !run.overrides[slot]
             ? stableId(stableId('swonal:program:' + session.userId + ':' + run.libraryId) + ':' + (slot + 1))
             : undefined;
-      if (activeAt(run, session.startedAt.getTime()) && session.templateId === expected) {
+      if ((owners[n] < 0 ? activeAt(run, session.startedAt.getTime()) : owners[n] === i) && session.templateId === expected) {
         const loads: Record<string, number> = Object.create(null);
         for (const s of session.setLogs)
           if (s.exercise.accessory !== 'BODYWEIGHT')
@@ -205,7 +246,7 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
   });
 }
 
-function unpackRun(row: TrainingProgram) {
+function unpackRun(row: Pick<TrainingProgram, 'id' | 'createdAt' | 'runJson'>) {
   return row.runJson ? runSchema.parse(JSON.parse(row.runJson)) : newRun(row.id, row.createdAt.getTime());
 }
 // Keep previously accepted runs readable. Check new records and each transition
@@ -247,18 +288,28 @@ async function transition(tx: Prisma.TransactionClient, userId: string, id: stri
     select: { startedAt: true },
   });
   const starts = [...new Set(sessions.map(s => s.startedAt.getTime()))];
+  // Closing the effective winner must settle all superseded raw activations.
+  const settle = status === 'active' || plans.some((plan, i) => plan.id === id && effective[i].status === 'active');
   let revision = Math.max(at, initial.revision);
   for (const plan of plans) {
-    if (status === 'active' || plan.id === id) revision = transitionTime(plan.run, revision);
+    if (plan.id === id || status === 'active' || (settle && plan.run.status === 'active')) revision = transitionTime(plan.run, revision);
   }
   let target = initial;
   // A session recorded while paused must not become a completion on resume.
   const reserved = starts.map(start => [start, start + 1]);
   for (const [i, plan] of plans.entries()) {
     const run = plan.run;
-    if (run.status === 'active' && (status === 'active' || plan.id === id)) {
+    const overlaps = status === 'active' && run.windows.some(([start, end]) => start < at && at < end);
+    if ((run.status === 'active' && (settle || plan.id === id)) || overlaps) {
       const windows = closeRun(effective[i], at, starts);
-      const closed: Run = { ...run, windows, status: 'paused', revision };
+      const prior = [...run.prior];
+      const current = effective[i];
+      for (const [start, end] of current.windows) {
+        if (end > at) prior.push([Math.max(start, at), end, revision]);
+      }
+      if (current.status === 'active' && run.revision >= at)
+        prior.push([Math.max(run.since, at), run.revision + 1, revision]);
+      const closed: Run = { ...run, windows, prior, status: run.status === 'active' ? 'paused' : run.status, revision };
       if (plan.id === id) target = closed;
       else await saveRun(tx, plan.id, closed);
       for (const window of windows) reserved.push(window);

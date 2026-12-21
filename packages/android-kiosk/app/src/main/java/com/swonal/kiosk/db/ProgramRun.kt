@@ -15,7 +15,8 @@ data class ProgramRun(
     val skips: Map<Int, Long> = emptyMap(), val overrides: Map<Int, String> = emptyMap(),
     val extras: Map<Int, Long> = emptyMap(), val extraTemplates: Map<Int, String> = emptyMap(),
     val libraryId: String? = null,
-    val favorite: Boolean = false, val remind: Boolean = false
+    val favorite: Boolean = false, val remind: Boolean = false,
+    val prior: List<List<Long>> = emptyList()
 ) {
     fun activeAt(ms: Long) = (status == "active" && ms >= since) || windows.any { ms >= it[0] && ms < it[1] }
     fun nextRevision(now: Long): Long {
@@ -33,6 +34,7 @@ data class ProgramRun(
     fun validate() {
         require(status in listOf("active","paused","left") && revision in 1L until 8640000000000000L && since in 1L..revision)
         require(windows.all { it.size == 2 && it.first() <= it.last() })
+        require(prior.all { it.size == 3 && it[0] > 0 && it[0] < it[1] && it[1] <= 8640000000000000L && it[2] in 1..revision })
         require(weekdays.size <= 7 && weekdays.all { it in 0..6 })
         require((moves.keys + skips.keys + overrides.keys + extras.keys).all { it in 0..363 })
         require(extras.keys == extraTemplates.keys && (moves.values + extras.values).all { it in 0L..365000L })
@@ -88,7 +90,17 @@ internal fun saveRun(c: SQLiteConnection, plan: TrainingProgram, run: ProgramRun
     }
 }
 
-// Match the server's participant attribution, including Work In and unfinished sessions.
+// Capture before the first set, when Work In participants are not yet known.
+internal fun programClock(c: SQLiteConnection): String {
+    val clocks = mutableMapOf<String, Long>()
+    for (plans in readPrograms(c).groupBy { it.userId }.values) {
+        resolveRunWindows(plans).forEachIndexed { i, run ->
+            if (run.status == "active") clocks[plans[i].id] = run.revision
+        }
+    }
+    return SwonalJson.encodeToString(clocks)
+}
+
 private fun sessionStarts(c: SQLiteConnection, userId: String, at: Long): Set<Long> {
     val starts = mutableSetOf<Long>()
     c.prepare("""
@@ -112,17 +124,28 @@ internal fun transitionProgram(c: SQLiteConnection, original: TrainingProgram, a
     val plans = readPrograms(c, original.userId)
     val effective = resolveRunWindows(plans)
     val starts = sessionStarts(c, original.userId, at)
+    val settle = status == "active" || plans.indices.any { plans[it].id == original.id && effective[it].status == "active" }
     var target = original.state
     var revision = maxOf(at, target.revision)
     for (plan in plans) {
-        if (status == "active" || plan.id == original.id) revision = plan.state.nextRevision(revision)
+        if (status == "active" || plan.id == original.id || (settle && plan.state.status == "active"))
+            revision = plan.state.nextRevision(revision)
     }
     // An already recorded standalone session must remain outside the next run.
     val reserved = starts.map { listOf(it, it + 1) }.toMutableList()
     for ((i, plan) in plans.withIndex()) {
         val run = plan.state
-        if (run.status == "active" && (status == "active" || plan.id == original.id)) {
-            val closed = run.copy(status = "paused", revision = revision, windows = effective[i].closedWindows(at, starts))
+        val overlaps = status == "active" && run.windows.any { it[0] < at && at < it[1] }
+        if ((run.status == "active" && (settle || plan.id == original.id)) || overlaps) {
+            val current = effective[i]
+            val prior = run.prior.toMutableList()
+            for ((start, end) in current.windows) {
+                if (end > at) prior.add(listOf(maxOf(start, at), end, revision))
+            }
+            if (current.status == "active" && run.revision >= at)
+                prior.add(listOf(maxOf(run.since, at), run.revision + 1, revision))
+            val closed = run.copy(prior = prior, status = if (run.status == "active") "paused" else run.status,
+                revision = revision, windows = effective[i].closedWindows(at, starts))
             if (plan.id == original.id) target = closed else saveRun(c, plan, closed, true)
             reserved.addAll(closed.windows)
         } else reserved.addAll(run.windows)

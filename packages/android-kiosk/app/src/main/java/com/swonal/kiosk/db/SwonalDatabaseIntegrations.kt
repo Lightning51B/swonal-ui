@@ -475,7 +475,7 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
     val sessions = mutableListOf<StoredSessionSyncRecord>()
     val includeSessions = if (includeLogParents) " OR id IN (SELECT session_id FROM set_logs WHERE dirty_sync=1)" else ""
     c.prepare(
-        "SELECT id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, deleted_at_ms, heart_rate_summary_json FROM workout_sessions WHERE dirty_sync = 1$includeSessions"
+        "SELECT id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, deleted_at_ms, heart_rate_summary_json, program_clocks FROM workout_sessions WHERE dirty_sync = 1$includeSessions"
     ).useStmt { s ->
         while (s.step()) {
             sessions += StoredSessionSyncRecord(
@@ -483,7 +483,7 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
                 startedAt = s.getText(3), completedAt = getNullableText(s, 4),
                 totalVolume = s.getDouble(5), updatedAtMs = s.getLong(6),
                 deletedAtMs = getNullableLong(s, 7), revisionMs = s.getLong(6),
-                heartRateSummaryJson = getNullableText(s, 8)
+                heartRateSummaryJson = getNullableText(s, 8), programClocks = getNullableText(s, 9)?.let { SwonalJson.decodeFromString<Map<String, Long>?>(it) }
             )
         }
     }
@@ -1149,8 +1149,8 @@ suspend fun SwonalDatabase.applyPulledSync(
         val before = if (sess.revisionMs != null) HistoryEditSync.sessionStateUnlocked(c, sess.id) else null
         c.prepare(
             """
-            INSERT INTO workout_sessions(id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, dirty_sync, deleted_at_ms, heart_rate_summary_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+            INSERT INTO workout_sessions(id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, dirty_sync, deleted_at_ms, heart_rate_summary_json, program_clocks)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 template_id = CASE WHEN workout_sessions.user_id = excluded.user_id AND EXISTS (
                     SELECT 1 FROM workout_templates WHERE id = excluded.template_id
@@ -1166,6 +1166,7 @@ suspend fun SwonalDatabase.applyPulledSync(
             s.bindDouble(6, sess.totalVolume); s.bindLong(7, HistoryEditSync.storedRevision(sess.revisionMs, sess.updatedAtMs))
             bindNullableLong(s, 8, if (sess.revisionMs != null && !sess.deletedAtMs.isOmittedMark()) sess.deletedAtMs else null)
             bindNullableText(s, 9, sess.heartRateSummaryJson)
+            s.bindText(10, SwonalJson.encodeToString(sess.programClocks))
             s.step()
         }
         HistoryEditSync.applyPulledSessionMarkUnlocked(c, sess, before, inProgressIds, historyChanges)
@@ -1362,13 +1363,13 @@ suspend fun SwonalDatabase.exportRestoreBundle(): RestoreBundleDto = withDb { c 
         }
     }
     val sessions = mutableListOf<StoredSessionSyncRecord>()
-    c.prepare("SELECT id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, deleted_at_ms, heart_rate_summary_json FROM workout_sessions WHERE prepared = 0").useStmt { s ->
+    c.prepare("SELECT id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, deleted_at_ms, heart_rate_summary_json, program_clocks FROM workout_sessions WHERE prepared = 0").useStmt { s ->
         while (s.step()) {
             sessions += StoredSessionSyncRecord(
                 id = s.getText(0), userId = s.getText(1), templateId = getNullableText(s, 2),
                 startedAt = s.getText(3), completedAt = getNullableText(s, 4), totalVolume = s.getDouble(5), updatedAtMs = s.getLong(6),
                 deletedAtMs = getNullableLong(s, 7), revisionMs = s.getLong(6),
-                heartRateSummaryJson = getNullableText(s, 8)
+                heartRateSummaryJson = getNullableText(s, 8), programClocks = getNullableText(s, 9)?.let { SwonalJson.decodeFromString<Map<String, Long>?>(it) }
             )
         }
     }

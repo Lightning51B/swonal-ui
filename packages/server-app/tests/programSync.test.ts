@@ -138,3 +138,29 @@ it('acknowledges identical run retries but retains conflicting equal revisions u
   expect(await stored()).toMatchObject(newer.run);
   expect(poke).toHaveBeenCalledTimes(1);
 });
+
+it.each(['pause', 'repeat'] as const)('credits late history after %s only on the originating run', async action => {
+  const { id: userId } = await prisma.user.create({ data: { name: 'Slow clock' } });
+  const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
+  const templateId = randomUUID();
+  const id = randomUUID();
+  const time = Date.now();
+  const revision = time + 60000;
+  const plan = { id, userId, name: 'Fast peer', weeks: [[templateId, templateId]], createdAtMs: time - 1000,
+    run: { root: id, since: time - 1000, revision } };
+  await push({ templates: [{ id: templateId, userId, name: 'Slot' }], programs: [plan] });
+  const local = await changeProgram({ userId, programId: id, action });
+  async function upload(start: number, programClocks?: Record<string, number>) {
+    const sessionId = randomUUID();
+    const startedAt = new Date(start).toISOString();
+    const session = { id: sessionId, userId, templateId, startedAt, completedAt: new Date(start + 100).toISOString(), programClocks };
+    const setLog = { id: randomUUID(), sessionId, exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 5, timestamp: startedAt };
+    await push({ sessions: [session] });
+    await push({ sessions: [session], setLogs: [setLog] });
+  }
+  await upload(time + 15000, action === 'repeat' ? { [id]: revision } : undefined);
+  await upload(time + 25000, action === 'repeat' ? { [local.id]: local.run.revision } : {});
+  const plans = await listPrograms(userId);
+  expect(plans.find(p => p.id === id)?.history.map(h => h.completedAtMs)).toEqual([time + 15100]);
+  if (action === 'repeat') expect(plans.find(p => p.id === local.id)?.completed).toBe(1);
+});

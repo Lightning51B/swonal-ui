@@ -206,3 +206,37 @@ it('rolls back a failed switch and resumes a lone future-dated program on local 
   });
   expect((await listPrograms(userId))[0].completed).toBe(1);
 });
+
+it.each(['pause', 'leave'] as const)('keeps the older peer superseded after %s of the future winner', async action => {
+  const { id: userId } = await prisma.user.create({ data: { name: 'Two peers' } });
+  const { id: slot } = await prisma.workoutTemplate.create({ data: { userId, name: 'Slot', blocksJson: '[]' } });
+  const ids = [randomUUID(), randomUUID()];
+  for (const [i, id] of ids.entries()) {
+    const at = Date.now() + (i ? 60_000 : -60_000);
+    await prisma.$transaction(tx => insertProgram(tx, {
+      userId, id, name: 'Peer', weeks: [[slot]], createdAtMs: at, run: newRun(id, at),
+    }, true));
+  }
+  await changeProgram({ userId, programId: ids[1], action });
+  expect((await listPrograms(userId)).filter(p => p.run.status === 'active')).toEqual([]);
+});
+
+it('retains an existing completion when resume falls inside a saved interval', async () => {
+  const { id: userId } = await prisma.user.create({ data: { name: 'Resume' } });
+  const { id: templateId } = await prisma.workoutTemplate.create({ data: { userId, name: 'Slot', blocksJson: '[]' } });
+  const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
+  const id = randomUUID();
+  const at = Date.now();
+  await prisma.$transaction(tx => insertProgram(tx, {
+    userId, id, name: 'Peer', weeks: [[templateId, templateId]], createdAtMs: at - 1000,
+    run: { ...newRun(id, at - 1000), status: 'paused', revision: at + 50000, windows: [[at - 1000, at + 50000]] },
+  }, true));
+  await prisma.workoutSession.create({ data: {
+    userId, templateId, startedAt: new Date(at + 10000), completedAt: new Date(at + 20000),
+    setLogs: { create: [{ exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 10, volumeLb: 200 }] },
+  } });
+  expect((await listPrograms(userId))[0].completed).toBe(1);
+  for (const action of ['resume', 'pause', 'resume']) {
+    expect((await changeProgram({ userId, programId: id, action })).completed).toBe(1);
+  }
+});
