@@ -3,14 +3,13 @@ import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
 import { ZipFile } from 'yazl';
 import { z } from 'zod';
 import rules from '../../../../catalog/program-import.json';
 import { isRequestAuthenticated } from './authService';
-import { guardCatalogRead, programLibraryPath } from './programLibrary';
+import { guardCatalogRead, openCatalog, programLibraryPath } from './programLibrary';
 import { MAX_BYTES, MAX_ANIMATIONS, MAX_CLIP, animationKey, mediaDirectory, importCatalog } from './programImport';
 
 const idsSchema = z.array(z.string().min(1).max(128).refine((id) => !id.includes('\0'))).max(5000);
@@ -19,7 +18,7 @@ export function programIds(): string[] {
   const path = programLibraryPath();
   const check = guardCatalogRead(path);
   if (!existsSync(path)) return [];
-  const db = new DatabaseSync(path, { readOnly: true });
+  const db = openCatalog(path, { readOnly: true });
   try {
     db.exec('PRAGMA trusted_schema=OFF');
     if (db.prepare('PRAGMA user_version').get()?.user_version !== 3) throw new Error('Incompatible catalog');
@@ -51,7 +50,7 @@ export async function receiveCatalog(req: Request, res: Response) {
 
 // Create a fresh database so only requested programs and their referenced rows leave the server.
 function buildSubset(path: string, ids: string[]) {
-  const db = new DatabaseSync(path);
+  const db = openCatalog(path);
   try {
     db.exec('PRAGMA trusted_schema=OFF');
     for (const sql of rules.schema) db.exec(sql);

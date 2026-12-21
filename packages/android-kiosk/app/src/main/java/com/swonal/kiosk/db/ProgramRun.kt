@@ -18,10 +18,16 @@ data class ProgramRun(
     val favorite: Boolean = false, val remind: Boolean = false
 ) {
     fun activeAt(ms: Long) = (status == "active" && ms >= since) || windows.any { ms >= it[0] && ms < it[1] }
+    fun nextRevision(now: Long): Long {
+        require(revision in 1L until 8639999999999999L)
+        return maxOf(now, since, revision + 1).also { require(it < 8640000000000000L) }
+    }
+    fun nextExtraIndex() = (0..363).firstOrNull { it !in extras && it !in extraTemplates }
+        ?: throw IllegalArgumentException("Program is full")
     fun close(now: Long, state: String) = copy(revision = now, status = state,
         windows = if (status == "active") windows + listOf(listOf(since, now)) else windows)
     fun validate() {
-        require(status in listOf("active","paused","left") && revision > 0 && since > 0)
+        require(status in listOf("active","paused","left") && revision in 1L until 8640000000000000L && since in 1L..revision)
         require(windows.all { it.size == 2 && it.first() <= it.last() })
         require(weekdays.size <= 7 && weekdays.all { it in 0..6 })
         require((moves.keys + skips.keys + overrides.keys + extras.keys).all { it in 0..363 })
@@ -82,7 +88,7 @@ internal fun pauseOthers(c: SQLiteConnection, userId: String, now: Long, except:
     for (plan in readPrograms(c,userId)) {
         val run = plan.state
         if (plan.id != except && run.status == "active")
-            saveRun(c,plan,run.close(maxOf(now,run.revision+1),"paused"),true)
+            saveRun(c,plan,run.close(run.nextRevision(now),"paused"),true)
     }
 }
 
@@ -97,7 +103,7 @@ suspend fun SwonalDatabase.changeProgram(q: ProgramChange, authorized: () -> Boo
     val original = readPrograms(c,q.userId).first { it.id == plan.id }
     var run = original.state
     require(q.revision == null || q.revision == run.revision) { "Refresh this program." }
-    val now = maxOf(System.currentTimeMillis(),run.revision+1)
+    val now = run.nextRevision(System.currentTimeMillis())
     val days = plan.weeks.flatten()
     val at = q.index ?: plan.completed
     if (q.action == "repeat") {
@@ -135,7 +141,7 @@ suspend fun SwonalDatabase.changeProgram(q: ProgramChange, authorized: () -> Boo
                 }
                 "extra" -> {
                     val tpl = listTemplatesUnlocked(c,q.userId).first { it.id == q.templateId }
-                    val n = run.extras.size
+                    val n = run.nextExtraIndex()
                     val copyId = UUID.randomUUID().toString()
                     insertTemplateUnlocked(c,copyId,q.userId,tpl.name,tpl.description,tpl.blocksJson,
                         "[]",now,IsoTime.formatUtc(now),archived=true)

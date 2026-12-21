@@ -59,13 +59,14 @@ import {
 } from './resistanceModes';
 import { COMPOSITE_MODES } from '../modeCombos';
 
+const percentage = z.number().min(1).max(100).nullish();
 const setTarget = z.strictObject({
   reps: z.number().int().min(1).max(500).nullish(),
   seconds: z.number().int().min(1).max(3600).nullish(),
   mode: z.enum([...RESISTANCE_MODES, ...COMPOSITE_MODES]).nullish(),
   modifierPct: z.number().int().min(0).max(100).nullish(),
   restSeconds: z.number().int().min(0).max(600).nullish(),
-  programLoadPct: z.number().min(1).max(100).nullish(),
+  programLoadPct: percentage,
   sourceSet: z.string().max(160).nullish(),
   note: z.string().max(500).nullish(),
 });
@@ -78,7 +79,7 @@ export const WorkoutItemSchema = z.object({
   targetReps: z.number().int().min(1).max(500).describe(TARGET_REPS_DESCRIPTION),
   targetSeconds: z.number().int().min(1).max(3600).nullish(),
   sourceSet: z.string().max(160).nullish(),
-  programLoadPct: z.number().min(1).max(100).nullish(),
+  programLoadPct: percentage,
   mode: z.enum([...RESISTANCE_MODES, ...COMPOSITE_MODES]).default('standard').describe(MODE_FIELD_DESCRIPTION),
   modifierPct: z.number().int().min(0).max(100).default(0).describe(MODIFIER_PCT_DESCRIPTION),
   targetWeightLb: z.number().positive().describe(TARGET_WEIGHT_DESCRIPTION),
@@ -464,6 +465,18 @@ function withQueuedWorkoutLock<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+// Sync and shared routines do not necessarily pass through the REST editor.
+// Validate the load rule without normalizing or dropping stored prescription fields.
+const queuedLoads = z.array(z.object({
+  items: z.array(z.object({
+    autoWeight: z.unknown().optional(),
+    programLoadPct: percentage,
+    setTargets: z.array(z.object({ programLoadPct: percentage })).nullish(),
+  }).refine(item => item.autoWeight === true ||
+    (item.programLoadPct == null && !item.setTargets?.some(t => t.programLoadPct != null)),
+    'Program load percentages require AUTO weight.')),
+}));
+
 export async function queueWorkoutForSession(params: {
   userId: string;
   templateId: string;
@@ -477,6 +490,7 @@ export async function queueWorkoutForSession(params: {
     }
 
     const blocks = JSON.parse(template.blocksJson);
+    queuedLoads.parse(blocks);
     // The template may predate validation, or one of its exercises was deleted since it was saved.
     // Refuse before it reaches the Tonal rather than leave a step with no exercise mid-workout.
     await assertExercisesExist(
@@ -519,13 +533,14 @@ export async function queueWorkoutForSession(params: {
 
 export async function getPendingQueuedWorkout(): Promise<QueuedWorkoutPayload | null> {
   const inMem = sessionCoordinator.getState().queuedWorkout;
-  if (inMem) return inMem;
+  if (inMem) return queuedLoads.safeParse(inMem.blocks).success ? inMem : null;
   const row = await prisma.appSetting.findUnique({
     where: { key: 'pending_queued_workout' },
   });
   if (!row) return null;
   try {
-    return JSON.parse(row.value) as QueuedWorkoutPayload;
+    const queued = JSON.parse(row.value) as QueuedWorkoutPayload;
+    return queuedLoads.safeParse(queued.blocks).success ? queued : null;
   } catch {
     return null;
   }

@@ -57,6 +57,7 @@ export async function insertProgram(tx: Prisma.TransactionClient, record: Progra
   if (existing && JSON.stringify(unpackProgram(existing).weeks) !== JSON.stringify(plan.weeks))
     throw new InvalidProgram('Program schedule changed.');
   const run = plan.run ?? newRun(id, createdAtMs, plan.weekdays);
+  validateRun(run);
   const slots = plan.weeks.flat();
   if ([run.moves, run.skips, run.overrides].some((map) => Object.keys(map).some((i) => Number(i) >= slots.length)))
     throw new InvalidProgram('Unknown program slot.');
@@ -198,7 +199,21 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
 function unpackRun(row: TrainingProgram) {
   return row.runJson ? runSchema.parse(JSON.parse(row.runJson)) : newRun(row.id, row.createdAt.getTime());
 }
+// Keep previously accepted runs readable. Check new records and each transition
+// before persistence, inside the transaction that also changes related templates.
+function validateRun(run: Run) {
+  if (run.since > run.revision || run.revision >= 8640000000000000 || !runSchema.safeParse(run).success)
+    throw new InvalidProgram('Invalid program timeline.');
+}
+
+function transitionTime(run: Run, now: number) {
+  const next = Math.max(now, run.since, run.revision + 1);
+  if (next >= 8640000000000000) throw new InvalidProgram('Program revision limit reached.');
+  return next;
+}
+
 async function saveRun(tx: Prisma.TransactionClient, id: string, run: Run) {
+  validateRun(run);
   await tx.trainingProgram.update({
     where: { id },
     data: { runJson: JSON.stringify(run), receivedAt: new Date() },
@@ -208,7 +223,7 @@ async function pauseOthers(tx: Prisma.TransactionClient, userId: string, now: nu
   for (const row of await tx.trainingProgram.findMany({ where: { userId } })) {
     const run = unpackRun(row);
     if (row.id !== except && run.status === 'active') {
-      closeRun(run, Math.max(now, run.revision + 1), 'paused');
+      closeRun(run, transitionTime(run, now), 'paused');
       await saveRun(tx, row.id, run);
     }
   }
@@ -228,7 +243,7 @@ export async function changeProgram(input: unknown) {
     const run = unpackRun(row);
     if (run.revision !== (q.revision ?? plan.run.revision) || run.revision !== plan.run.revision)
       throw new InvalidProgram('Program changed. Refresh and try again.');
-    const now = Math.max(Date.now(), run.revision + 1);
+    const now = transitionTime(run, Date.now());
     if (action === 'repeat') {
       id = randomUUID();
       await insertProgram(tx, {
@@ -275,7 +290,8 @@ export async function changeProgram(input: unknown) {
           where: { id: q.templateId ?? '', userId: q.userId, deletedAt: null },
         });
         if (!template) throw new InvalidProgram('Unknown routine.');
-        const n = Object.keys(run.extras).length;
+        let n = 0;
+        while (n in run.extras || n in run.extraTemplates) n++;
         if (n >= 364) throw new InvalidProgram('Calendar full.');
         run.extras[n] = changeSchema.shape.day.unwrap().parse(q.day);
         // A separate identity prevents an extra workout from completing the next regular slot.

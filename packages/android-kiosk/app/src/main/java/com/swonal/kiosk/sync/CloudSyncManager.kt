@@ -278,7 +278,10 @@ class CloudSyncManager(
         programTargets: Boolean, warnings: MutableSet<String>, sendBatch: suspend (SyncPushRequest) -> SyncPushResponse
     ): SyncPushResponse {
         var bundle = dirtyBundle(programTargets)
-        if (bundle.fitsServer()) return sendBatch(bundle)
+        // If a parent is rejected, sending its session in the same POST would
+        // repeatedly notify peers of an unlinked session on every retry.
+        val pendingParents = bundle.templates.mapTo(mutableSetOf()) { it.id }
+        if (bundle.sessions.none { it.templateId in pendingParents } && bundle.fitsServer()) return sendBatch(bundle)
 
         // Parents must exist before templates. A server can canonicalize exercise IDs,
         // so read the rewritten references before sending dependent rows.
@@ -365,9 +368,7 @@ class CloudSyncManager(
         val dirty = db.collectSyncPushRequest("tonal-kiosk", includeLogParents = true)
         val protectedIds = if (programTargets) emptySet() else db.programTargetTemplateIds()
         return dirty.copy(
-            templates = dirty.templates.filterNot { it.id in protectedIds }.map {
-                if (it.deletedAtMs == null) it else it.copy(blocksJson = "[]", description = null)
-            },
+            templates = dirty.templates.filterNot { it.id in protectedIds },
             programs = dirty.programs.filterNot { program ->
                 program.weeks.flatten().any { it in protectedIds } ||
                     program.run?.overrides?.values.orEmpty().any { it in protectedIds } ||

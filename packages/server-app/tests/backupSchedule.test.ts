@@ -5,6 +5,7 @@ import path from 'path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../src/server/db';
 import {
+  createRotatingSqliteBackup,
   newestBackupAgeMs,
   runBackupIfDue,
   startScheduledBackupLoop,
@@ -114,6 +115,25 @@ describe('Scheduled backups survive restarts', () => {
       expect(fs.statSync(primary!).size).toBeGreaterThan(0);
       expect(newestBackupAgeMs(dir)).not.toBeNull();
       expect(fs.readdirSync(dir).filter(f => f.startsWith('swonal-backup-'))).toHaveLength(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('protects the latest complete pair across repeated primary-only rotations', async () => {
+    const source = path.join(dir, 'catalog.sqlite');
+    const db = new DatabaseSync(source);
+    db.exec('CREATE TABLE programs (id TEXT)');
+    db.close();
+    vi.stubEnv('SWONAL_PROGRAM_LIBRARY_DB', source);
+    try {
+      const paired = await createRotatingSqliteBackup(prisma, dir);
+      fs.utimesSync(paired, 1, 1);
+      fs.writeFileSync(source, 'broken');
+      for (let i = 0; i < 8; i++) await createRotatingSqliteBackup(prisma, dir);
+      expect(fs.existsSync(paired)).toBe(true);
+      expect(fs.existsSync(paired.replace(/\.db$/, '.program-library.db'))).toBe(true);
+      expect(fs.readdirSync(dir).filter(f => f.endsWith('-primary-only.db'))).toHaveLength(7);
     } finally {
       vi.unstubAllEnvs();
     }

@@ -2,8 +2,7 @@ import fs from 'fs';
 import { randomUUID } from 'node:crypto';
 import path from 'path';
 import type { PrismaClient } from '@prisma/client';
-import { DatabaseSync } from 'node:sqlite';
-import { guardCatalogRead, programLibraryPath } from './programLibrary';
+import { guardCatalogRead, openCatalog, programLibraryPath } from './programLibrary';
 
 const BACKUP_PREFIX = 'swonal-backup-';
 const MAX_BACKUPS = 7;
@@ -15,7 +14,7 @@ export function snapshotProgramLibrary(destination: string): boolean {
   const source = programLibraryPath();
   const check = guardCatalogRead(source);
   if (!fs.existsSync(source)) return false;
-  const db = new DatabaseSync(source, { readOnly: true });
+  const db = openCatalog(source, { readOnly: true });
   try {
     db.exec('PRAGMA trusted_schema=OFF');
     db.prepare('VACUUM INTO ?').run(destination);
@@ -142,7 +141,13 @@ export async function createRotatingSqliteBackup(
     })
     .sort((a, b) => b.mtimeMs - a.mtimeMs);
 
+  // Keep the latest complete pair even through a prolonged catalog outage.
+  const latestPair = entries.find(entry => {
+    const catalog = fs.statSync(catalogSnapshotPath(entry.fullPath), { throwIfNoEntry: false });
+    return catalog?.isFile() && catalog.size > 0;
+  });
   for (const stale of entries.slice(MAX_BACKUPS)) {
+    if (stale === latestPair) continue;
     try {
       fs.unlinkSync(stale.fullPath);
       fs.rmSync(catalogSnapshotPath(stale.fullPath), { force: true });

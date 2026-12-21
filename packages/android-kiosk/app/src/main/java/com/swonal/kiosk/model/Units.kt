@@ -314,12 +314,12 @@ object Units {
             if (!native) return@itemValid true
             item.sets in 1..100 && item.targetReps in 1..500 &&
                 item.targetSeconds?.let { it in 1..3600 } != false &&
-                validProgramLoad(item.programLoadPct) &&
+                (item.programLoadPct == null || item.autoWeight) && validProgramLoad(item.programLoadPct) &&
                 (targets == null || (targets.size == item.sets && targets.all { target ->
                     target.reps?.let { it in 1..500 } != false &&
                         target.seconds?.let { it in 1..3600 } != false &&
                         target.restSeconds?.let { it >= 0 } != false &&
-                        validProgramLoad(target.programLoadPct)
+                        (target.programLoadPct == null || item.autoWeight) && validProgramLoad(target.programLoadPct)
                 }))
         }
     }

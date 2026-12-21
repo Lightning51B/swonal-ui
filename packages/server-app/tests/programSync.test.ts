@@ -1,3 +1,5 @@
+import { changeProgram } from '../src/server/services/programs';
+import { queueWorkoutForSession, getPendingQueuedWorkout } from '../src/server/mcp/mcpServer';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
@@ -53,7 +55,7 @@ it('isolates malformed runs, protects all routine owners and does not poke on mi
   const run = { root: id, since: 1, revision: 1, overrides: { 0: override.id },
     extras: { 363: 99 }, extraTemplates: { 363: extra.id } };
   const program = { id, userId, name: 'One slot', weeks: [[base.id]], createdAtMs: 1, run };
-  const invalid = [{ windows: [[2, 1]] }, { moves: { 1: 3 } }, { skips: { 1: 2 } },
+  const invalid = [{ since: 2 }, { revision: 8640000000000000 }, { windows: [[2, 1]] }, { moves: { 1: 3 } }, { skips: { 1: 2 } },
     { overrides: { 1: override.id } }, { extras: { 364: 1 }, extraTemplates: { 364: extra.id } }]
     .map(changes => ({ ...program, id: randomUUID(), run: { ...run, ...changes } }));
   const programs = [program, ...invalid];
@@ -69,4 +71,36 @@ it('isolates malformed runs, protects all routine owners and does not poke on mi
   expect((await push({ templates: transferred })).rejectedTemplates).toHaveLength(3);
   expect(await prisma.workoutTemplate.count({ where: { userId, id: { in: templates.map(t => t.id) } } })).toBe(3);
   expect(poke).toHaveBeenCalledTimes(1);
+});
+
+it('preserves sparse extra workouts on the next addition and can pause the result', async () => {
+  const id = randomUUID();
+  const templateId = randomUUID();
+  const now = Date.now() + 5000;
+  const run = { root: id, since: now, revision: now, extras: { 1: 22 }, extraTemplates: { 1: templateId } };
+  expect((await push({
+    templates: [{ userId, name: 'Slot', id: templateId }],
+    programs: [{ userId, id, name: 'Sparse', weeks: [[templateId]], createdAtMs: now, run }],
+  })).acceptedCounts.programs).toBe(1);
+  const updated = await changeProgram({ userId, programId: id, action: 'extra', templateId, day: 33 });
+  expect(updated.run.extras).toEqual({ 0: 33, 1: 22 });
+  expect(updated.run.extraTemplates[1]).toBe(templateId);
+  const paused = await changeProgram({ userId, programId: id, action: 'pause' });
+  expect(paused.run.windows).toEqual([[now, now + 2]]);
+});
+
+it('rejects fixed-weight percentages from sync before queueing or replaying them', async () => {
+  const exercise = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
+  const templateId = randomUUID();
+  const key = 'pending_queued_workout';
+  for (const target of [{ programLoadPct: 50 }, { setTargets: [{ programLoadPct: 50 }] }]) {
+    const blocks = [{ items: [{ exerciseId: exercise.id, sets: 1, targetWeightLb: 100, autoWeight: false, ...target }] }];
+    await push({ templates: [{ userId, id: templateId, name: 'Fixed', blocksJson: JSON.stringify(blocks),
+      updatedAtMs: Date.now() + 5000 }] });
+    await expect(queueWorkoutForSession({ userId, templateId })).rejects.toThrow('AUTO');
+    expect(await prisma.appSetting.findUnique({ where: { key } })).toBeNull();
+    await prisma.appSetting.create({ data: { key, value: JSON.stringify({ userId, templateId, blocks }) } });
+    expect(await getPendingQueuedWorkout()).toBeNull();
+    await prisma.appSetting.delete({ where: { key } });
+  }
 });

@@ -254,7 +254,23 @@ it('creates new movements once and rejects a mismatched V1 setup before publicat
     repair.exec("UPDATE movements SET accessory='Handles' WHERE id='curl'");
     repair.close();
     expect((await upload('unused', 1)).status).toBe(400);
+    const clipUrl = 'http://127.0.0.1:' + server.port + '/media/program-neutral-curl.mp4';
+    const transact = prisma.$transaction.bind(prisma);
+    let observed = 0;
+    const rollback = vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (run: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+      return transact(async tx => {
+        await run(tx);
+        observed = (await fetch(clipUrl)).status;
+        throw new Error('Forced rollback');
+      });
+    }) as typeof prisma.$transaction);
+    try {
+      expect((await upload('neutral-curl', 9)).status).toBe(400);
+      expect(observed).toBe(404);
+      expect((await fetch(clipUrl)).status).toBe(404);
+    } finally { rollback.mockRestore(); }
     expect((await (await upload('neutral-curl', 1)).json()).movementsAdded).toBeGreaterThanOrEqual(2);
+    expect((await fetch(clipUrl)).status).toBe(200);
     expect((await (await upload('neutral-curl', 2)).json()).movementsAdded).toBe(0);
     expect(readFileSync(join(dir, 'media/program-neutral-curl.mp4')).at(-1)).toBe(1);
     // A receiver can have the canonical URL from exercise sync before the clip arrives.
@@ -354,6 +370,9 @@ it('recovers actual process exits immediately before and after catalog commit', 
   for (const sql of rules.schema) fixture.exec(sql);
   fixture.exec(readFileSync('../catalog/program-import-test.sql', 'utf8'));
   fixture.close();
+  const clip = join(dir, 'clip.mp4');
+  const destination = join(dir, 'media/program-bench-press.mp4');
+  writeFileSync(clip, Buffer.alloc(64, 7));
   const script = `
     const { prisma } = require('./src/server/db.ts');
     const { mergeCatalog } = require('./src/server/services/programImport.ts');
@@ -367,20 +386,23 @@ it('recovers actual process exits immediately before and after catalog commit', 
       process.exit(73);
       return result;
     };
-    mergeCatalog(process.env.CRASH_SOURCE, process.env.CRASH_STAGED, () => true)
+    mergeCatalog(process.env.CRASH_SOURCE, process.env.CRASH_STAGED, () => true,
+      new Map([['bench-press', process.env.CRASH_CLIP]]))
       .catch(error => { console.error(error); process.exit(1); });
   `;
   try {
     for (const point of ['before', 'after']) {
       const child = spawnSync(process.execPath, ['--import', 'tsx', '-e', script], {
-        env: { ...process.env, CRASH_POINT: point, CRASH_SOURCE: source, CRASH_STAGED: join(dir, point + '.db') },
+        env: { ...process.env, CRASH_POINT: point, CRASH_CLIP: clip, CRASH_SOURCE: source, CRASH_STAGED: join(dir, point + '.db') },
         timeout: 20_000, encoding: 'utf8',
       });
       expect(child.status, child.stderr).toBe(73);
       expect(existsSync(target + '.publication.json')).toBe(true);
+      expect(existsSync(destination)).toBe(false);
       await recoverCatalogPublication();
       await recoverCatalogPublication();
       expect(existsSync(target)).toBe(point === 'after');
+      expect(existsSync(destination)).toBe(point === 'after');
       expect(existsSync(target + '.publication.json')).toBe(false);
     }
   } finally {

@@ -2,6 +2,13 @@ import { prisma } from '../db';
 import { existsSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 
+// Earlier Node 22 builds can still run core HTTP, MCP and primary database backups.
+// Resolve the optional SQLite binding only when opening a catalog.
+export function openCatalog(path: string, options?: import('node:sqlite').DatabaseSyncOptions) {
+  const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
+  return new DatabaseSync(path, options ?? {});
+}
+
 // Optional read-only catalog. No account information or sign-in on either workout engine.
 export function programLibraryPath() {
   // HTTP bundles live in dist/server, while stdio and the source module are one level deeper.
@@ -33,8 +40,7 @@ export async function readProgramLibrary(id?: string, workoutId?: string, moveme
   const path = programLibraryPath();
   const check = guardCatalogRead(path);
   if (!existsSync(path)) return [];
-  const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(path, { readOnly: true });
+  const db = openCatalog(path, { readOnly: true });
   try {
     db.exec('PRAGMA trusted_schema=OFF');
     if (db.prepare('PRAGMA user_version').get()?.user_version !== 3) return [];

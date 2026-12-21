@@ -132,6 +132,16 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun sparseExtrasAndFutureTimestampsCannotDestroyRunState() {
+        val run = ProgramRun("p", 10, extras = mapOf(1 to 22L), extraTemplates = mapOf(1 to "workout"))
+        assertEquals(0, run.nextExtraIndex())
+        val future = run.copy(since = 20)
+        assertTrue(runCatching { future.validate() }.isFailure)
+        future.close(future.nextRevision(11), "paused").validate()
+        assertTrue(runCatching { run.copy(revision = Long.MAX_VALUE).nextRevision(11) }.isFailure)
+    }
+
+    @Test
     fun invalidNativeSetTargetsCannotFallBackToLegacyResistance() = runBlocking {
         val db = SwonalDatabase(":memory:")
         try {
@@ -142,6 +152,11 @@ class TrainingProgramsTest {
             val blocks = listOf(com.swonal.kiosk.model.WorkoutBlock(items = listOf(item)))
             assertTrue(Units.flattenTemplateBlocks(blocks).isEmpty())
             assertTrue(runCatching { db.createTemplate(user.id, "Invalid", null, blocks) }.isFailure)
+            val fixed = item.copy(sets = 1, setTargets = null, autoWeight = false)
+            for (unsafe in listOf(fixed.copy(programLoadPct = 50.0),
+                fixed.copy(setTargets = listOf(com.swonal.kiosk.model.SetTarget(programLoadPct = 50.0))))) {
+                assertTrue(Units.flattenTemplateBlocks(listOf(blocks.single().copy(items = listOf(unsafe)))).isEmpty())
+            }
             val invalidLoad = item.copy(setTargets = listOf(com.swonal.kiosk.model.SetTarget(programLoadPct = 200.0),
                 com.swonal.kiosk.model.SetTarget(reps = 6)))
             assertTrue(Units.flattenTemplateBlocks(listOf(com.swonal.kiosk.model.WorkoutBlock(items = listOf(invalidLoad)))).isEmpty())

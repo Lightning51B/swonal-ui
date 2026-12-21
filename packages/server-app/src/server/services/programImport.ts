@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { constants, writeFileSync, readFileSync, statSync, mkdirSync, rmSync, copyFileSync, createWriteStream, existsSync, renameSync } from 'node:fs';
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
@@ -13,7 +13,7 @@ import type { Prisma } from '@prisma/client';
 import { isRequestAuthenticated } from './authService';
 import { stableId } from './programIds';
 import { type CatalogExercise, CATALOG_EXERCISES, reconcileExerciseCatalog } from './exerciseCatalog';
-import { catalogVersion, guardCatalogRead, programLibraryPath } from './programLibrary';
+import { catalogVersion, guardCatalogRead, openCatalog, programLibraryPath } from './programLibrary';
 
 export const MAX_ANIMATIONS = 256;
 export const MAX_CLIP = 4 * 1024 * 1024;
@@ -42,7 +42,7 @@ export function mediaDirectory() {
 export const MAX_BYTES = 128 * 1024 * 1024;
 
 function query(path: string, sql: string) {
-  const db = new DatabaseSync(path, { readOnly: true });
+  const db = openCatalog(path, { readOnly: true });
   try {
     db.exec('PRAGMA trusted_schema=OFF');
     if (db.prepare('PRAGMA user_version').get()?.user_version !== 3) return [];
@@ -136,7 +136,7 @@ function validate(db: DatabaseSync) {
 }
 
 export async function mergeCatalog(upload: string, staged: string, authorized: () => boolean, clips = new Map<string, string>()) {
-  const source = new DatabaseSync(upload, { readOnly: true });
+  const source = openCatalog(upload, { readOnly: true });
   try {
     validate(source);
     if (clips.size) {
@@ -149,7 +149,7 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
   const version = catalogVersion(path);
   const existing = !!version;
   if (existing) copyFileSync(path, staged);
-  const db = new DatabaseSync(staged);
+  const db = openCatalog(staged);
   let programs: number, workouts: number;
   try {
     db.exec('PRAGMA trusted_schema=OFF');
@@ -174,7 +174,7 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
 
 // Serialize recovery and publication with a write lock on the primary SQLite database.
 const publicationKey = 'programCatalogPublication';
-type Publication = { id: string; previous: boolean; files: string[] };
+type Publication = { id: string; previous: boolean; files: string[]; stagedMedia?: boolean };
 const journalPath = (path: string) => path + '.publication.json';
 const previousPath = (path: string) => path + '.publication.previous';
 
@@ -192,6 +192,10 @@ function writePublication(path: string, publication: Publication) {
   renameSync(journal + '.tmp', journal);
 }
 
+// Express static ignores dotfiles. Keep clips private through the primary commit,
+// then finish publication from the durable journal, including after a process exit.
+const pendingClip = (key: string, id: string) => join(mediaDirectory(), `.program-${key}.${id}.tmp`);
+
 function recoverPublicationLocked(path: string, committedId: string) {
   const journal = journalPath(path);
   if (!existsSync(journal)) return;
@@ -207,9 +211,21 @@ function recoverPublicationLocked(path: string, committedId: string) {
     for (const key of publication.files) {
       if (animationKey.test(key) && key.length <= 128) {
         const file = join(mediaDirectory(), `program-${key}.mp4`);
-        rmSync(file, { force: true });
-        rmSync(file + '.' + publication.id + '.tmp', { force: true });
+        if (publication.stagedMedia) rmSync(pendingClip(key, publication.id), { force: true });
+        else {
+          // Previous publishers renamed the clip before committing.
+          rmSync(file, { force: true });
+          rmSync(file + '.' + publication.id + '.tmp', { force: true });
+        }
       }
+    }
+  } else if (publication.stagedMedia) {
+    for (const key of publication.files) {
+      if (!animationKey.test(key) || key.length > 128) throw new Error('Invalid clip journal');
+      const file = join(mediaDirectory(), `program-${key}.mp4`);
+      const pending = pendingClip(key, publication.id);
+      if (existsSync(file)) rmSync(pending, { force: true });
+      else renameSync(pending, file);
     }
   }
   rmSync(journal);
@@ -230,7 +246,7 @@ export async function recoverCatalogPublication() {
 async function publishCatalog(staged: string, path: string, version: string | undefined,
     authorized: () => boolean, clips: Map<string, string>) {
   if (!authorized()) throw new Error('Authentication expired');
-  const publication: Publication = { id: randomUUID(), previous: !!version, files: [] };
+  const publication: Publication = { id: randomUUID(), previous: !!version, files: [], stagedMedia: true };
   try {
     return await addMovements(staged, () => {
       if (!authorized()) throw new Error('Authentication expired');
@@ -248,9 +264,7 @@ async function publishCatalog(staged: string, path: string, version: string | un
       if (!existsSync(file)) {
         publication.files.push(key);
         writePublication(path, publication);
-        const pending = file + '.' + publication.id + '.tmp';
-        copyFileSync(clip, pending, constants.COPYFILE_EXCL);
-        renameSync(pending, file);
+        copyFileSync(clip, pendingClip(key, publication.id), constants.COPYFILE_EXCL);
       }
       return `/media/program-${key}.mp4`;
     }, async tx => {
@@ -344,7 +358,7 @@ export async function appendLibraryProgram(write: (db: DatabaseSync) => boolean)
     const check = guardCatalogRead(path);
     if (version) copyFileSync(path, staged);
     check();
-    const db = new DatabaseSync(staged);
+    const db = openCatalog(staged);
     try {
       db.exec('PRAGMA trusted_schema=OFF');
       if (version) validate(db);
