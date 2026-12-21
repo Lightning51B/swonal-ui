@@ -1,4 +1,5 @@
 import fs from 'fs';
+import rules from '../../catalog/program-import.json';
 import { DatabaseSync } from 'node:sqlite';
 import os from 'os';
 import path from 'path';
@@ -123,18 +124,28 @@ describe('Scheduled backups survive restarts', () => {
   it('protects the latest complete pair across repeated primary-only rotations', async () => {
     const source = path.join(dir, 'catalog.sqlite');
     const db = new DatabaseSync(source);
-    db.exec('CREATE TABLE programs (id TEXT)');
+    db.exec('PRAGMA user_version=3');
+    for (const sql of rules.schema) db.exec(sql);
+    db.exec(fs.readFileSync('../catalog/program-import-test.sql', 'utf8'));
     db.close();
     vi.stubEnv('SWONAL_PROGRAM_LIBRARY_DB', source);
     try {
       const paired = await createRotatingSqliteBackup(prisma, dir);
       fs.utimesSync(paired, 1, 1);
+      const wrong = await createRotatingSqliteBackup(prisma, dir);
+      fs.utimesSync(wrong, 3, 3);
+      const wrongPath = wrong.replace(/\.db$/, '.program-library.db');
+      fs.rmSync(wrongPath);
+      const unrelated = new DatabaseSync(wrongPath);
+      unrelated.exec('CREATE TABLE unrelated (id TEXT)');
+      unrelated.close();
       const damaged = await createRotatingSqliteBackup(prisma, dir);
       fs.utimesSync(damaged, 2, 2);
       fs.writeFileSync(damaged.replace(/\.db$/, '.program-library.db'), 'truncated');
       fs.writeFileSync(source, 'broken');
       for (let i = 0; i < 8; i++) await createRotatingSqliteBackup(prisma, dir);
       expect(fs.existsSync(paired)).toBe(true);
+      expect(fs.existsSync(wrongPath)).toBe(false);
       expect(fs.existsSync(paired.replace(/\.db$/, '.program-library.db'))).toBe(true);
       expect(fs.readdirSync(dir).filter(f => f.endsWith('-primary-only.db'))).toHaveLength(7);
     } finally {

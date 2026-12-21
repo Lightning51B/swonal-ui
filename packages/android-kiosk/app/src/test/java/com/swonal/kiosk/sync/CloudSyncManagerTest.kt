@@ -224,7 +224,7 @@ class CloudSyncManagerTest {
                         runCatching { session.parseBody(files) }
                         pushedBody.set(files["postData"].orEmpty())
                         batches.add(pushedBody.get())
-                        val rejected = refused.get().takeIf { it.isNotEmpty() && pushedBody.get().contains(it) }
+                        val rejected = refused.get().takeIf { it.isNotEmpty() && pushedBody.get().contains(it) && pushedBody.get().contains("setTargets") }
                             ?.let { """[{"id":"$it","unknownExerciseIds":[]}]""" } ?: "[]"
                         newFixedLengthResponse(
                             Response.Status.OK,
@@ -291,7 +291,8 @@ class CloudSyncManagerTest {
                     assertTrue(batches.any { body -> body.contains(native.id) && body.contains("setTargets") })
                     val history = batches.filter { body -> body.contains(session.id) }
                     if (it == 0) {
-                        assertTrue(!history.single().contains(native.id), "Back up independent history without a rejected parent")
+                        assertTrue(history.single().contains(native.id), "Keep the link if the server has an older revision")
+                        assertTrue(!history.single().contains("setTargets"), "Send history separately from rejected changes")
                         assertEquals(native.id, db.getSessionWithLogs(session.id)?.templateId)
                     } else assertTrue(history.isEmpty(), "Do not send the same history again on rejection")
                 }

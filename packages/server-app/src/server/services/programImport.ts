@@ -122,7 +122,7 @@ export async function addInstalledProgramMovements() {
   });
 }
 
-function validate(db: DatabaseSync) {
+export function validateProgramCatalog(db: DatabaseSync) {
   db.exec('PRAGMA trusted_schema=OFF');
   const objects = db.prepare('SELECT sql FROM sqlite_master WHERE sql IS NOT NULL LIMIT 18').all();
   if (db.prepare('PRAGMA user_version').get()?.user_version !== 3 ||
@@ -138,7 +138,7 @@ function validate(db: DatabaseSync) {
 export async function mergeCatalog(upload: string, staged: string, authorized: () => boolean, clips = new Map<string, string>()) {
   const source = openCatalog(upload, { readOnly: true });
   try {
-    validate(source);
+    validateProgramCatalog(source);
     if (clips.size) {
       const keys = new Set(source.prepare(rules.animationKeys).all().map(row => Object.values(row)[0]));
       for (const key of clips.keys()) if (!keys.has(key)) throw new Error('Unreferenced clip');
@@ -162,7 +162,7 @@ export async function mergeCatalog(upload: string, staged: string, authorized: (
     for (const sql of rules.merge) db.exec(sql);
     db.exec('COMMIT');
     db.exec('DETACH DATABASE incoming');
-    validate(db);
+    validateProgramCatalog(db);
     programs = Number(db.prepare('SELECT count(*) AS n FROM new_programs').get()?.n);
     workouts = Number(db.prepare('SELECT count(*) AS n FROM new_workouts').get()?.n);
   } finally {
@@ -361,7 +361,7 @@ export async function appendLibraryProgram(write: (db: DatabaseSync) => boolean)
     const db = openCatalog(staged);
     try {
       db.exec('PRAGMA trusted_schema=OFF');
-      if (version) validate(db);
+      if (version) validateProgramCatalog(db);
       else {
         for (const sql of rules.schema) db.exec(sql);
         db.exec('PRAGMA user_version=3');
@@ -369,7 +369,7 @@ export async function appendLibraryProgram(write: (db: DatabaseSync) => boolean)
       db.exec('BEGIN');
       if (!write(db)) return 0;
       db.exec('COMMIT');
-      validate(db);
+      validateProgramCatalog(db);
     } finally {
       db.close();
     }

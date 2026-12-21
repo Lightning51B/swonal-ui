@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { validateProgramCatalog } from './programImport';
 import { randomUUID } from 'node:crypto';
 import path from 'path';
 import type { PrismaClient } from '@prisma/client';
@@ -9,13 +10,20 @@ const MAX_BACKUPS = 7;
 const isPrimaryBackup = (name: string) => /^swonal-backup-\d{8}-\d{6}(?:-[a-f0-9]{8})?(?:-primary-only)?\.db$/.test(name);
 const catalogSnapshotPath = (primary: string) => primary.replace(/\.db$/, '.program-library.db');
 
-function readableSnapshot(file: string): boolean {
+function readableSnapshot(file: string, catalog = false): boolean {
   try {
     const db = openCatalog(file, { readOnly: true });
     try {
       db.exec('PRAGMA trusted_schema=OFF');
-      return db.prepare('PRAGMA integrity_check(1)').get()?.integrity_check === 'ok' &&
-        !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' LIMIT 1").get();
+      if (db.prepare('PRAGMA integrity_check(1)').get()?.integrity_check !== 'ok') return false;
+      if (catalog) validateProgramCatalog(db);
+      else {
+        for (const table of ['User', 'Exercise', 'WorkoutSession']) {
+          db.prepare('SELECT id FROM "' + table + '" LIMIT 1').get();
+        }
+        if (db.prepare('PRAGMA foreign_key_check').get()) return false;
+      }
+      return true;
     } finally {
       db.close();
     }
@@ -160,7 +168,7 @@ export async function createRotatingSqliteBackup(
   const latestPair = entries.find(entry => {
     const catalog = fs.statSync(catalogSnapshotPath(entry.fullPath), { throwIfNoEntry: false });
     return catalog?.isFile() && catalog.size > 0 &&
-      readableSnapshot(catalogSnapshotPath(entry.fullPath)) && readableSnapshot(entry.fullPath);
+      readableSnapshot(catalogSnapshotPath(entry.fullPath), true) && readableSnapshot(entry.fullPath);
   });
   for (const stale of entries.slice(MAX_BACKUPS)) {
     // If SQLite inspection is unavailable, retain candidate pairs until

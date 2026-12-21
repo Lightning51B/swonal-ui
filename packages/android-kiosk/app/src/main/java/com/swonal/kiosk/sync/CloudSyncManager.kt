@@ -316,13 +316,13 @@ class CloudSyncManager(
             response.rejectedTemplates.mapTo(deferred) { it.getValue("id").jsonPrimitive.content }
         }
         // A rejected prescription must not withhold otherwise valid history.
-        // Keep its local link and durably schedule a repair before sending the
-        // unlinked copy. A retry sends nothing for an already backed-up session.
+        // Send the original link in a separate request. The server can still
+        // use its prior template revision, or store null if none exists.
+        // Schedule link repair before the independent history is acknowledged.
         if (deferred.isNotEmpty()) {
             val held = bundle.sessions.mapNotNull { it.templateId }.toSet().intersect(deferred)
             for (id in held) db.setSetting("pending_session_link:$id", "1")
             bundle = bundle.copy(
-                sessions = bundle.sessions.map { if (it.templateId in deferred) it.copy(templateId = null) else it },
                 programs = bundle.programs.filterNot { it.referencesAny(deferred) }
             )
         }
