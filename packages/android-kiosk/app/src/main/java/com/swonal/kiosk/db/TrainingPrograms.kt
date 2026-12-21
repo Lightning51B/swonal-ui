@@ -109,10 +109,12 @@ internal fun requireProgramTemplateOwners(c: SQLiteConnection, plan: TrainingPro
 internal fun insertProgram(c: SQLiteConnection, plan: TrainingProgram, dirty: Boolean, activate: Boolean = dirty) {
     plan.validate()
     require(UUID.fromString(plan.id).toString() == plan.id && plan.createdAtMs > 0)
-    val storedRevision = c.prepare("SELECT user_id, run_revision FROM training_programs WHERE id=?").useStmt { stmt ->
+    var storedPrior = emptyList<List<Long>>()
+    val storedRevision = c.prepare("SELECT user_id, run_revision, run_json FROM training_programs WHERE id=?").useStmt { stmt ->
         stmt.bindText(1, plan.id)
         if (stmt.step()) {
             require(stmt.getText(0) == plan.userId) { "Program owner does not match." }
+            if (!stmt.isNull(2)) storedPrior = SwonalJson.decodeFromString<ProgramRun>(stmt.getText(2)).prior
             stmt.getLong(1)
         } else null
     }
@@ -131,7 +133,10 @@ internal fun insertProgram(c: SQLiteConnection, plan: TrainingProgram, dirty: Bo
         s.bindInt(7, if (dirty) 1 else 0)
         s.bindText(8, plan.cadence.joinToString(","))
         if (!s.step()) {
-            if (!dirty && plan.run != null) saveRun(c,plan,plan.run,false)
+            if (!dirty && plan.run != null) {
+                val prior = (storedPrior + plan.run.prior).distinct()
+                saveRun(c, plan, plan.run.copy(prior = prior), false)
+            }
             return
         }
     }
@@ -268,18 +273,7 @@ internal fun listProgramsUnlocked(c: SQLiteConnection, userId: String): List<Tra
                 timestamp = IsoTime.parseUtcMs(s.getText(2))
                 val started = IsoTime.parseUtcMs(s.getText(1))
                 seconds = maxOf(0L,(timestamp-started)/1000)
-                val clocks = if (s.isNull(9)) emptyMap() else SwonalJson.decodeFromString<Map<String, Long>?>(s.getText(9))
-                var first = Long.MAX_VALUE
-                var priorOwner = -1
-                for ((i, run) in runs.withIndex()) {
-                    val clock = if (clocks == null) 0L else clocks[plans[i].id] ?: continue
-                    for ((start, end, closed) in run.prior) {
-                        if (clock < closed && started in start until end && closed < first) {
-                            priorOwner = i
-                            first = closed
-                        }
-                    }
-                }
+                val index = sessionProgramIndex(plans, runs, started, if (s.isNull(9)) null else s.getText(9))
                 matching = plans.indices.filter { i ->
                     val slot = history[i].size
                     val owner = s.getText(7)
@@ -290,7 +284,7 @@ internal fun listProgramsUnlocked(c: SQLiteConnection, userId: String): List<Tra
                             val root = libraryPlanId(owner,run.libraryId)
                             UUID.nameUUIDFromBytes("$root:${slot+1}".toByteArray()).toString()
                         } else null
-                    (if (priorOwner < 0) run.activeAt(started) else priorOwner == i) && expected == s.getText(0)
+                    index == i && expected == s.getText(0)
                 }
             }
             names.add(s.getText(4))

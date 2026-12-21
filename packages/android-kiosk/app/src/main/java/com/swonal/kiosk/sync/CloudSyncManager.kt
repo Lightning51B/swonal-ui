@@ -302,6 +302,12 @@ class CloudSyncManager(
                 throw IOException("Profiles or exercises changed during sync. Retry to include those changes.")
             }
         }
+        // A rollback can remove a clean profile. Restore it create-only before
+        // any template or session can reference it, including on a retry.
+        for (rows in bundle.lifterProfiles.batches(available) { it.wireBytes() }) {
+            sendBatch(envelope.copy(lifterProfiles = rows))
+        }
+        bundle = bundle.copy(lifterProfiles = emptyList())
         val deferred = mutableSetOf<String>()
         val sendable = bundle.templates.filter { row ->
             val fits = row.wireBytes() <= available
@@ -350,7 +356,6 @@ class CloudSyncManager(
         suspend fun <T> send(rows: List<T>, size: (T) -> Int, request: (List<T>) -> SyncPushRequest) {
             for (batch in rows.batches(available, size)) last = sendBatch(request(batch))
         }
-        send(bundle.lifterProfiles, { it.wireBytes() }) { envelope.copy(lifterProfiles = it) }
         val parents = bundle.sessions.associateBy { it.id }
         val logs = bundle.setLogs.groupBy { it.sessionId }
         send(bundle.sessions.filterNot { it.id in logs }, { it.wireBytes() }) { envelope.copy(sessions = it) }

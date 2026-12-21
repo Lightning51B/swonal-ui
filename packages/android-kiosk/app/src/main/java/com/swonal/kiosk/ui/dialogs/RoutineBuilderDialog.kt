@@ -736,9 +736,9 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
             val validItems = blk.items.filter { it.exerciseId.isNotBlank() }.map { item ->
                 WorkoutBlockItem(
                     exerciseId = item.exerciseId,
-                    sets = item.setTargets?.size ?: item.sets.coerceIn(1, 20),
+                    sets = item.setTargets?.size ?: item.sets.coerceIn(1, RoutineStepKeypad.MAX_SETS),
                     setTargets = item.setTargets, note = item.note,
-                    targetReps = item.targetReps.coerceIn(1, 200),
+                    targetReps = item.targetReps.coerceIn(1, RoutineStepKeypad.MAX_REPS),
                     mode = item.mode,
                     modifierPct = Units.routineItemModifierPct(item.mode, item.modifierPct),
                     // In canonical lb (saved with CANONICAL_UNIT below). AUTO items store 45 lb as the

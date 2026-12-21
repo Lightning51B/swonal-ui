@@ -302,6 +302,19 @@ class CloudSyncManagerTest {
                 val parent = batches.indexOfFirst { it.contains(native.id) && it.contains("setTargets") }
                 val child = batches.indexOfFirst { it.contains(session.id) && it.contains(native.id) }
                 assertTrue(parent >= 0 && child > parent, "Recovered server receives the native link after its prescription")
+                // Simulate a rolled-back server. The clean owner must be recreated
+                // before a new linked routine reaches the template-only request.
+                val linked = db.createTemplate(user.id, "After rollback", null, listOf(WorkoutBlock(items = listOf(
+                    WorkoutBlockItem(exercise.id, sets = 1)
+                ))))
+                val linkedSession = db.createSession(user.id, linked.id)
+                db.insertSetAndEvaluatePr(linkedSession.id, user.id, exercise.id, 1, "standard", 0, 20.0, 8, 160.0, null, 25.0)
+                batches.clear()
+                assertTrue(syncManager.syncNow().isSuccess)
+                val profileBatch = batches.indexOfFirst { it.contains("lifterProfiles") && it.contains("Rob") }
+                val templateBatch = batches.indexOfFirst { it.contains("After rollback") }
+                assertTrue(profileBatch >= 0 && templateBatch > profileBatch)
+                assertTrue(batches.indexOfFirst { it.contains(linkedSession.id) } > templateBatch)
                 capable.set(false)
                 assertTrue(syncManager.syncNow().isSuccess)
                 assertEquals(null, db.getSetting("program_targets_sync_base"))

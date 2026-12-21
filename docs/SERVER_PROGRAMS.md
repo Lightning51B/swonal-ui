@@ -81,7 +81,7 @@ POST the same action object to `/api/programs` on either engine. Run state is ca
 
 The offline SQLite library works without a server. Sync and restore carry an optional `programs` array, with progress computed locally from session history. Update both peers to sync programs. An older server that ignores the field leaves new programs pending on the trainer.
 
-When clocks differ, a program revision orders edits independently of the time a workout starts. Sessions with a routine carry an optional `programClocks` map of active program IDs to their revisions. This includes potential Work In participants because set ownership is recorded later. The original map stays with the session during sync and restore. An empty map means that no program was active. Older peers can omit the map.
+When clocks differ, a program revision orders edits independently of the time a workout starts. Sessions with a routine carry an optional `programClocks` map of active program IDs to their revisions. This includes potential Work In participants because set ownership is recorded later. The original map stays with the session during sync and restore. A recorded program ID determines which run owns a matching session, including after a restart. An empty map means that no program was active. Older peers can omit the map.
 
 When a clock moves backward, a run can retain earlier eligibility in `prior` as triples of start time, exclusive end time and closing revision. Sessions recorded before that close can still count when history arrives late. For older uploads without a map, overlapping time ranges use the earliest applicable close. Update both peers for unambiguous attribution.
 

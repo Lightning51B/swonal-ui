@@ -430,7 +430,7 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
     // it has that profile (it may never have had it, e.g. after a restore). Sent apart from users, so
     // the server only creates a missing profile from it and never merges it over one it has.
     val lifterProfiles = readUsers(
-        "dirty_sync = 0 AND id IN (SELECT user_id FROM set_logs WHERE dirty_sync = 1 AND user_id_inferred = 0 AND user_id IS NOT NULL UNION SELECT user_id FROM program_shelves WHERE dirty_sync=1)"
+        "dirty_sync = 0 AND id IN (SELECT user_id FROM set_logs WHERE dirty_sync = 1 AND user_id_inferred = 0 AND user_id IS NOT NULL UNION SELECT user_id FROM program_shelves WHERE dirty_sync=1 UNION SELECT user_id FROM workout_templates WHERE dirty_sync=1)"
     ).filterNot { isUntouchedDemoSeedUser(it.id, it.updatedAtMs) }
 
     val exercises = mutableListOf<StoredExerciseSyncRecord>()

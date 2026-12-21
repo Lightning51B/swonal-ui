@@ -3,7 +3,7 @@ import { prisma } from '../src/server/db';
 import { randomUUID } from 'node:crypto';
 import { stableId } from '../src/server/services/programIds';
 import { activeAt, newRun } from '../src/server/services/programRun';
-import { changeProgram, createProgram, insertProgram, listPrograms } from '../src/server/services/programs';
+import { changeProgram, createProgram, insertProgram, listPrograms, programClock } from '../src/server/services/programs';
 
 it('credits the next routine early while unrelated sessions and calendar extras stay separate', async () => {
   const { id: userId } = await prisma.user.create({ data: { name: 'Lifter' } });
@@ -28,7 +28,7 @@ it('credits the next routine early while unrelated sessions and calendar extras 
   async function finish(templateId: string | null) {
     await prisma.workoutSession.create({
       data: {
-        userId, templateId, startedAt: new Date(), completedAt: new Date(),
+        userId, templateId, programClocks: await programClock(prisma), startedAt: new Date(), completedAt: new Date(),
         setLogs: { create: [{ exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 10, volumeLb: 200 }] },
       },
     });
@@ -79,7 +79,7 @@ it('credits immediate completions for creation, resume, repeat and library enrol
     expect(plans.find(p => p.id === previous)?.run.status).toBe('paused');
     await prisma.workoutSession.create({
       data: {
-        userId, templateId, startedAt: new Date(), completedAt: new Date(),
+        userId, templateId, programClocks: await programClock(prisma), startedAt: new Date(), completedAt: new Date(),
         setLogs: { create: [{ exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 10, volumeLb: 200 }] },
       },
     });
@@ -161,7 +161,7 @@ it.each(['pause', 'leave'] as const)('closes local credit at %s while keeping a 
   async function finish(start: number) {
     await prisma.workoutSession.create({
       data: {
-        userId, templateId, startedAt: new Date(start), completedAt: new Date(start + 100),
+        userId, templateId, programClocks: await programClock(prisma), startedAt: new Date(start), completedAt: new Date(start + 100),
         setLogs: { create: [{ exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 10, volumeLb: 200 }] },
       },
     });
@@ -200,7 +200,7 @@ it('rolls back a failed switch and resumes a lone future-dated program on local 
   const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
   await prisma.workoutSession.create({
     data: {
-      userId, templateId, startedAt: new Date(), completedAt: new Date(),
+      userId, templateId, programClocks: await programClock(prisma), startedAt: new Date(), completedAt: new Date(),
       setLogs: { create: [{ exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 10, volumeLb: 200 }] },
     },
   });

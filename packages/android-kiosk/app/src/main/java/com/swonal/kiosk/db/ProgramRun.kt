@@ -255,24 +255,70 @@ private fun SwonalDatabase.replaceProgramSlots(
     return slots
 }
 
+// Recovery and completion must agree. An empty snapshot explicitly means
+// standalone. SQL NULL (migration) and JSON null (old peer) both lack evidence.
+internal fun sessionProgramIndex(
+    plans: List<TrainingProgram>, runs: List<ProgramRun>, started: Long, encoded: String?
+): Int {
+    val clocks = encoded?.let { SwonalJson.decodeFromString<Map<String, Long>?>(it) }
+    if (clocks != null) return plans.indexOfFirst { it.id in clocks }
+    var first = Long.MAX_VALUE
+    var owner = -1
+    for ((i, run) in runs.withIndex()) {
+        for ((start, end, closed) in run.prior) {
+            if (started in start until end && closed < first) {
+                first = closed
+                owner = i
+            }
+        }
+    }
+    return if (owner >= 0) owner else runs.indexOfFirst { it.activeAt(started) }
+}
+
 // Only offer a resume for an unfinished, non-partner session with an intact prefix
 // of this exact template. Never infer progress from wall time or exercise name.
 internal suspend fun SwonalDatabase.interruptedSession(plan: TrainingProgram): String? {
     val templateId=plan.weeks.flatten().getOrNull(plan.completed) ?: return null
     return withDb { c ->
+        val plans = listProgramsUnlocked(c, plan.userId)
+        val runs = plans.map { it.state }
+        val index = plans.indexOfFirst { it.id == plan.id }
+        if (index < 0 || runs[index].status != "active" || plans[index].completed != plan.completed ||
+            plans[index].nextActiveTemplateId() != templateId) return@withDb null
+        // A fast peer can finish a previous run after the local restart in
+        // wall time. Only a completion in this run can supersede its prefix.
+        val lastCompletion = c.prepare("""
+            SELECT started_at, program_clocks, completed_at FROM workout_sessions
+            WHERE user_id=? AND template_id=? AND completed_at IS NOT NULL AND deleted_at_ms IS NULL
+            ORDER BY completed_at DESC
+        """.trimIndent()).useStmt {
+            it.bindText(1, plan.userId)
+            it.bindText(2, templateId)
+            while (it.step()) {
+                val started = IsoTime.parseUtcMs(it.getText(0))
+                val clocks = if (it.isNull(1)) null else it.getText(1)
+                if (sessionProgramIndex(plans, runs, started, clocks) == index)
+                    return@useStmt IsoTime.parseUtcMs(it.getText(2))
+            }
+            0L
+        }
         c.prepare("""
-            SELECT w.id,w.started_at FROM workout_sessions w
+            SELECT w.id,w.started_at,w.program_clocks FROM workout_sessions w
             WHERE w.user_id=? AND w.template_id=? AND w.completed_at IS NULL
               AND w.deleted_at_ms IS NULL AND w.prepared=0
               AND EXISTS (SELECT 1 FROM set_logs l WHERE l.session_id=w.id AND l.deleted_at_ms IS NULL)
               AND NOT EXISTS (SELECT 1 FROM set_logs l WHERE l.session_id=w.id AND l.user_id<>w.user_id)
-              AND NOT EXISTS (SELECT 1 FROM workout_sessions later WHERE later.user_id=w.user_id
-                AND later.template_id=w.template_id AND later.completed_at>=w.started_at AND later.deleted_at_ms IS NULL)
-            ORDER BY w.started_at DESC LIMIT 1
+            ORDER BY w.started_at DESC, w.id
         """.trimIndent()).useStmt {
             it.bindText(1,plan.userId)
             it.bindText(2,templateId)
-            if(it.step() && plan.state.activeAt(IsoTime.parseUtcMs(it.getText(1)))) it.getText(0) else null
+            while (it.step()) {
+                val started = IsoTime.parseUtcMs(it.getText(1))
+                if (started <= lastCompletion) break
+                val clocks = if (it.isNull(2)) null else it.getText(2)
+                if (sessionProgramIndex(plans, runs, started, clocks) == index) return@useStmt it.getText(0)
+            }
+            null
         }
     }
 }

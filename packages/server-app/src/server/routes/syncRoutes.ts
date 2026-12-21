@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { newRun, runSchema } from '../services/programRun';
 import { shelfSchema, syncShelf, unpackShelf } from '../services/programShelf';
 import { exportCatalog, programCatalogFingerprint, programIds, receiveCatalog, recoverCatalogForSync } from '../services/catalogSync';
-import { InvalidProgram, insertProgram, programRecord, unpackProgram, withDays } from '../services/programs';
+import { InvalidProgram, insertProgram, programRecord, retainPrior, unpackProgram, withDays } from '../services/programs';
 import { Router, type Request } from 'express';
 import { requiresProgramTargets, requiresProgramTargetsJson } from '../../routineCompatibility';
 import { endDeletedActiveSession, sessionCoordinator } from '../services/sessionState';
@@ -623,7 +623,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
                 : newRun(plan.id, row.createdAt.getTime());
               if (stored.revision === plan.run.revision && !isDeepStrictEqual(
                 { ...stored, libraryId: stored.libraryId ?? null },
-                { ...plan.run, libraryId: plan.run.libraryId ?? null },
+                { ...plan.run, prior: retainPrior(stored.prior, plan.run.prior), libraryId: plan.run.libraryId ?? null },
               )) {
                 rejectedPrograms.push(plan.id);
                 continue;

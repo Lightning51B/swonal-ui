@@ -48,6 +48,13 @@ export function unpackProgram(row: TrainingProgram & { days: TrainingProgramDay[
 
 export class InvalidProgram extends Error {}
 
+// Historical intervals are append-only. Older peers omit them on metadata edits.
+export function retainPrior(stored: number[][], incoming: number[][]) {
+  const windows = new Map<string, number[]>();
+  for (const interval of [...stored, ...incoming]) windows.set(interval.join(','), interval);
+  return [...windows.values()];
+}
+
 export async function insertProgram(tx: Prisma.TransactionClient, record: Program, syncing = false) {
   const { id, userId, createdAtMs: requestedAt, ...plan } = record;
   const existing = syncing && (await tx.trainingProgram.findUnique({ where: { id }, include: withDays }));
@@ -78,6 +85,7 @@ export async function insertProgram(tx: Prisma.TransactionClient, record: Progra
   });
   if (count !== ids.length) throw new InvalidProgram('Choose saved workouts belonging to this lifter.');
   if (existing) {
+    run.prior = retainPrior(unpackRun(existing).prior, run.prior);
     await saveRun(tx, id, run);
     return true;
   }
@@ -166,24 +174,23 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
       },
     },
   });
-  // Resolve once per session. The first close the sender had not seen owns
-  // delayed history, even if the same template was subsequently repeated.
+  // A captured map names the active run per lifter, even across clock skew.
+  // Only sessions from before the snapshot field use the interval fallback.
   const owners = sessions.map(session => {
-    const started = session.startedAt.getTime();
     const clocks: Record<string, number> | null = JSON.parse(session.programClocks ?? 'null');
+    if (clocks !== null) return rows.findIndex(row => Object.hasOwn(clocks, row.id));
+    const started = session.startedAt.getTime();
     let owner = -1;
     let first = Infinity;
-    if (session.programClocks != null) runs.forEach((run, i) => {
-      const clock = clocks === null ? 0 : clocks[rows[i].id];
-      if (clock === undefined) return;
+    runs.forEach((run, i) => {
       for (const [start, end, closed] of run.prior) {
-        if (clock < closed && started >= start && started < end && closed < first) {
+        if (started >= start && started < end && closed < first) {
           first = closed;
           owner = i;
         }
       }
     });
-    return owner;
+    return owner >= 0 ? owner : runs.findIndex(run => activeAt(run, started));
   });
   return rows.map((row, i) => {
     const plan = unpackProgram(row);
@@ -220,7 +227,7 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
           : slot < days.length && run.libraryId && !run.overrides[slot]
             ? stableId(stableId('swonal:program:' + session.userId + ':' + run.libraryId) + ':' + (slot + 1))
             : undefined;
-      if ((owners[n] < 0 ? activeAt(run, session.startedAt.getTime()) : owners[n] === i) && session.templateId === expected) {
+      if (owners[n] === i && session.templateId === expected) {
         const loads: Record<string, number> = Object.create(null);
         for (const s of session.setLogs)
           if (s.exercise.accessory !== 'BODYWEIGHT')

@@ -160,7 +160,44 @@ it.each(['pause', 'repeat'] as const)('credits late history after %s only on the
   }
   await upload(time + 15000, action === 'repeat' ? { [id]: revision } : undefined);
   await upload(time + 25000, action === 'repeat' ? { [local.id]: local.run.revision } : {});
+  if (action === 'pause') {
+    const { prior, ...legacy } = local.run;
+    expect(prior.length).toBeGreaterThan(0);
+    const edit = { ...plan, run: { ...legacy, favorite: true, revision: legacy.revision + 1 } };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect((await push({ programs: [edit] })).acceptedCounts.programs).toBe(1);
+    }
+    const stored = (await listPrograms(userId))[0].run;
+    expect(stored.favorite).toBe(true);
+    expect(stored.prior).toEqual(prior);
+  }
   const plans = await listPrograms(userId);
   expect(plans.find(p => p.id === id)?.history.map(h => h.completedAtMs)).toEqual([time + 15100]);
   if (action === 'repeat') expect(plans.find(p => p.id === local.id)?.completed).toBe(1);
+});
+
+it('uses the recorded run for delayed sessions and keeps explicit standalone sessions unassigned', async () => {
+  const { id: userId } = await prisma.user.create({ data: { name: 'Clock switch' } });
+  const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
+  const first = randomUUID(), second = randomUUID(), a = randomUUID(), b = randomUUID();
+  const time = Date.now();
+  const earlier = time - 60000;
+  const newer = time + 60000;
+  const plans = [
+    { id: first, userId, name: 'Previous', weeks: [[a, a]], createdAtMs: earlier,
+      run: { root: first, since: earlier, revision: earlier } },
+    { id: second, userId, name: 'Next', weeks: [[b, b]], createdAtMs: earlier - 5000,
+      run: { root: second, since: earlier - 5000, revision: newer, status: 'paused', windows: [[earlier - 5000, earlier - 1]] } },
+  ];
+  await push({ templates: [a, b].map(id => ({ id, userId, name: id })), programs: plans });
+  await changeProgram({ userId, programId: second, action: 'resume' });
+  for (const [templateId, programClocks] of [[a, { [first]: earlier }], [b, {}], [b, { [first]: earlier }]] as const) {
+    const sessionId = randomUUID();
+    const timestamp = new Date(time + 30000).toISOString();
+    await push({ sessions: [{ id: sessionId, userId, templateId, programClocks, startedAt: timestamp, completedAt: timestamp }],
+      setLogs: [{ id: randomUUID(), sessionId, exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 5, timestamp }] });
+  }
+  const current = await listPrograms(userId);
+  expect(current.find(p => p.id === first)?.completed).toBe(1);
+  expect(current.find(p => p.id === second)?.completed).toBe(0);
 });
