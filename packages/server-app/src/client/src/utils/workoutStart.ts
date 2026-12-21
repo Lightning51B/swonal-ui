@@ -38,10 +38,10 @@ export function closeLoadedLibrary(dialog: Pick<HTMLDialogElement, 'open' | 'clo
 }
 
 export async function unchangedWorkout(owner: string, template: Pick<WorkoutTemplate, 'id' | 'blocks'>,
-  exercises: Exercise[]) {
+  exercises: Exercise[], timeoutMs = 5000) {
   const before = revision;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const [latest, response] = await Promise.all([
       readCurrentTemplate(owner, template.id, controller.signal),
@@ -75,11 +75,25 @@ export function sessionMatchesStart(requested: string | undefined, current: stri
 
 export async function verifyWorkoutRevision(owner: string, template: Pick<WorkoutTemplate, 'id' | 'blocks'>,
   exercises: Exercise[]) {
-  // Broadcasts do not include row IDs. Retry only invalidated reads, never session creation.
-  for (let attempt = 0; attempt < 3; attempt++) {
+  // A burst of edits may invalidate any number of reads. Wait for a stable
+  // comparison within one network deadline, without repeating the start POST.
+  const deadline = performance.now() + 5000;
+  while (performance.now() < deadline) {
     const before = revision;
-    const matches = await unchangedWorkout(owner, template, exercises);
+    const matches = await unchangedWorkout(owner, template, exercises, deadline - performance.now());
     if (before === revision) return matches ? before : null;
+    await new Promise(resolve => setTimeout(resolve, 50));
   }
   return null;
+}
+
+// A null session during a local Finish can be provisional until storage commits.
+// A replacement session always wins, even with a Finish still outstanding.
+export function shouldDiscardRoutine(installed: string | null, observed: string | null | undefined,
+  finishing: string | null) {
+  return !!installed && installed !== observed && (!!observed || finishing !== installed);
+}
+
+export function canLogRoutineSet(installed: string | null, rendered: string | null, shared: string | null) {
+  return !!installed && installed === rendered && installed === shared;
 }

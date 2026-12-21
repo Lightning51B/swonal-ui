@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { stepLoadMessage } from '../src/client/src/utils/motorCommands';
-import { canLoadExercise, sessionMatchesStart, verifyWorkoutRevision, workoutRevision, invalidateWorkoutData, unchangedWorkout, closeLoadedLibrary, readCurrentTemplate, shouldQueueAfterStart, startOwnerMatches } from '../src/client/src/utils/workoutStart';
+import { canLogRoutineSet, shouldDiscardRoutine, canLoadExercise, sessionMatchesStart, verifyWorkoutRevision, workoutRevision, invalidateWorkoutData, unchangedWorkout, closeLoadedLibrary, readCurrentTemplate, shouldQueueAfterStart, startOwnerMatches } from '../src/client/src/utils/workoutStart';
 import type { Exercise, WorkoutTemplate } from '../src/client/src/types';
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -84,4 +84,42 @@ it('withholds BAR loads until the exercise bootstrap resolves', () => {
   expect(canLoadExercise(undefined, 'BAR')).toBe(false);
   expect(canLoadExercise({ id: 'press' } as Exercise, 'BAR')).toBe(false);
   expect(canLoadExercise({ id: 'press', accessory: 'BAR' } as Exercise, 'BAR')).toBe(true);
+});
+
+it('rechecks the selection after a burst of unrelated edits, for acceptance and refusal', async () => {
+  const template = { id: 'routine', userId: 'owner', blocks: [{ items: [{ exerciseId: 'press' }] }] } as WorkoutTemplate;
+  const exercises = [{ id: 'press', accessory: 'BAR' }] as Exercise[];
+  let changes = 4;
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    expect(options.method ?? 'GET').toBe('GET');
+    if (url !== '/api/exercises') return Response.json([template]);
+    if (changes > 0) {
+      changes--;
+      invalidateWorkoutData();
+    }
+    return Response.json(exercises);
+  });
+  expect(await verifyWorkoutRevision('owner', template, exercises)).toBe(workoutRevision());
+  expect(changes).toBe(0);
+  expect(shouldQueueAfterStart('started', false)).toBe(true);
+  expect(shouldQueueAfterStart('failed', false)).toBe(true);
+});
+
+it('retains the step through provisional Finish and rollback, but never across replacement', () => {
+  expect(shouldDiscardRoutine('A', null, 'A')).toBe(false);
+  expect(canLogRoutineSet('A', 'A', null)).toBe(false);
+  expect(shouldDiscardRoutine('A', 'A', null)).toBe(false);
+  expect(canLogRoutineSet('A', 'A', 'A')).toBe(true);
+  expect(shouldDiscardRoutine('A', 'B', 'A')).toBe(true);
+  expect(shouldDiscardRoutine('A', null, null)).toBe(true);
+  expect(canLogRoutineSet('A', 'B', 'B')).toBe(false);
+  expect(canLogRoutineSet('A', 'A', 'B')).toBe(false);
+  expect(canLogRoutineSet(null, null, null)).toBe(false);
+});
+
+it('binds a Free Lift reset to an idle trainer and leaves ordinary unbound picks alone', () => {
+  const reset = stepLoadMessage('reset', 'owner', 'HANDLES', null, null);
+  expect(reset).toMatchObject({ requireNoSession: true, accessory: 'HANDLES', userId: 'owner' });
+  expect(reset).not.toHaveProperty('sessionId');
+  expect(stepLoadMessage('pick', 'owner', 'BAR', null)).not.toHaveProperty('requireNoSession');
 });

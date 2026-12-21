@@ -1,4 +1,4 @@
-import { invalidateWorkoutData, startOwnerMatches, verifyWorkoutRevision, canLoadExercise, sessionMatchesStart, workoutRevision } from '../utils/workoutStart';
+import { canLogRoutineSet, shouldDiscardRoutine, invalidateWorkoutData, startOwnerMatches, verifyWorkoutRevision, canLoadExercise, sessionMatchesStart, workoutRevision } from '../utils/workoutStart';
 import { useProgramInterval } from './useProgramInterval';
 import { requiresProgramTargets } from '../../../routineCompatibility';
 import { programWeight } from '../../../programModes';
@@ -370,7 +370,6 @@ export function useSwonalState() {
    * owed step load's session, sessionSeenForOwedLoad).
    */
   const sessionStateWsSeqRef = useRef(0);
-  const sessionObservationSeqRef = useRef(0);
   const serverModeRef = useRef<'kiosk' | 'sync-hub'>('kiosk');
   const [heartRate, setHeartRate] = useState<HeartRateLive | null>(null);
   const heartRateStaleTimerRef = useRef<number | null>(null);
@@ -915,12 +914,13 @@ export function useSwonalState() {
   const applySharedSessionId = useCallback(
     (nextSessionId: string | null | undefined) => {
       // A new session may precede its HTTP response. Never show or log the outgoing plan under it.
-      if (installedSession.current && installedSession.current !== nextSessionId) {
+      const finishing = finishesInFlightRef.current > 0 ? finishedHereRef.current : null;
+      if (shouldDiscardRoutine(installedSession.current, nextSessionId, finishing)) {
         installedSession.current = null;
         setActiveTemplateName(null);
         setRoutineSteps([]);
         setCurrentStepIdx(0);
-        setSelectedExerciseId('');
+        if (nextSessionId) setSelectedExerciseId('');
       }
       if ((nextSessionId ?? null) !== sharedSessionIdRef.current) sharedSessionChangesRef.current += 1;
       if (isWorkoutEnded(sharedSessionIdRef.current, nextSessionId)) {
@@ -1214,7 +1214,9 @@ export function useSwonalState() {
         stepLoadsForStepRef.current = [
           { id, seq: appLoadSeqRef.current, ...(load?.auto?.oneStepRoutine ? { oneStepRoutine: true as const } : {}) },
         ];
-        ws.send(JSON.stringify(stepLoadMessage(id, userId, accessory, load, sessionId ?? installedSession.current)));
+        // Omitted inherits the current routine. Explicit null means Finish is returning to Free Lift.
+        const binding = sessionId === undefined ? installedSession.current ?? undefined : sessionId;
+        ws.send(JSON.stringify(stepLoadMessage(id, userId, accessory, load, binding)));
         return true;
       }
       // server-app or an older kiosk: flagged, so it refuses them under load instead of turning the weight off.
@@ -1317,7 +1319,6 @@ export function useSwonalState() {
         // Its lifter, if another, drops the owed step weight before it is committed (sessionLifterSeen).
         sessionLifterSeen(data.sessionState?.activeUserId);
         sessionSeenForOwedLoad(data.sessionState?.activeSessionId ?? null);
-        sessionObservationSeqRef.current += 1;
         applySharedSessionId(data.sessionState?.activeSessionId);
         setSessionState(data.sessionState);
         if (reportedLifterRef.current === reportedLifterAtStart) {
@@ -1863,7 +1864,6 @@ export function useSwonalState() {
             sessionLifterSeen((msg.state as SharedSessionState | undefined)?.activeUserId);
             const nextSessionId = (msg.state as SharedSessionState | undefined)?.activeSessionId ?? null;
             sessionStateWsSeqRef.current += 1;
-            sessionObservationSeqRef.current += 1;
             sessionSeenForOwedLoad(nextSessionId);
             applySharedSessionId(nextSessionId);
             setSessionState(msg.state);
@@ -2288,9 +2288,8 @@ export function useSwonalState() {
       // Lifter changes counted before the start is out: another lifter chosen while it is (not the one it starts for,
       // which the server makes active) means its first step's weight is never loaded or owed for them.
       const lifterSeq = lifterChangeSeqRef.current;
-      // Server session observation sequence before the start went out: if no session_state or bootstrap snapshot
-      // arrived while the start was in flight, the reply's workout is taken as the server's at once (below).
-      const sessionObsSeq = sessionObservationSeqRef.current;
+      // Count identity changes, not repeated reports of the pre-start session.
+      const sessionChangesAtStart = sharedSessionChangesRef.current;
       // The queued workout shown when the start was tapped: cleared once the start is accepted, by its queuedAt, so a
       // workout queued while the start was out (by another client or the coach) stays queued.
       const queuedWhenTapped = sessionState.queuedWorkout;
@@ -2334,11 +2333,13 @@ export function useSwonalState() {
       }
       const session = body as WorkoutSession | null;
       if (session?.id) noteOwnSession(ownSessionChangesRef.current, 'started', session.id);
-      // The server made it the current workout before replying. Taken now, also when the lifter moved on meanwhile
-      // (below), so a step's load sent before its session_state arrives (Next, an exercise picked) names it, not the
-      // workout before, which server-app would refuse (NOT_CURRENT). Not if a session_state since already named another
-      // (a later start elsewhere): that one stays.
-      if (session?.id && sessionObservationSeqRef.current === sessionObsSeq) applySharedSessionId(session.id);
+      // A real replacement (including a start followed by an end) supersedes
+      // this response. A repeated snapshot of the prior session does not.
+      if (session?.id && sharedSessionChangesRef.current === sessionChangesAtStart) {
+        // A bootstrap requested before acceptance must not roll the start back.
+        sessionStateWsSeqRef.current += 1;
+        applySharedSessionId(session.id);
+      }
       // The lifter moved on while it was out: the server started it (its session_state brings the session in), but
       // this client keeps the newer pick and asks for no load.
       if (seq !== workoutStartSeqRef.current || !ownerMatches) return 'superseded';
@@ -2447,6 +2448,9 @@ export function useSwonalState() {
           // moved on meanwhile (another workout or exercise, whose own declaration stands).
           if (skippedEndRef.current === sessionId && seq === workoutStartSeqRef.current) {
             sendDeclaration(accessoryDeclaration.workoutEnded());
+            // A lost response may also mean the finish committed. Reconcile the
+            // provisional end even if no further session broadcast arrives.
+            if (sharedSessionIdRef.current === null) void refreshBootstrapRef.current();
           }
         }
         if (skippedEndRef.current === sessionId) skippedEndRef.current = null;
@@ -2483,7 +2487,7 @@ export function useSwonalState() {
         sessionId !== null && sharedSessionIdRef.current !== null && sharedSessionIdRef.current !== sessionId;
       if (
         loadAccessory && wasInRoutine && activeExercise && !replacedElsewhere &&
-        !sendStepIntent(activeExercise.accessory, null, lifterId)
+        !sendStepIntent(activeExercise.accessory, null, lifterId, undefined, null)
       ) {
         showMotorNotice(LOAD_NOT_SENT);
       }
@@ -2521,8 +2525,12 @@ export function useSwonalState() {
         showMotorNotice('Select the current workout or a Free Lift exercise before logging.');
         return 'not_logged';
       }
-      if (!activeUser || !activeExercise || startsInFlightRef.current > 0 ||
-          (currentStep && !sessionMatchesStart(installedSession.current ?? undefined, sessionState.activeSessionId))) return 'not_logged';
+      if (!activeUser || !activeExercise) return 'not_logged';
+      // A pending start blocks advancing, not saving reps for the still-active set.
+      // Never open a competing Free Lift session or log under a replacement.
+      if (currentStep
+        ? !canLogRoutineSet(installedSession.current, sessionState.activeSessionId, sharedSessionIdRef.current)
+        : startsInFlightRef.current > 0) return 'not_logged';
       // A finish is out (the routine is still shown, so a weight-off auto-log or a voice "complete set" can get
       // here): a set posted now could be stored after the server took the finish, in the finished workout but not
       // in its summary. Not logged; its reps stay held, so it can still be logged on this step if the finish fails.
@@ -2927,6 +2935,7 @@ export function useSwonalState() {
         // A finish or start is out (a voice "next" during it): stay put, or the finish would leave this client on
         // that step, and the start would leave the old routine shown over the new workout's session.
         if (finishesInFlightRef.current > 0 || startsInFlightRef.current > 0) return 'unchanged';
+        if (!sessionMatchesStart(installedSession.current ?? undefined, sharedSessionIdRef.current)) return 'unchanged';
         const nextIdx = Math.max(0, Math.min(routineSteps.length - 1, currentStepIdx + delta));
         // A press at either end changes nothing, so it leaves a pending start alone.
         const step = routineSteps[nextIdx];

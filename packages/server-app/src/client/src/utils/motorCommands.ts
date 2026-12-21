@@ -99,7 +99,8 @@ export function stepLoadMessage(
 ): Record<string, unknown> {
   return {
     type: 'step_load',
-    ...(sessionId ? { sessionId } : {}),
+    // Explicit null restores Free Lift only if no replacement session has started.
+    ...(sessionId === null ? { requireNoSession: true } : sessionId ? { sessionId } : {}),
     id,
     ...(userId ? { userId } : {}),
     ...(accessory ? { accessory } : {}),

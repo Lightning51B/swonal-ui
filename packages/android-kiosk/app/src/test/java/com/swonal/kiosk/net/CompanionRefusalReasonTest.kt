@@ -403,6 +403,34 @@ class CompanionRefusalReasonTest {
         }
 
     @Test
+    fun `a late Free Lift attachment reset cannot replace a new workout load`() = withKiosk {
+        val shown = repo.uiStateFlow.value.activeUser!!.id
+        val (ws, received) = companion()
+        daemonReports("standard", modifierPct = 0, weightOn = true)
+        repo.localEngine.setActiveSession("replacement")
+        val owed = stepLoad(ws, received,
+            """{"type":"step_load","id":"new","sessionId":"replacement","userId":"$shown","weight_lb":50}""")
+        assertEquals(StepLoadStatus.OWED, owed.str("state"))
+        received.clear()
+        val reset = stepLoad(ws, received,
+            """{"type":"step_load","id":"late","userId":"$shown","requireNoSession":true,"accessory":"ROPE"}""")
+        assertEquals(StepLoadStatus.DROPPED, reset.str("state"))
+        assertEquals(StepLoadStatus.REASON_SESSION_CHANGED, reset.str("reason"))
+        assertEquals(50.0, repo.owedWeightForTest())
+        assertTrue(motorChanges().isEmpty())
+    }
+
+    @Test
+    fun `Free Lift attachment restoration is accepted after the session ends`() = withKiosk {
+        val shown = repo.uiStateFlow.value.activeUser!!.id
+        val (ws, received) = companion()
+        daemonReports("standard", modifierPct = 0, weightOn = false)
+        val reset = stepLoad(ws, received,
+            """{"type":"step_load","id":"restore","userId":"$shown","requireNoSession":true,"accessory":"ROPE"}""")
+        assertTrue(reset.str("state") in setOf(StepLoadStatus.SENT, StepLoadStatus.OWED), "$reset")
+    }
+
+    @Test
     fun `a previous session cannot load a fixed or AUTO step for the same lifter`() = withKiosk {
         val shown = repo.uiStateFlow.value.activeUser!!.id
         daemonReports("standard", modifierPct = 0, weightOn = false)

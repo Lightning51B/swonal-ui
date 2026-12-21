@@ -1080,13 +1080,20 @@ class EmbeddedSwonalServer(
                 (raw as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
                     ?: return invalid("Invalid sessionId")
             }
+            // An attachment restoration after Finish must never apply over a new session.
+            val requireNoSession = obj["requireNoSession"]?.let { raw ->
+                if (raw != JsonPrimitive(true) || sessionId != null || hasWeight || accessory == null || userId == null) {
+                    return invalid("Invalid Free Lift restoration")
+                }
+                true
+            } ?: false
             if (autoStep != null && weightLb != null) {
                 // An AUTO weight is a lifter's own: without the lifter it can't be worked out, and the step's own
                 // weight would be a placeholder, so nothing is sent.
                 if (userId == null) return invalid("An AUTO step load needs its userId")
                 return repo.applyRemoteAutoStepLoad(id, accessory, autoStep, weightLb, profile, mod, userId, sessionId, ::reply)
             }
-            repo.applyRemoteStepLoad(id, accessory, weightLb, profile, mod, userId, sessionId, ::reply)
+            repo.applyRemoteStepLoad(id, accessory, weightLb, profile, mod, userId, sessionId, requireNoSession, ::reply)
         }
 
         /** Queues [status] for this client alone (see [replies]); safe under the repository's locks. */

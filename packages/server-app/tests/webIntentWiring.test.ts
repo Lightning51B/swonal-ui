@@ -88,7 +88,7 @@ describe('the web client asks for step loads and never turns the weight off to m
     expect(step.match(/activeUser\?\.id\s*\)/g)).toHaveLength(2);
     expect(callback('switchUser')).toMatch(/sendStepIntent\([\s\S]*?,\s*userId,\s*lifterSeq\s*\)/);
     expect(callback('selectFreeExercise')).toMatch(/sendStepIntent\([\s\S]*?,\s*activeUser\?\.id\s*\)/);
-    expect(callback('completeWorkout')).toMatch(/const lifterId = activeUser\?\.id;[\s\S]*sendStepIntent\([^)]*,\s*lifterId\)/);
+    expect(callback('completeWorkout')).toMatch(/const lifterId = activeUser\?\.id;[\s\S]*sendStepIntent\([^)]*,\s*lifterId, undefined, null\)/);
   });
 
   it("drops a lifter switch's suggested weight if the step or exercise changed while the records loaded", () => {
@@ -369,7 +369,7 @@ describe('a workout start or finish changes this client only once the server sai
       'sessionId !== null && sharedSessionIdRef.current !== null && sharedSessionIdRef.current !== sessionId;'
     );
     expect(replaced).toBeGreaterThan(body.indexOf('if (seq !== workoutStartSeqRef.current) return true;'));
-    const ask = body.indexOf('sendStepIntent(activeExercise.accessory, null, lifterId)');
+    const ask = body.indexOf('sendStepIntent(activeExercise.accessory, null, lifterId, undefined, null)');
     expect(body.slice(replaced, ask)).toContain('!replacedElsewhere &&');
   });
 
@@ -651,7 +651,7 @@ describe("on server-app the web client declares a refused step's attachment to t
     const sameSeq = finish.indexOf('if (seq !== workoutStartSeqRef.current) return true;');
     const cleared = finish.indexOf('sendDeclaration(accessoryDeclaration.workoutEnded());', sameSeq);
     expect(cleared).toBeGreaterThan(sameSeq);
-    expect(cleared).toBeLessThan(finish.indexOf('sendStepIntent(activeExercise.accessory, null, lifterId)'));
+    expect(cleared).toBeLessThan(finish.indexOf('sendStepIntent(activeExercise.accessory, null, lifterId, undefined, null)'));
   });
 
   it("notes its own finish before it goes out, so that finish's session update clears nothing, and restores it on failure", () => {
