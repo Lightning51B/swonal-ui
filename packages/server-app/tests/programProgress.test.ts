@@ -2,8 +2,19 @@ import { expect, it } from 'vitest';
 import { prisma } from '../src/server/db';
 import { randomUUID } from 'node:crypto';
 import { stableId } from '../src/server/services/programIds';
-import { newRun } from '../src/server/services/programRun';
+import { newRun, resolveRunWindows } from '../src/server/services/programRun';
 import { changeProgram, createProgram, insertProgram, listPrograms, programClock } from '../src/server/services/programs';
+
+it('ignores empty windows without losing real pauses or interrupting the active program', () => {
+  const a = randomUUID();
+  const b = randomUUID();
+  const [active, paused] = resolveRunWindows([
+    { id: a, createdAtMs: 30, run: newRun(a, 30) },
+    { id: b, createdAtMs: 10, run: { ...newRun(b, 40), status: 'paused', windows: [[10, 20], [40, 40]] } },
+  ]);
+  expect(active.status).toBe('active');
+  expect(paused.windows).toEqual([[10, 20]]);
+});
 
 it('credits the next routine early while unrelated sessions and calendar extras stay separate', async () => {
   const { id: userId } = await prisma.user.create({ data: { name: 'Lifter' } });

@@ -57,7 +57,8 @@ export const changeSchema = z.object({
 // including when the later run was subsequently paused. Leave sync records intact.
 export function resolveRunWindows(plans: { id: string; createdAtMs: number; run: Run }[]) {
   const events = plans.flatMap(({ run }, index) => {
-    const windows = run.windows.map(([start, end]) => ({ index, start, end }));
+    const windows = run.windows.filter(([start, end]) => start < end)
+      .map(([start, end]) => ({ index, start, end }));
     if (run.status === 'active') windows.push({ index, start: run.since, end: Infinity });
     return windows;
   });

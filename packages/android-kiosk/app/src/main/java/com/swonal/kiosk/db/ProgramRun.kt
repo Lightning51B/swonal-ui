@@ -57,7 +57,7 @@ private data class Activation(val index: Int, val start: Long, val end: Long?)
 internal fun resolveRunWindows(plans: List<TrainingProgram>): List<ProgramRun> {
     val events = plans.flatMapIndexed { i, plan ->
         val run = plan.state
-        run.windows.map { Activation(i, it[0], it[1]) } +
+        run.windows.filter { it[0] < it[1] }.map { Activation(i, it[0], it[1]) } +
             listOfNotNull(if (run.status == "active") Activation(i, run.since, null) else null)
     }.sortedWith(compareBy<Activation> { it.start }
         .thenBy { plans[it.index].createdAtMs }.thenByDescending { plans[it.index].id })

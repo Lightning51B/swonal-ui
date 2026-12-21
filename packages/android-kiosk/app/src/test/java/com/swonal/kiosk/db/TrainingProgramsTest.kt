@@ -535,6 +535,17 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun emptyWindowDoesNotInterruptActiveProgram() {
+        val active = TrainingProgram("user", "Active", listOf(listOf("template")),
+            id = "a", createdAtMs = 30, run = ProgramRun("a", 30))
+        val paused = active.copy(id = "b", createdAtMs = 10, run = ProgramRun("b", 40,
+            status = "paused", windows = listOf(listOf(10L, 20L), listOf(40L, 40L))))
+        val runs = resolveRunWindows(listOf(active, paused))
+        assertEquals("active", runs[0].status)
+        assertEquals(listOf(listOf(10L, 20L)), runs[1].windows)
+    }
+
+    @Test
     fun legacyResumeKeepsEarlierOwnerOrStandaloneGap() = runBlocking {
         for ((offset, pause) in listOf(null to false, -1000L to false, 120000L to false, 120000L to true)) {
             val previous = offset != null
