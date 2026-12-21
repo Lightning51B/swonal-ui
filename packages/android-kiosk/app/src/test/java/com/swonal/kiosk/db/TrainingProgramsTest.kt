@@ -569,10 +569,16 @@ class TrainingProgramsTest {
                 )
                 repeat(2) { db.applyPulledSync(delayed) }
                 assertEquals(1, db.listPrograms(user.id).single { it.id == b }.completed)
-                if (previous && !pause) {
-                    val legacy = db.collectSyncPushRequest().programs.single { it.id == a }.state.copy(prior = emptyList())
-                    assertTrue(legacy.activeAt(boundary - 1))
-                    assertFalse(legacy.activeAt(boundary))
+                if (previous) {
+                    for (wire in listOf(db.collectSyncPushRequest().programs, db.exportRestoreBundle().programs)) {
+                        // Model the target kiosk, which discards prior before resolving activations.
+                        val legacy = wire.map { it.copy(run = it.state.copy(prior = emptyList())) }
+                        val runs = resolveRunWindows(legacy)
+                        fun owner(at: Long) = legacy.indices.single { runs[it].activeAt(at) }.let { legacy[it].id }
+                        assertEquals(a, owner(now + 30000))
+                        assertEquals(a, owner(boundary - 1))
+                        assertEquals(b, owner(boundary))
+                    }
                 }
             } finally { db.close() }
         }

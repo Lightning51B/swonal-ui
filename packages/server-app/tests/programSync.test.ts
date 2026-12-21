@@ -240,10 +240,17 @@ it.each([
   await push(delayed);
   const resumed = (await listPrograms(userId)).find(p => p.id === second)!;
   expect(resumed.history.map(h => h.completedAtMs)).toEqual([revision + 1]);
-  if (previous && !pause) {
-    // Target kiosks only read ordinary windows, ignoring prior.
-    const stored = await prisma.trainingProgram.findUniqueOrThrow({ where: { id: first } });
-    expect(JSON.parse(stored.runJson!).windows).toEqual([[time - 1000, revision + 1]]);
+  if (previous) {
+    // The old kiosk ignores prior and reads the ordinary windows on both paths.
+    const { port } = server.address() as AddressInfo;
+    for (const path of ['pull', 'restore-bundle']) {
+      const result = await fetch(`http://127.0.0.1:${port}/${path}`);
+      expect(result.status).toBe(200);
+      const { programs } = await result.json();
+      const outgoing = programs.find((p: { id: string }) => p.id === first).run;
+      expect(outgoing.windows).toEqual([[time - 1000, revision + 1]]);
+      expect(programs.find((p: { id: string }) => p.id === second).run.since).toBe(revision + 1);
+    }
   }
 });
 
@@ -268,4 +275,18 @@ it('backfills missing program clocks once on replay and retains them on pull and
       expect(body.sessions.find((s: { id: string }) => s.id === row.id)?.programClocks).toEqual(row.programClocks);
     }
   }
+});
+
+it('restores the missing owner before replaying a session without dirty sets or templates', async () => {
+  const id = randomUUID(), owner = randomUUID();
+  const startedAt = new Date().toISOString();
+  const sessions = [{ id, userId: owner, templateId: randomUUID(), startedAt, completedAt: startedAt, programClocks: {} }];
+  for (const name of ['Original', 'Stale retry']) {
+    const replay = await push({ lifterProfiles: [{ id: owner, name, updatedAtMs: Date.now() }], sessions });
+    expect(replay.acceptedCounts.sessions).toBe(1);
+  }
+  expect(await prisma.user.findUniqueOrThrow({ where: { id: owner } })).toMatchObject({ name: 'Original' });
+  expect(await prisma.workoutSession.findUniqueOrThrow({ where: { id } })).toMatchObject({
+    userId: owner, templateId: null, programClocks: '{}',
+  });
 });

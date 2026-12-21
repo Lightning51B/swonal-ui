@@ -426,11 +426,17 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
         out
     }
     val users = readUsers("dirty_sync = 1").filterNot { isUntouchedDemoSeedUser(it.id, it.updatedAtMs) }
-    // The unchanged profile of every lifter a pushed set records: the server stores a lifter only if
-    // it has that profile (it may never have had it, e.g. after a restore). Sent apart from users, so
-    // the server only creates a missing profile from it and never merges it over one it has.
+    // Send clean owners create-only, including a session-only replay after
+    // rollback. Use the same predicate as the export so prepared starts stay local.
+    val includeSessions = if (includeLogParents) " OR id IN (SELECT session_id FROM set_logs WHERE dirty_sync=1)" else ""
+    val outgoingSessions = "prepared = 0 AND (dirty_sync = 1$includeSessions)"
     val lifterProfiles = readUsers(
-        "dirty_sync = 0 AND id IN (SELECT user_id FROM set_logs WHERE dirty_sync = 1 AND user_id_inferred = 0 AND user_id IS NOT NULL UNION SELECT user_id FROM program_shelves WHERE dirty_sync=1 UNION SELECT user_id FROM workout_templates WHERE dirty_sync=1)"
+        """dirty_sync = 0 AND id IN (
+            SELECT user_id FROM set_logs WHERE dirty_sync = 1 AND user_id_inferred = 0 AND user_id IS NOT NULL
+            UNION SELECT user_id FROM program_shelves WHERE dirty_sync=1
+            UNION SELECT user_id FROM workout_templates WHERE dirty_sync=1
+            UNION SELECT user_id FROM workout_sessions WHERE $outgoingSessions
+        )"""
     ).filterNot { isUntouchedDemoSeedUser(it.id, it.updatedAtMs) }
 
     val exercises = mutableListOf<StoredExerciseSyncRecord>()
@@ -473,9 +479,8 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
     }
 
     val sessions = mutableListOf<StoredSessionSyncRecord>()
-    val includeSessions = if (includeLogParents) " OR id IN (SELECT session_id FROM set_logs WHERE dirty_sync=1)" else ""
     c.prepare(
-        "SELECT id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, deleted_at_ms, heart_rate_summary_json, program_clocks FROM workout_sessions WHERE prepared = 0 AND (dirty_sync = 1$includeSessions)"
+        "SELECT id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, deleted_at_ms, heart_rate_summary_json, program_clocks FROM workout_sessions WHERE $outgoingSessions"
     ).useStmt { s ->
         while (s.step()) {
             sessions += StoredSessionSyncRecord(

@@ -317,9 +317,13 @@ async function transition(tx: Prisma.TransactionClient, userId: string, id: stri
     const run = plan.run;
     const overlaps = status === 'active' && run.windows.some(([start, end]) => start < boundary && boundary < end);
     if ((run.status === 'active' && (settle || plan.id === id)) || overlaps) {
-      const windows = closeRun(effective[i], boundary, starts);
-      const prior = [...run.prior];
       const current = effective[i];
+      // Legacy kiosks only read windows. A separate pause closes at this
+      // run's next revision, then a subsequent activation clips the overlap.
+      const stop = status !== 'active' && current.status === 'active' && current.since <= at
+        ? transitionTime(run, at) : boundary;
+      const windows = closeRun(current, stop, starts.filter(start => start >= stop));
+      const prior = [...run.prior];
       for (const [start, end] of current.windows) {
         if (end > boundary) prior.push([Math.max(start, boundary), end, revision]);
       }

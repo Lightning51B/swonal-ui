@@ -28,7 +28,7 @@ data class ProgramRun(
     fun closedWindows(at: Long, starts: Set<Long>): List<List<Long>> {
         val kept = windows.filter { it[0] < at }.map { listOf(it[0], minOf(it[1], at)) }.toMutableList()
         if (status == "active" && since < at) kept.add(listOf(since, at))
-        for (start in starts) if (activeAt(start)) kept.add(listOf(start, start + 1))
+        for (start in starts) if (start >= at && activeAt(start)) kept.add(listOf(start, start + 1))
         return kept
     }
     fun validate() {
@@ -150,8 +150,12 @@ internal fun transitionProgram(c: SQLiteConnection, original: TrainingProgram, a
             val until = run.revision + 1
             if (!resume && current.status == "active" && until > maxOf(run.since, at))
                 prior.add(listOf(maxOf(run.since, at), until, revision))
+            // Legacy readers ignore prior. Keep the pause interval in ordinary
+            // windows until a subsequent activation clips it at its own boundary.
+            val stop = if (status != "active" && current.status == "active" && current.since <= at)
+                run.nextRevision(at) else boundary
             val closed = run.copy(prior = prior, status = if (run.status == "active") "paused" else run.status,
-                revision = revision, windows = current.closedWindows(boundary, starts))
+                revision = revision, windows = current.closedWindows(stop, starts))
             if (plan.id == original.id) target = closed else saveRun(c, plan, closed, true)
             reserved.addAll(closed.windows)
         } else reserved.addAll(run.windows)

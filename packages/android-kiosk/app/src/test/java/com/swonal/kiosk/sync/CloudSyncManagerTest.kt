@@ -325,7 +325,12 @@ class CloudSyncManagerTest {
                         assertTrue(syncManager.syncNow().isSuccess)
                         val sent = batches.filter { it.contains(linkedSession.id) }
                         assertEquals(if (attempt == 0) 1 else 0, sent.size)
-                        if (attempt == 0) assertTrue(sent.single().contains("\"programClocks\":{}"))
+                        if (attempt == 0) {
+                            val replay = SwonalJson.decodeFromString(com.swonal.kiosk.db.SyncPushRequest.serializer(), sent.single())
+                            assertTrue(replay.users.isEmpty() && replay.templates.isEmpty() && replay.setLogs.isEmpty())
+                            assertEquals(listOf(user.id), replay.lifterProfiles.map { it.id })
+                            assertEquals(emptyMap<String, Long>(), replay.sessions.single { it.id == linkedSession.id }.programClocks)
+                        }
                     }
                     clocks.set(false)
                     assertTrue(syncManager.syncNow().isSuccess)
