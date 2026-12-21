@@ -201,3 +201,24 @@ it('uses the recorded run for delayed sessions and keeps explicit standalone ses
   expect(current.find(p => p.id === first)?.completed).toBe(1);
   expect(current.find(p => p.id === second)?.completed).toBe(0);
 });
+
+it.each([false, true])('honors the legacy resume boundary with an earlier active run = %s', async previous => {
+  const { id: userId } = await prisma.user.create({ data: { name: 'Legacy' } });
+  const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
+  const a = randomUUID(), b = randomUUID(), first = randomUUID(), second = randomUUID();
+  const time = Date.now();
+  const revision = time + 60000;
+  const old = { id: first, userId, name: 'Old', weeks: [[a]], createdAtMs: time - 1000,
+    run: { root: first, since: time - 1000, revision: time - 1000 } };
+  const next = { id: second, userId, name: 'New', weeks: [[b]], createdAtMs: time - 3000,
+    run: { root: second, since: time - 3000, revision, status: 'paused', windows: [[time - 3000, time - 2000]] } };
+  await push({ templates: [a, b].map(id => ({ id, userId, name: id })), programs: previous ? [old, next] : [next] });
+  await changeProgram({ userId, programId: second, action: 'resume' });
+  const sessionId = randomUUID();
+  const timestamp = new Date(time + 30000).toISOString();
+  await push({ sessions: [{ id: sessionId, userId, templateId: previous ? a : b, startedAt: timestamp, completedAt: timestamp }],
+    setLogs: [{ id: randomUUID(), sessionId, exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 5, timestamp }] });
+  const plans = await listPrograms(userId);
+  if (previous) expect(plans.find(p => p.id === first)?.completed).toBe(1);
+  expect(plans.find(p => p.id === second)?.completed).toBe(0);
+});

@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { prisma } from '../src/server/db';
 import { randomUUID } from 'node:crypto';
 import { stableId } from '../src/server/services/programIds';
-import { activeAt, newRun } from '../src/server/services/programRun';
+import { newRun } from '../src/server/services/programRun';
 import { changeProgram, createProgram, insertProgram, listPrograms, programClock } from '../src/server/services/programs';
 
 it('credits the next routine early while unrelated sessions and calendar extras stay separate', async () => {
@@ -75,7 +75,7 @@ it('credits immediate completions for creation, resume, repeat and library enrol
     expect(plans.filter(p => p.run.status === 'active').map(p => p.id)).toEqual([current]);
     const active = plans.find(p => p.id === current)!;
     expect(active.run.revision).toBeGreaterThanOrEqual(at);
-    expect(activeAt(active.run, Date.now())).toBe(true);
+    expect(JSON.parse(await programClock(prisma))[current]).toBe(active.run.revision);
     expect(plans.find(p => p.id === previous)?.run.status).toBe('paused');
     await prisma.workoutSession.create({
       data: {
@@ -196,7 +196,7 @@ it('rolls back a failed switch and resumes a lone future-dated program on local 
   const resumed = await changeProgram({ userId, programId: id, action: 'resume', revision: paused.run.revision });
   await expect(changeProgram({ userId, programId: id, action: 'pause', revision: paused.run.revision }))
     .rejects.toThrow('Program changed');
-  expect(resumed.run.since).toBeLessThanOrEqual(Date.now());
+  expect(resumed.run.since).toBe(paused.run.revision + 1);
   const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
   await prisma.workoutSession.create({
     data: {
@@ -239,4 +239,20 @@ it('retains an existing completion when resume falls inside a saved interval', a
   for (const action of ['resume', 'pause', 'resume']) {
     expect((await changeProgram({ userId, programId: id, action })).completed).toBe(1);
   }
+});
+
+it('credits a captured start before the only synced program’s creation time', async () => {
+  const { id: userId } = await prisma.user.create({ data: { name: 'Fast peer' } });
+  const { id: templateId } = await prisma.workoutTemplate.create({ data: { userId, name: 'Slot', blocksJson: '[]' } });
+  const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
+  const id = randomUUID(), future = Date.now() + 60000;
+  await prisma.$transaction(tx => insertProgram(tx, { userId, id, name: 'Peer', weeks: [[templateId]],
+    createdAtMs: future, run: newRun(id, future) }, true));
+  const session = await prisma.workoutSession.create({ data: {
+    userId, templateId, programClocks: await programClock(prisma), startedAt: new Date(),
+    setLogs: { create: [{ exerciseId, setNumber: 1, weightLb: 20, repsCompleted: 10, volumeLb: 200 }] },
+  } });
+  expect((await listPrograms(userId))[0].completed).toBe(0);
+  await prisma.workoutSession.update({ where: { id: session.id }, data: { completedAt: new Date() } });
+  expect((await listPrograms(userId))[0].completed).toBe(1);
 });

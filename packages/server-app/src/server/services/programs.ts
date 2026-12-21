@@ -155,7 +155,8 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
   const sessions = await db.workoutSession.findMany({
     where: {
       deletedAtMs: null,
-      startedAt: { gte: new Date(earliest) },
+      // An explicit run ID can predate every peer timestamp after clock skew.
+      OR: [{ startedAt: { gte: new Date(earliest) } }, { programClocks: { not: null } }],
       completedAt: { not: null },
       templateId: { not: null },
       setLogs: { some: logged },
@@ -301,6 +302,10 @@ async function transition(tx: Prisma.TransactionClient, userId: string, id: stri
   for (const plan of plans) {
     if (plan.id === id || status === 'active' || (settle && plan.run.status === 'active')) revision = transitionTime(plan.run, revision);
   }
+  // Older peers had no session snapshot. A resume on those peers took effect
+  // at the resumed run's next revision, including a future preference edit.
+  const resume = status === 'active' && plans.some(plan => plan.id === id);
+  const boundary = resume ? transitionTime(initial, at) : at;
   let target = initial;
   // A session recorded while paused must not become a completion on resume.
   const reserved = starts.map(start => [start, start + 1]);
@@ -314,8 +319,9 @@ async function transition(tx: Prisma.TransactionClient, userId: string, id: stri
       for (const [start, end] of current.windows) {
         if (end > at) prior.push([Math.max(start, at), end, revision]);
       }
-      if (current.status === 'active' && run.revision >= at)
-        prior.push([Math.max(run.since, at), run.revision + 1, revision]);
+      const end = Math.max(boundary, run.revision + 1);
+      if (current.status === 'active' && end > Math.max(run.since, at))
+        prior.push([Math.max(run.since, at), end, revision]);
       const closed: Run = { ...run, windows, prior, status: run.status === 'active' ? 'paused' : run.status, revision };
       if (plan.id === id) target = closed;
       else await saveRun(tx, plan.id, closed);
@@ -324,7 +330,7 @@ async function transition(tx: Prisma.TransactionClient, userId: string, id: stri
       for (const window of run.windows) reserved.push(window);
     }
   }
-  return status === 'active' ? openRun(target, at, revision, reserved) : { ...target, status, revision };
+  return status === 'active' ? openRun(target, boundary, revision, reserved) : { ...target, status, revision };
 }
 
 export async function changeProgram(input: unknown) {

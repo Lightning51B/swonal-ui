@@ -241,7 +241,7 @@ internal fun listProgramsUnlocked(c: SQLiteConnection, userId: String): List<Tra
 
         JOIN exercises e ON e.id = sl.exercise_id
         WHERE COALESCE(sl.user_id,ws.user_id) = ? AND ws.completed_at IS NOT NULL AND ws.deleted_at_ms IS NULL
-          AND ws.template_id IS NOT NULL AND ws.started_at >= ?
+          AND ws.template_id IS NOT NULL AND (ws.started_at >= ? OR ws.program_clocks IS NOT NULL)
         ORDER BY ws.completed_at, ws.id, sl.timestamp, sl.id
     """.trimIndent()).useStmt { s ->
         s.bindText(1, userId)

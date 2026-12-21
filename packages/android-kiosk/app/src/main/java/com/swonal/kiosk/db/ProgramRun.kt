@@ -125,6 +125,10 @@ internal fun transitionProgram(c: SQLiteConnection, original: TrainingProgram, a
     val effective = resolveRunWindows(plans)
     val starts = sessionStarts(c, original.userId, at)
     val settle = status == "active" || plans.indices.any { plans[it].id == original.id && effective[it].status == "active" }
+    // A legacy resume takes effect at the selected run's next revision.
+    // Sessions with a snapshot use their recorded owner immediately.
+    val resume = status == "active" && plans.any { it.id == original.id }
+    val boundary = if (resume) original.state.nextRevision(at) else at
     var target = original.state
     var revision = maxOf(at, target.revision)
     for (plan in plans) {
@@ -142,8 +146,9 @@ internal fun transitionProgram(c: SQLiteConnection, original: TrainingProgram, a
             for ((start, end) in current.windows) {
                 if (end > at) prior.add(listOf(maxOf(start, at), end, revision))
             }
-            if (current.status == "active" && run.revision >= at)
-                prior.add(listOf(maxOf(run.since, at), run.revision + 1, revision))
+            val until = maxOf(boundary, run.revision + 1)
+            if (current.status == "active" && until > maxOf(run.since, at))
+                prior.add(listOf(maxOf(run.since, at), until, revision))
             val closed = run.copy(prior = prior, status = if (run.status == "active") "paused" else run.status,
                 revision = revision, windows = effective[i].closedWindows(at, starts))
             if (plan.id == original.id) target = closed else saveRun(c, plan, closed, true)
@@ -151,10 +156,10 @@ internal fun transitionProgram(c: SQLiteConnection, original: TrainingProgram, a
         } else reserved.addAll(run.windows)
     }
     if (status != "active") return target.copy(status = status, revision = revision)
-    var since = at
+    var since = boundary
     val windows = target.windows.toMutableList()
     for ((start, end) in reserved.sortedBy { it[0] }) {
-        if (start < at || end <= start) continue
+        if (start < boundary || end <= start) continue
         if (since < start) windows.add(listOf(since, start))
         since = maxOf(since, end)
     }

@@ -5,6 +5,7 @@ import androidx.sqlite.execSQL
 import com.swonal.kiosk.db.history.deleteHistoryWorkout
 import com.swonal.kiosk.db.history.undoHistoryEdit
 import com.swonal.kiosk.model.Exercise
+import com.swonal.kiosk.model.SwonalJson
 import com.swonal.kiosk.model.ExercisePref
 import com.swonal.kiosk.model.ExerciseSettingsPolicy
 import com.swonal.kiosk.model.Units
@@ -370,7 +371,7 @@ class TrainingProgramsTest {
             db.applyPulledSync(SyncPullResponse(programs = listOf(peer)))
             assertEquals(listOf(1, 1), db.listPrograms(user.id).map { it.completed })
             val resumed = db.changeProgram(ProgramChange(user.id, id, "resume"))
-            assertTrue(resumed.state.activeAt(System.currentTimeMillis()))
+            assertEquals(resumed.state.revision, db.withDb { c -> SwonalJson.decodeFromString<Map<String, Long>>(programClock(c))[id] })
             assertEquals(1, resumed.completed)
             val repeated = db.changeProgram(ProgramChange(user.id, id, "repeat"))
             assertTrue(repeated.state.activeAt(System.currentTimeMillis()))
@@ -473,6 +474,54 @@ class TrainingProgramsTest {
             assertEquals(paused.state.prior, updated.state.prior)
             assertEquals(1, updated.completed)
         } finally { db.close() }
+    }
+
+    @Test
+    fun recoveredWorkoutPredatingTheOnlyPeerProgramCountsAfterCompletion() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val exercise = db.createExercise("Press", "Chest")
+            val template = db.createTemplate(user.id, "Slot", null, emptyList())
+            val id = java.util.UUID.randomUUID().toString()
+            val future = System.currentTimeMillis() + 60000
+            val plan = TrainingProgram(user.id, "Fast peer", listOf(listOf(template.id)),
+                id = id, createdAtMs = future, run = ProgramRun(id, future))
+            db.applyPulledSync(SyncPullResponse(programs = listOf(plan)))
+            val session = db.createSession(user.id, template.id)
+            db.insertSetAndEvaluatePr(session.id, user.id, exercise.id, 1, "standard", 0, 20.0, 8, 160.0, null, 25.0)
+            assertEquals(session.id, db.interruptedSession(plan))
+            db.markSessionCompleted(session.id)
+            assertEquals(1, db.listPrograms(user.id).single().completed)
+        } finally { db.close() }
+    }
+
+    @Test
+    fun legacyResumeKeepsEarlierOwnerOrStandaloneGap() = runBlocking {
+        for (previous in listOf(false, true)) {
+            val db = SwonalDatabase(":memory:")
+            try {
+                val user = db.createUser("Lifter")
+                val exercise = db.createExercise("Press", "Chest")
+                val template = db.createTemplate(user.id, "Slot", null, emptyList())
+                val now = System.currentTimeMillis()
+                val a = java.util.UUID.randomUUID().toString()
+                val b = java.util.UUID.randomUUID().toString()
+                val old = TrainingProgram(user.id, "Previous", listOf(listOf(template.id)),
+                    id = a, createdAtMs = now - 1000, run = ProgramRun(a, now - 1000))
+                val next = old.copy(id = b, createdAtMs = now - 3000, run = ProgramRun(b, now + 60000,
+                    since = now - 3000, status = "paused", windows = listOf(listOf(now - 3000, now - 2000))))
+                db.applyPulledSync(SyncPullResponse(programs = if (previous) listOf(old, next) else listOf(next)))
+                db.changeProgram(ProgramChange(user.id, b, "resume"))
+                val started = com.swonal.kiosk.util.IsoTime.formatUtc(now + 30000)
+                val session = StoredSessionSyncRecord("late", user.id, template.id, started, started, updatedAtMs = now + 30000)
+                val log = StoredSetLogSyncRecord("log", session.id, exercise.id, timestamp = started, updatedAtMs = now + 30000)
+                db.applyPulledSync(SyncPullResponse(sessions = listOf(session), setLogs = listOf(log)))
+                val plans = db.listPrograms(user.id)
+                if (previous) assertEquals(1, plans.single { it.id == a }.completed)
+                assertEquals(0, plans.single { it.id == b }.completed)
+            } finally { db.close() }
+        }
     }
 
     @Test
