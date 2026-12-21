@@ -100,7 +100,7 @@ const SyncExerciseSchema = z.object({
   tracking: z.enum(TRACKING).nullish().catch(undefined),
   // Built-in catalog bookkeeping (optional: older peers omit it; absent = keep the stored value).
   // Invalid values are treated as absent rather than failing the push.
-  catalogKey: z.string().min(1).max(120).nullish().catch(undefined),
+  catalogKey: z.string().min(1).max(265).nullish().catch(undefined),
   catalogRev: z.number().int().min(1).nullish().catch(undefined),
   /** managedHash of the content the catalog last wrote to this row; null = none (keeps the stored one). */
   catalogHash: z.string().regex(/^[0-9a-f]{64}$/).nullish().catch(undefined),
@@ -269,7 +269,8 @@ const SyncPushSchema = z.object({
   lifterProfiles: z.array(SyncUserSchema).default([]),
   exercises: z.array(SyncExerciseSchema).default([]),
   programShelves: z.array(shelfSchema).default([]),
-  programs: z.array(programRecord).default([]),
+  // Validate identifiable programs separately so one malformed run cannot block unrelated history.
+  programs: z.array(z.object({ id: z.string().min(1).max(128) }).passthrough()).default([]),
   templates: z.array(SyncTemplateSchema).default([]),
   sessions: z.array(SyncSessionSchema).default([]),
   setLogs: z.array(SyncSetLogSchema).default([]),
@@ -381,6 +382,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         personalRecords: 0,
         friends: 0,
       };
+      let programsChanged = false;
       const rejectedPrograms: string[] = [];
       const rejectedTemplates: Array<{ id: string; name: string; unknownExerciseIds: string[] }> = [];
 
@@ -537,8 +539,13 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         for (const [tplIdx, tpl] of bundle.templates.entries()) {
           const existing = await tx.workoutTemplate.findUnique({ where: { id: tpl.id } });
           const cleanBlocks = rewriteBlocksExerciseIds(tpl.blocksJson, exerciseIdRemap);
-          if (!supportsProgramTargets && (requiresProgramTargetsJson(cleanBlocks) ||
-              (existing && requiresProgramTargetsJson(existing.blocksJson)))) continue;
+          // Template ownership is immutable, including for override and extra workouts.
+          if ((existing && existing.userId !== tpl.userId) ||
+              (!supportsProgramTargets && (requiresProgramTargetsJson(cleanBlocks) ||
+                (existing && requiresProgramTargetsJson(existing.blocksJson))))) {
+            rejectedTemplates.push({ id: tpl.id, name: tpl.name, unknownExerciseIds: [] });
+            continue;
+          }
           const scheduleStr = JSON.stringify(tpl.scheduleDays);
           const deletedAt = tpl.deletedAtMs ? new Date(tpl.deletedAtMs) : null;
           const archivedAt =
@@ -568,7 +575,6 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
             await tx.workoutTemplate.update({
               where: { id: tpl.id },
               data: {
-                userId: tpl.userId,
                 name: tpl.name,
                 description: tpl.description ?? null,
                 blocksJson: cleanBlocks,
@@ -585,9 +591,22 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
           await syncShelf(tx, shelf);
           acceptedCounts.programShelves++;
         }
-        for (const plan of bundle.programs) {
+        const rejectedParents = new Set(rejectedTemplates.map((row) => row.id));
+        for (const candidate of bundle.programs) {
+          const parsed = programRecord.safeParse(candidate);
+          if (!parsed.success) {
+            rejectedPrograms.push(candidate.id);
+            continue;
+          }
+          const plan = parsed.data;
+          const parents = [...plan.weeks.flat(), ...Object.values(plan.run?.overrides ?? {}),
+            ...Object.values(plan.run?.extraTemplates ?? {})];
+          if (parents.some((id) => rejectedParents.has(id))) {
+            rejectedPrograms.push(plan.id);
+            continue;
+          }
           try {
-            await insertProgram(tx, plan, true);
+            if (await insertProgram(tx, plan, true)) programsChanged = true;
             acceptedCounts.programs++;
           } catch (error) {
             // Validation runs before any program write. Storage failures must still roll back.
@@ -863,8 +882,8 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
       if (acceptedCounts.exercises > 0) deps.broadcastToClients({ type: 'exercises_updated' });
       if (acceptedCounts.templates > 0) deps.broadcastToClients({ type: 'templates_updated' });
       if (
-        acceptedCounts.users + acceptedCounts.exercises + acceptedCounts.templates + acceptedCounts.programs + acceptedCounts.programShelves + acceptedCounts.sessions >
-        0
+        programsChanged || acceptedCounts.users + acceptedCounts.exercises + acceptedCounts.templates +
+          acceptedCounts.programShelves + acceptedCounts.sessions > 0
       ) {
         deps.notifyTonalSyncPoke?.(bundle.deviceId);
       }

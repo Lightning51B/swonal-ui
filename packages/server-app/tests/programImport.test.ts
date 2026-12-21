@@ -11,7 +11,11 @@ import { prisma } from '../src/server/db';
 import { createSwonalServer } from '../src/server/index';
 import rules from '../../catalog/program-import.json';
 import { matchesDemoUpgrade, mergeCatalog, recoverCatalogPublication } from '../src/server/services/programImport';
-import { CATALOG_EXERCISES } from '../src/server/services/exerciseCatalog';
+import { readProgramLibrary } from '../src/server/services/programLibrary';
+import { programCatalogFingerprint, programIds } from '../src/server/services/catalogSync';
+import { snapshotProgramLibrary } from '../src/server/services/backupService';
+import { stableId } from '../src/server/services/programIds';
+import { CATALOG_EXERCISES, reconcileExerciseCatalog } from '../src/server/services/exerciseCatalog';
 
 it('imports only program workouts and their missing movements, without overwriting or enrolling', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'program-test-'));
@@ -84,7 +88,14 @@ it('imports only program workouts and their missing movements, without overwriti
     second.close();
     const transact = prisma.$transaction.bind(prisma);
     const failCommit = vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (run: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
-      return transact(async tx => { await run(tx); throw new Error('Transaction rolled back after publication'); });
+      return transact(async tx => {
+        await run(tx);
+        await expect(readProgramLibrary()).rejects.toThrow('Catalog publication');
+        expect(() => programIds()).toThrow('Catalog publication');
+        expect(programCatalogFingerprint()).toBeUndefined();
+        expect(() => snapshotProgramLibrary(join(dir, 'uncommitted.db'))).toThrow('Catalog publication');
+        throw new Error('Transaction rolled back after publication');
+      });
     }) as typeof prisma.$transaction);
     try {
       await expect(mergeCatalog(src, join(dir, 'rollback.db'), () => true)).rejects.toThrow('Transaction rolled back');
@@ -246,6 +257,10 @@ it('creates new movements once and rejects a mismatched V1 setup before publicat
     expect((await (await upload('neutral-curl', 1)).json()).movementsAdded).toBeGreaterThanOrEqual(2);
     expect((await (await upload('neutral-curl', 2)).json()).movementsAdded).toBe(0);
     expect(readFileSync(join(dir, 'media/program-neutral-curl.mp4')).at(-1)).toBe(1);
+    // A receiver can have the canonical URL from exercise sync before the clip arrives.
+    rmSync(join(dir, 'media/program-neutral-curl.mp4'));
+    expect((await upload('neutral-curl', 3)).status).toBe(200);
+    expect(readFileSync(join(dir, 'media/program-neutral-curl.mp4')).at(-1)).toBe(3);
     const bench = await prisma.exercise.findFirstOrThrow({ where: { catalogKey: 'bench-press' } });
     try {
       expect((await upload('bench-press', 1)).status).toBe(200);
@@ -276,6 +291,27 @@ it('creates new movements once and rejects a mismatched V1 setup before publicat
     await prisma.exercise.deleteMany({ where });
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('repairs a stripped long movement key only for a matching live deterministic identity', async () => {
+  const key = 'imported-' + '61'.repeat(56);
+  const id = stableId('swonal:movement:' + key);
+  const entry = { ...CATALOG_EXERCISES[0], key, id, name: 'Long-key movement' };
+  const where = { id };
+  const reconcile = () => reconcileExerciseCatalog(prisma, { insertOnly: true, entries: [entry], legacy: [] });
+  try {
+    await reconcile();
+    await prisma.exercise.update({ where, data: { catalogKey: null, name: 'Independent exercise' } });
+    expect((await reconcile()).linked).toBe(0);
+    await prisma.exercise.update({ where, data: { name: entry.name, deletedAt: new Date() } });
+    expect((await reconcile()).linked).toBe(0);
+    await prisma.exercise.update({ where, data: { deletedAt: null } });
+    expect((await reconcile()).linked).toBe(1);
+    expect((await prisma.exercise.findUniqueOrThrow({ where })).catalogKey).toBe(key);
+    expect((await reconcile()).linked).toBe(0);
+  } finally {
+    await prisma.exercise.deleteMany({ where });
   }
 });
 

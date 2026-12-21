@@ -28,3 +28,11 @@ describe('Kiosk AUTO starting weight on routine items', () => {
     expect(WorkoutItemSchema.parse({ ...item, autoWeight: 'yes' }).autoWeight).toBeUndefined();
   });
 });
+
+it('round trips long imported sets and refuses fixed-weight percentages', () => {
+  const targets = Array.from({ length: 100 }, () => ({ reps: 500, programLoadPct: 75 }));
+  const grouped = { ...item, sets: 100, targetReps: 500, setTargets: targets };
+  expect(WorkoutItemSchema.parse({ ...grouped, autoWeight: true })).toMatchObject(grouped);
+  expect(WorkoutItemSchema.safeParse(grouped).success).toBe(false);
+  expect(WorkoutItemSchema.safeParse({ ...item, autoWeight: false, programLoadPct: 80 }).success).toBe(false);
+});

@@ -405,7 +405,7 @@ suspend fun SwonalDatabase.countDirtySyncRows(): Int = withDb { c ->
     total.toInt()
 }
 
-suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kiosk"): SyncPushRequest = withDb { c ->
+suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kiosk", includeLogParents: Boolean = false): SyncPushRequest = withDb { c ->
     fun readUsers(where: String): List<StoredUserSyncRecord> = c.prepare(
         "SELECT id, name, avatar_color, preferred_music_provider, theme_mode, accent_color, weight_unit, nostr_pub_key_hex, nostr_npub, nostr_relays_json, share_workouts, demo_pip_enabled, created_at, updated_at, updated_at_ms, deleted_at_ms, week_start FROM users WHERE $where"
     ).useStmt { s ->
@@ -473,8 +473,9 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
     }
 
     val sessions = mutableListOf<StoredSessionSyncRecord>()
+    val includeSessions = if (includeLogParents) " OR id IN (SELECT session_id FROM set_logs WHERE dirty_sync=1)" else ""
     c.prepare(
-        "SELECT id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, deleted_at_ms, heart_rate_summary_json FROM workout_sessions WHERE dirty_sync = 1"
+        "SELECT id, user_id, template_id, started_at, completed_at, total_volume, updated_at_ms, deleted_at_ms, heart_rate_summary_json FROM workout_sessions WHERE dirty_sync = 1$includeSessions"
     ).useStmt { s ->
         while (s.step()) {
             sessions += StoredSessionSyncRecord(
@@ -558,7 +559,8 @@ internal suspend fun SwonalDatabase.markProgramLinkedSessionsDirty(templateIds: 
 
 suspend fun SwonalDatabase.markPushedClean(
     pushed: SyncPushRequest,
-    exerciseIdRemap: Map<String, String> = emptyMap()
+    exerciseIdRemap: Map<String, String> = emptyMap(),
+    missing: Set<String> = emptySet()
 ) = withTx { c ->
     // Remap any local exercise UUIDs that matched a pre-existing canonical server Exercise by name
     for ((oldId, newId) in exerciseIdRemap) {
@@ -578,6 +580,12 @@ suspend fun SwonalDatabase.markPushedClean(
     }
     clearDirty("users", pushed.users.map { it.id }, pushed.users.associate { it.id to it.updatedAtMs })
     clearDirty("exercises", pushed.exercises.map { exerciseIdRemap[it.id] ?: it.id }, pushed.exercises.associate { (exerciseIdRemap[it.id] ?: it.id) to it.updatedAtMs })
+    for (id in missing) {
+        c.prepare("UPDATE exercises SET dirty_sync=1 WHERE id=?").useStmt { stmt ->
+            stmt.bindText(1, exerciseIdRemap[id] ?: id)
+            stmt.step()
+        }
+    }
     for (item in pushed.programShelves) {
         c.prepare("UPDATE program_shelves SET dirty_sync=0 WHERE user_id=? AND updated_at_ms=?").useStmt {
             it.bindText(1,item.userId)

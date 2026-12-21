@@ -13,7 +13,7 @@ import type { Prisma } from '@prisma/client';
 import { isRequestAuthenticated } from './authService';
 import { stableId } from './programIds';
 import { type CatalogExercise, CATALOG_EXERCISES, reconcileExerciseCatalog } from './exerciseCatalog';
-import { programLibraryPath } from './programLibrary';
+import { catalogVersion, guardCatalogRead, programLibraryPath } from './programLibrary';
 
 export const MAX_ANIMATIONS = 256;
 export const MAX_CLIP = 4 * 1024 * 1024;
@@ -36,7 +36,7 @@ export function matchesDemoUpgrade(key: string, url: string, dir: string, clip: 
 
 export function mediaDirectory() {
   const root = basename(__dirname) === 'server' ? '../..' : '../../..';
-  return process.env.MEDIA_DIR || (existsSync('/data/media') ? '/data/media' : join(__dirname, root, 'data/media'));
+  return process.env.MEDIA_DIR || (process.env.DATABASE_URL?.startsWith('file:/data/') || existsSync('/data/media') ? '/data/media' : join(__dirname, root, 'data/media'));
 }
 
 export const MAX_BYTES = 128 * 1024 * 1024;
@@ -54,7 +54,10 @@ function query(path: string, sql: string) {
 
 export function programWorkouts() {
   const path = programLibraryPath();
-  return existsSync(path) ? query(path, rules.workouts) : [];
+  const check = guardCatalogRead(path);
+  const rows = existsSync(path) ? query(path, rules.workouts) : [];
+  check();
+  return rows;
 }
 
 async function addMovements(path: string, beforeCommit?: () => void, animation?: (key: string, protectedUrl?: string) => string | undefined,
@@ -112,7 +115,11 @@ async function addMovements(path: string, beforeCommit?: () => void, animation?:
 export async function addInstalledProgramMovements() {
   await recoverCatalogPublication();
   const path = programLibraryPath();
-  if (existsSync(path)) await addMovements(path);
+  const check = guardCatalogRead(path);
+  if (existsSync(path)) await addMovements(path, undefined, undefined, async tx => {
+    await lockPublication(tx);
+    check();
+  });
 }
 
 function validate(db: DatabaseSync) {
@@ -126,12 +133,6 @@ function validate(db: DatabaseSync) {
   if (!counts) throw new Error('Invalid schedule');
   const [programs, workouts] = Object.values(counts).map(Number);
   if (!(programs > 0 && programs <= 5000 && workouts > 0 && workouts <= 50000)) throw new Error('Invalid size');
-}
-
-// Merge into a private sibling file. Readers keep using the previous catalog until publication.
-function catalogVersion(path: string) {
-  const stat = statSync(path, { throwIfNoEntry: false, bigint: true });
-  return stat && [stat.dev, stat.ino, stat.mtimeNs, stat.size].join(':');
 }
 
 export async function mergeCatalog(upload: string, staged: string, authorized: () => boolean, clips = new Map<string, string>()) {
@@ -238,7 +239,7 @@ async function publishCatalog(staged: string, path: string, version: string | un
       const clip = clips.get(key);
       if (!clip || !animationKey.test(key) || key.length > 128) return;
       const dir = mediaDirectory();
-      if (protectedUrl) {
+      if (protectedUrl && protectedUrl !== `/media/program-${key}.mp4`) {
         const pair = upgrades.get(key);
         if (!pair || !matchesDemoUpgrade(key, protectedUrl, dir, clip, pair)) return;
       }
@@ -260,6 +261,7 @@ async function publishCatalog(staged: string, path: string, version: string | un
       writePublication(path, publication);
     }, async tx => {
       await tx.appSetting.update({ where: { key: publicationKey }, data: { value: publication.id } });
+      if (!authorized()) throw new Error('Authentication expired');
     });
   } finally {
     await recoverCatalogPublication();
@@ -339,7 +341,9 @@ export async function appendLibraryProgram(write: (db: DatabaseSync) => boolean)
     await mkdir(dirname(path), { recursive: true });
     temp = await mkdtemp(join(dirname(path), '.catalog-'));
     const staged = join(temp, 'created.db');
+    const check = guardCatalogRead(path);
     if (version) copyFileSync(path, staged);
+    check();
     const db = new DatabaseSync(staged);
     try {
       db.exec('PRAGMA trusted_schema=OFF');

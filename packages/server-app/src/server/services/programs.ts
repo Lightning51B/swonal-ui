@@ -21,7 +21,7 @@ export const programInput = z.object({
 export const programRecord = programInput.extend({
   run: runSchema.nullish(),
   cadence: z.array(z.number().int().min(0).max(6)).max(7).optional(),
-  id: z.string().uuid(),
+  id: z.string().uuid().refine((value) => value === value.toLowerCase()),
   createdAtMs: z.number().int().positive().max(8640000000000000),
 });
 type Program = z.infer<typeof programRecord>;
@@ -50,10 +50,16 @@ export class InvalidProgram extends Error {}
 
 export async function insertProgram(tx: Prisma.TransactionClient, record: Program, syncing = false) {
   const { id, userId, createdAtMs, ...plan } = record;
-  const existing = syncing && (await tx.trainingProgram.findUnique({ where: { id } }));
+  const existing = syncing && (await tx.trainingProgram.findUnique({ where: { id }, include: withDays }));
   if (existing && existing.userId !== userId) throw new InvalidProgram('Program belongs to another lifter.');
-  if (existing && (!plan.run || unpackRun(existing).revision >= plan.run.revision)) return;
+  if (existing && (!plan.run || unpackRun(existing).revision >= plan.run.revision)) return false;
+  // A run update never replaces the stored schedule. Validate against that exact schedule.
+  if (existing && JSON.stringify(unpackProgram(existing).weeks) !== JSON.stringify(plan.weeks))
+    throw new InvalidProgram('Program schedule changed.');
   const run = plan.run ?? newRun(id, createdAtMs, plan.weekdays);
+  const slots = plan.weeks.flat();
+  if ([run.moves, run.skips, run.overrides].some((map) => Object.keys(map).some((i) => Number(i) >= slots.length)))
+    throw new InvalidProgram('Unknown program slot.');
   if (
     Object.keys(run.extraTemplates).some((i) => !(i in run.extras)) ||
     Object.keys(run.extras).some((i) => !(i in run.extraTemplates))
@@ -61,13 +67,16 @@ export async function insertProgram(tx: Prisma.TransactionClient, record: Progra
     throw new InvalidProgram('Incomplete extra workout.');
   if (!syncing) await pauseOthers(tx, userId, createdAtMs);
   const ids = [
-    ...new Set([...plan.weeks.flat(), ...Object.values(run.overrides), ...Object.values(run.extraTemplates)]),
+    ...new Set([...slots, ...Object.values(run.overrides), ...Object.values(run.extraTemplates)]),
   ];
   const count = await tx.workoutTemplate.count({
     where: { userId, id: { in: ids }, ...(syncing ? {} : { deletedAt: null, user: { deletedAt: null } }) },
   });
   if (count !== ids.length) throw new InvalidProgram('Choose saved workouts belonging to this lifter.');
-  if (existing) return saveRun(tx, id, run);
+  if (existing) {
+    await saveRun(tx, id, run);
+    return true;
+  }
   const { weeks, cadence, name, description, level } = plan;
   const metadata = { name, description, level, runJson: JSON.stringify(run) };
   const days = weeks.flatMap((ids, i) =>
@@ -84,6 +93,7 @@ export async function insertProgram(tx: Prisma.TransactionClient, record: Progra
       days: { createMany: { data: days } },
     },
   });
+  return true;
 }
 
 export async function createProgram(input: z.infer<typeof programInput>) {

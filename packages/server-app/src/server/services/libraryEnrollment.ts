@@ -106,7 +106,7 @@ function groupedLibraryBlocks(input: unknown, accessories: Map<string, string>, 
     if (row.position !== index + 1) throw new InvalidProgram('Incomplete workout.');
     const last = blocks[blocks.length - 1];
     if (row.matchMethod === 'rest') {
-      if (!last || !row.seconds || last.restSeconds + row.seconds > 600)
+      if (!last || !row.seconds)
         throw new InvalidProgram('Invalid rest.');
       last.restSeconds += row.seconds;
       continue;

@@ -72,6 +72,16 @@ class CloudSyncManagerTest {
     }
 
     @Test
+    fun encodedBatchesIncludeSeparatorsAndDoNotSplitRows() {
+        val rows = listOf("éé", "a", "bb")
+        org.junit.jupiter.api.Assertions.assertEquals(listOf(listOf("éé", "a"), listOf("bb")),
+            rows.batches(6) { it.toByteArray().size }.toList())
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException::class.java) {
+            rows.batches(3) { it.toByteArray().size }.toList()
+        }
+    }
+
+    @Test
     fun `offline dirty workout pushes cleanly, clears dirty count, and receives MCP queued workout`() {
         val dir = Files.createTempDirectory("swonal-sync-mgr-test-").toFile()
         val memPrefs = MemoryPrefs()

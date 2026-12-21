@@ -90,7 +90,8 @@ describe('set_weight profile from the companion', () => {
   });
 
   it('relays an older daemon command-less combined-profile refusal so the Companion shows it', async () => {
-    const daemonWss = new WebSocketServer({ port: 0 });
+    const daemonWss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>(resolve => daemonWss.once('listening', resolve));
     const daemonPort = (daemonWss.address() as { port: number }).port;
     const daemonSockets = new Set<WebSocket>();
     const connected = new Promise<WebSocket>(resolve => daemonWss.once('connection', resolve));
@@ -142,7 +143,12 @@ describe('set_weight profile from the companion', () => {
           require_disengaged: true,
         })
       );
-      const err = await errorReply;
+      const err = await Promise.race([
+        errorReply,
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('Timed out waiting for daemon refusal')), 2500).unref();
+        }),
+      ]);
       expect(refusalNotice(err, true)).toBe('Unsupported resistance profile: chains+burnout');
     } finally {
       client.close();

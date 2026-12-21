@@ -4,13 +4,13 @@ const id = z.string().trim().min(1).max(128);
 const ms = z.number().int().positive().max(8640000000000000);
 const day = z.number().int().min(0).max(365000);
 const slot = z.number().int().min(0).max(363);
-const index = z.string().regex(/^(0|[1-9]\d{0,2})$/);
+const index = z.string().regex(/^(0|[1-9]\d{0,2})$/).refine((key) => Number(key) <= 363);
 export const weekdays = z.array(z.number().int().min(0).max(6)).max(7);
 export const runSchema = z.object({
   revision: ms,
   root: z.string().uuid(),
   status: z.enum(['active', 'paused', 'left']).default('active'),
-  windows: z.array(z.array(ms).length(2)).default([]),
+  windows: z.array(z.array(ms).length(2).refine(([start, end]) => start <= end)).default([]),
   since: ms,
   weekdays: weekdays.default([]),
   moves: z.record(index, day).default({}),

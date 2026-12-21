@@ -13,7 +13,11 @@ async function main() {
   // Same upgrades, and the same failure handling, as the HTTP server: a failed SetLog upgrade throws
   // and main() exits. stdout is the MCP channel, so log to stderr.
   await runStartupSchemaUpgrades(prisma, (m) => console.error(m));
-  await recoverCatalogPublication();
+  try {
+    await recoverCatalogPublication();
+  } catch {
+    console.error('Program catalog unavailable until recovery succeeds.');
+  }
   const server = createSwonalMcpServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);

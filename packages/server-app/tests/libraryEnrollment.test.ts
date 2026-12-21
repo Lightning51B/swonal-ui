@@ -29,6 +29,7 @@ it('keeps source order, time and rest, refuses missing exercises and preserves p
     items: [{ sets: 2, setTargets: [{ reps: 8, restSeconds: 0 }, { reps: 8 }] }],
   });
   expect(grouped[1].restSeconds).toBe(0);
+  expect(libraryBlocks([lift, { ...rows[1], seconds: 360 }, { ...rows[1], position: 3, seconds: 360 }], gear)[0].restSeconds).toBe(720);
   const blocks = libraryBlocks(rows, gear);
   expect(blocks.map((b) => b.restSeconds)).toEqual([30, 0]);
   expect(blocks[0].items[0]).toMatchObject({

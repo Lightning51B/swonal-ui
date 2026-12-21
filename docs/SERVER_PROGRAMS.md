@@ -81,6 +81,8 @@ POST the same action object to `/api/programs` on either engine. Run state is ca
 
 The offline SQLite library works without a server. Sync and restore carry an optional `programs` array, with progress computed locally from session history. Update both peers to sync programs. An older server that ignores the field leaves new programs pending on the trainer.
 
+The trainer splits large uploads into requests of at most 2 MiB using the encoded JSON size. It sends profiles and exercises before routines. A workout that cannot fit by itself stays on the trainer pending an edit. The server reports missing exercise references in `rejectedTemplates` and invalid programs in `rejectedPrograms`. Accepted history can still sync. Retry after restoring the missing dependencies.
+
 ## Optional Tonal library
 
 The trainer and server read a separate, private SQLite catalog offline. On the trainer, open **Calendar → Choose a Program** to search by name, view the schedule and inspect a day's sets. The workout engine preserves exercise order, warm-ups, rep targets, duration targets and explicit rest breaks. Round and repetition labels come from the source set. Each row executes once in source order. Imported cable steps use the active lifter’s saved weight for that exercise and rep target, then Free Lift memory, then a starting estimate from personal records. Without history they start at 5 lb. The standalone web server uses personal records because saved exercise preferences live on the trainer. Check the displayed load before lifting.
@@ -117,7 +119,7 @@ Home Server sync and restore bundles carry optional `programShelves` records. Ne
 
 ### Backing up and restoring the program library
 
-Scheduled SQLite backups include a sibling `swonal-backup-<timestamp>.program-library.db` when a catalog is installed. Keep the matching primary database and catalog snapshot together. The existing authenticated `GET /api/admin/backup/db` download retains its primary SQLite format; use `GET /api/admin/backup/program-library` to download the optional catalog as well (404 when none is installed).
+Scheduled SQLite backups include a sibling `swonal-backup-<timestamp>.program-library.db` when a catalog is installed. A file ending in `-primary-only.db` means the catalog was unavailable during backup. It still contains profiles and workout history. Keep the matching primary database and catalog snapshot together. The existing authenticated `GET /api/admin/backup/db` download retains its primary SQLite format; use `GET /api/admin/backup/program-library` to download the optional catalog as well (404 when none is installed).
 
 To restore on a replacement server, stop the server, restore the primary database using the existing database restore procedure, and copy its matching catalog snapshot to the configured `SWONAL_PROGRAM_LIBRARY_DB` location (or `packages/server-app/data/program-library.db`). Restore the media directory from its filesystem backup as well if your catalog included animations. Start the server and verify the library and enrolled workouts.
 

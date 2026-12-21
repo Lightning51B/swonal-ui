@@ -177,7 +177,7 @@ const NextStepSchema = z.object({
   targetReps: z.number().int().min(1).optional().catch(undefined),
   autoWeight: z.boolean().optional().catch(undefined),
   sourceSet: z.string().max(160).nullish(),
-  programLoadPct: z.number().min(1).max(100).optional(),
+  programLoadPct: z.number().min(1).max(100).nullish().transform(value => value ?? undefined),
 });
 
 const LogSetSchema = z.object({
@@ -193,7 +193,7 @@ const LogSetSchema = z.object({
   assistedReps: z.number().int().min(0).max(MAX_SET_REPS).optional().nullable(),
   assistedVolumeLb: z.number().min(0).optional().nullable(),
   rpe: z.number().min(1).max(10).optional().nullable(),
-  restSeconds: z.number().int().min(0).max(600).default(60),
+  restSeconds: z.number().int().min(0).max(3600000).default(60),
   // Optional, from newer web clients: one that is missing or malformed is left out, so the set is still saved and
   // the rotation loads the partner for this set, as for an older client.
   nextStep: NextStepSchema.nullish().catch(undefined),

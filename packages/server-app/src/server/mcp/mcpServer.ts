@@ -71,11 +71,11 @@ const setTarget = z.strictObject({
 });
 
 export const WorkoutItemSchema = z.object({
-  setTargets: z.array(setTarget).min(1).max(20).nullish().describe('One override per set, in order.'),
+  setTargets: z.array(setTarget).min(1).max(100).nullish().describe('One override per set, in order.'),
   note: z.string().max(500).nullish(),
   exerciseId: z.string().uuid(),
-  sets: z.number().int().min(1).max(20),
-  targetReps: z.number().int().min(1).max(100).describe(TARGET_REPS_DESCRIPTION),
+  sets: z.number().int().min(1).max(100),
+  targetReps: z.number().int().min(1).max(500).describe(TARGET_REPS_DESCRIPTION),
   targetSeconds: z.number().int().min(1).max(3600).nullish(),
   sourceSet: z.string().max(160).nullish(),
   programLoadPct: z.number().min(1).max(100).nullish(),
@@ -93,11 +93,13 @@ export const WorkoutItemSchema = z.object({
     .describe(ITEM_ACCESSORY_DESCRIPTION),
   // Kiosk "AUTO" starting weight (Auto-Adjust Weights); kept so web edits don't turn AUTO steps into fixed weights.
   autoWeight: z.boolean().optional().catch(undefined),
-}).refine(item => !item.setTargets || item.setTargets.length === item.sets, 'Provide exactly one target per set.');
+}).refine(item => !item.setTargets || item.setTargets.length === item.sets, 'Provide exactly one target per set.')
+  .refine(item => item.autoWeight || (item.programLoadPct == null && !item.setTargets?.some(t => t.programLoadPct != null)),
+    'Program load percentages require AUTO weight.');
 
 export const WorkoutBlockSchema = z.object({
   blockType: z.enum(['WARMUP', 'STRAIGHT_SET', 'SUPERSET', 'CIRCUIT']),
-  restSeconds: z.number().int().min(0).max(600).default(60),
+  restSeconds: z.number().int().min(0).max(3600000).default(60),
   items: z.array(WorkoutItemSchema).min(1),
 });
 

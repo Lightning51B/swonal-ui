@@ -10,13 +10,14 @@ import { ZipFile } from 'yazl';
 import { z } from 'zod';
 import rules from '../../../../catalog/program-import.json';
 import { isRequestAuthenticated } from './authService';
-import { programLibraryPath } from './programLibrary';
+import { guardCatalogRead, programLibraryPath } from './programLibrary';
 import { MAX_BYTES, MAX_ANIMATIONS, MAX_CLIP, animationKey, mediaDirectory, importCatalog } from './programImport';
 
 const idsSchema = z.array(z.string().min(1).max(128).refine((id) => !id.includes('\0'))).max(5000);
 
 export function programIds(): string[] {
   const path = programLibraryPath();
+  const check = guardCatalogRead(path);
   if (!existsSync(path)) return [];
   const db = new DatabaseSync(path, { readOnly: true });
   try {
@@ -26,6 +27,7 @@ export function programIds(): string[] {
       .all().map((row) => row.id));
   } finally {
     db.close();
+    check();
   }
 }
 
@@ -81,6 +83,7 @@ export async function exportCatalog(req: Request, res: Response) {
   exporting = true;
   let dir: string | undefined;
   try {
+    const check = guardCatalogRead();
     const available = new Set(programIds());
     if (ids.data.some((id) => !available.has(id))) throw new Error('Unknown program');
     dir = await mkdtemp(join(tmpdir(), 'swonal-programs-'));
@@ -125,6 +128,7 @@ export async function exportCatalog(req: Request, res: Response) {
       result = await writeArchive(false);
     }
     if (result.size > MAX_BYTES || !isRequestAuthenticated(req)) throw new Error('Cannot transfer');
+    check();
     res.set('X-Catalog-SHA256', result.digest);
     res.set('Content-Length', String(result.size));
     res.type('application/zip');

@@ -3,16 +3,17 @@ import { randomUUID } from 'node:crypto';
 import path from 'path';
 import type { PrismaClient } from '@prisma/client';
 import { DatabaseSync } from 'node:sqlite';
-import { programLibraryPath } from './programLibrary';
+import { guardCatalogRead, programLibraryPath } from './programLibrary';
 
 const BACKUP_PREFIX = 'swonal-backup-';
 const MAX_BACKUPS = 7;
-const isPrimaryBackup = (name: string) => /^swonal-backup-\d{8}-\d{6}(?:-[a-f0-9]{8})?\.db$/.test(name);
+const isPrimaryBackup = (name: string) => /^swonal-backup-\d{8}-\d{6}(?:-[a-f0-9]{8})?(?:-primary-only)?\.db$/.test(name);
 const catalogSnapshotPath = (primary: string) => primary.replace(/\.db$/, '.program-library.db');
 
 /** Snapshot the optional catalog independently, including data in its SQLite WAL. */
 export function snapshotProgramLibrary(destination: string): boolean {
   const source = programLibraryPath();
+  const check = guardCatalogRead(source);
   if (!fs.existsSync(source)) return false;
   const db = new DatabaseSync(source, { readOnly: true });
   try {
@@ -21,6 +22,7 @@ export function snapshotProgramLibrary(destination: string): boolean {
     return true;
   } finally {
     db.close();
+    check();
   }
 }
 
@@ -63,7 +65,7 @@ export async function createRotatingSqliteBackup(
   fs.mkdirSync(backupDir, { recursive: true });
   // New snapshots never overwrite a previous pair if two backups start in the same second.
   const stamp = `${formatUtcStamp()}-${randomUUID().slice(0, 8)}`;
-  const targetPath = path.join(backupDir, `${BACKUP_PREFIX}${stamp}.db`);
+  let targetPath = path.join(backupDir, `${BACKUP_PREFIX}${stamp}.db`);
   const tmpPath = path.join(
     backupDir,
     `${BACKUP_PREFIX}${stamp}.tmp.${process.pid}.${Date.now()}`
@@ -84,14 +86,27 @@ export async function createRotatingSqliteBackup(
   const catalogTemp = tmpPath + '.catalog';
   let catalogPublished = false;
   try {
+    // A journal, or a catalog replacement during VACUUM, prevents pairing two
+    // different revisions. The primary database remains independently recoverable.
+    let check: (() => void) | undefined;
+    try { check = guardCatalogRead(); } catch { /* primary only */ }
     await prisma.$executeRaw`VACUUM INTO ${tmpPath}`;
     const stat = fs.statSync(tmpPath);
     if (stat.size <= 0) {
       throw new Error('SQLite backup produced an empty file');
     }
-    if (snapshotProgramLibrary(catalogTemp)) {
-      fs.renameSync(catalogTemp, catalogPath);
-      catalogPublished = true;
+    try {
+      if (!check) throw new Error('Catalog unavailable');
+      const hasCatalog = snapshotProgramLibrary(catalogTemp);
+      check();
+      if (hasCatalog) {
+        fs.renameSync(catalogTemp, catalogPath);
+        catalogPublished = true;
+      }
+    } catch {
+      targetPath = targetPath.replace(/\.db$/, '-primary-only.db');
+      console.warn('[backup] Program catalog unavailable. Saving primary database only.');
+      try { fs.rmSync(catalogTemp, { force: true }); } catch { /* retry cleanup on next backup */ }
     }
     // Publish the primary last so scheduled age checks cannot count an incomplete pair.
     fs.renameSync(tmpPath, targetPath);

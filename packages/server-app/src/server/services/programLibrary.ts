@@ -1,16 +1,37 @@
 import { prisma } from '../db';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 
 // Optional read-only catalog. No account information or sign-in on either workout engine.
 export function programLibraryPath() {
   // HTTP bundles live in dist/server, while stdio and the source module are one level deeper.
   const root = basename(__dirname) === 'server' ? '../..' : '../../..';
-  return process.env.SWONAL_PROGRAM_LIBRARY_DB || resolve(__dirname, root, 'data/program-library.db');
+  return process.env.SWONAL_PROGRAM_LIBRARY_DB ||
+    (process.env.DATABASE_URL?.startsWith('file:/data/') ? '/data/program-library.db' :
+      resolve(__dirname, root, 'data/program-library.db'));
+}
+
+export function catalogVersion(path: string) {
+  const stat = statSync(path, { throwIfNoEntry: false, bigint: true });
+  return stat && [stat.dev, stat.ino, stat.mtimeNs, stat.size].join(':');
+}
+
+// Both publication and rollback atomically replace the catalog. Check its identity across
+// the entire read as well as the journal, which can appear and disappear during a read.
+export function guardCatalogRead(path = programLibraryPath()) {
+  const version = catalogVersion(path);
+  const check = () => {
+    if (statSync(path + '.publication.json', { throwIfNoEntry: false }) || catalogVersion(path) !== version) {
+      throw new Error('Catalog publication pending or changed. Retry the operation.');
+    }
+  };
+  check();
+  return check;
 }
 
 export async function readProgramLibrary(id?: string, workoutId?: string, movements = false) {
   const path = programLibraryPath();
+  const check = guardCatalogRead(path);
   if (!existsSync(path)) return [];
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(path, { readOnly: true });
@@ -62,5 +83,6 @@ export async function readProgramLibrary(id?: string, workoutId?: string, moveme
     return db.prepare('SELECT * FROM program_summary ORDER BY name COLLATE NOCASE').all();
   } finally {
     db.close();
+    check();
   }
 }

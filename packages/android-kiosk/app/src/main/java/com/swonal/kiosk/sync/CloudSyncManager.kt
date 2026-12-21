@@ -3,6 +3,8 @@ package com.swonal.kiosk.sync
 import com.swonal.kiosk.db.RestoreBundleDto
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.applyPulledSync
+import com.swonal.kiosk.db.SyncPushRequest
+import com.swonal.kiosk.db.SyncPushResponse
 import com.swonal.kiosk.db.collectSyncPushRequest
 import com.swonal.kiosk.db.markAllLocalDataDirtyForInitialPush
 import com.swonal.kiosk.db.countDirtySyncRows
@@ -253,10 +255,119 @@ class CloudSyncManager(
             // History was synced during the legacy period without native template references.
             db.markProgramLinkedSessionsDirty(db.programTargetTemplateIds())
         }
-        val dirty = db.collectSyncPushRequest("tonal-kiosk")
+        val token = prefs.apiToken
+        val cookie = prefs.sessionCookie
+        val warnings = mutableSetOf<String>()
+        suspend fun sendBatch(rows: SyncPushRequest): SyncPushResponse {
+            fun current() = isEnabled() && serverBaseUrl() == base && prefs.apiToken == token && prefs.sessionCookie == cookie
+            check(current()) { "Sync settings changed" }
+            val result = pushBatch(base, rows, ::current)
+            if (result.rejectedTemplates.isNotEmpty() || result.rejectedPrograms.isNotEmpty()) {
+                warnings.add("Some workouts need missing exercises or routines. Retry after restoring them.")
+            }
+            return result
+        }
+        try {
+            return uploadRows(programTargets, warnings, ::sendBatch)
+        } finally {
+            if (warnings.isNotEmpty()) onProtocolWarning(warnings.joinToString(" "))
+        }
+    }
+
+    private suspend fun uploadRows(
+        programTargets: Boolean, warnings: MutableSet<String>, sendBatch: suspend (SyncPushRequest) -> SyncPushResponse
+    ): SyncPushResponse {
+        var bundle = dirtyBundle(programTargets)
+        if (bundle.fitsServer()) return sendBatch(bundle)
+
+        // Parents must exist before templates. A server can canonicalize exercise IDs,
+        // so read the rewritten references before sending dependent rows.
+        val envelope = SyncPushRequest(deviceId = bundle.deviceId, pushedAtMs = bundle.pushedAtMs)
+        val available = PUSH_LIMIT - envelope.wireBytes() - 256
+        if (bundle.users.isNotEmpty() || bundle.exercises.isNotEmpty()) {
+            for (rows in bundle.users.batches(available) { it.wireBytes() }) {
+                sendBatch(envelope.copy(users = rows))
+            }
+            for (rows in bundle.exercises.batches(available) { it.wireBytes() }) {
+                sendBatch(envelope.copy(exercises = rows))
+            }
+            bundle = dirtyBundle(programTargets)
+            if (bundle.users.isNotEmpty() || bundle.exercises.isNotEmpty()) {
+                throw IOException("Profiles or exercises changed during sync. Retry to include those changes.")
+            }
+        }
+        val deferred = mutableSetOf<String>()
+        val sendable = bundle.templates.filter { row ->
+            val fits = row.wireBytes() <= available
+            if (!fits) {
+                deferred.add(row.id)
+                warnings.add("Workout '${row.name.take(100)}' exceeds 2 MiB. Shorten or split it to sync its history.")
+            }
+            fits
+        }
+        for (rows in sendable.batches(available) { it.wireBytes() }) {
+            val response = sendBatch(envelope.copy(templates = rows))
+            response.rejectedTemplates.mapTo(deferred) { it.getValue("id").jsonPrimitive.content }
+        }
+        // Keep failed prescriptions and their children dirty, without blocking other uploads or the pull.
+        if (deferred.isNotEmpty()) {
+            val held = bundle.sessions.filter { it.templateId in deferred }.mapTo(mutableSetOf()) { it.id }
+            bundle = bundle.copy(
+                sessions = bundle.sessions.filterNot { it.id in held },
+                setLogs = bundle.setLogs.filterNot { it.sessionId in held },
+                programs = bundle.programs.filterNot { it.referencesAny(deferred) }
+            )
+        }
+        // Preserve dependency order across requests, including profiles for partner sets.
+        bundle = bundle.copy(
+            programShelves = bundle.programShelves.filter {
+                val fits = it.wireBytes() <= available
+                if (!fits) warnings.add("Program shelf exceeds 2 MiB. Remove some favorites.")
+                fits
+            },
+            programs = bundle.programs.filter {
+                val fits = it.wireBytes() <= available
+                if (!fits) warnings.add("Program exceeds 2 MiB. Shorten it to sync.")
+                fits
+            }
+        )
+        val remaining = bundle.copy(templates = emptyList())
+        if (remaining.fitsServer()) return sendBatch(remaining)
+        var last: SyncPushResponse? = null
+        suspend fun <T> send(rows: List<T>, size: (T) -> Int, request: (List<T>) -> SyncPushRequest) {
+            for (batch in rows.batches(available, size)) last = sendBatch(request(batch))
+        }
+        send(bundle.lifterProfiles, { it.wireBytes() }) { envelope.copy(lifterProfiles = it) }
+        val parents = bundle.sessions.associateBy { it.id }
+        val logs = bundle.setLogs.groupBy { it.sessionId }
+        send(bundle.sessions.filterNot { it.id in logs }, { it.wireBytes() }) { envelope.copy(sessions = it) }
+        // Keep each log with its session, including the last batch of a very long workout.
+        // Older servers otherwise return OK even when the session is absent after rollback.
+        for ((id, rows) in logs) {
+            val session = parents[id] ?: throw IOException("Cannot back up sets without their workout.")
+            val request = envelope.copy(sessions = listOf(session))
+            for (batch in rows.batches(PUSH_LIMIT - request.wireBytes() - 256) { it.wireBytes() }) {
+                last = sendBatch(request.copy(setLogs = batch))
+            }
+        }
+        send(bundle.personalRecords, { it.wireBytes() }) { envelope.copy(personalRecords = it) }
+        send(bundle.friends, { it.wireBytes() }) { envelope.copy(friends = it) }
+        send(bundle.programShelves, { it.wireBytes() }) { envelope.copy(programShelves = it) }
+        send(bundle.programs, { it.wireBytes() }) { envelope.copy(programs = it) }
+        return checkNotNull(last)
+    }
+
+    private fun com.swonal.kiosk.db.TrainingProgram.referencesAny(ids: Set<String>) =
+        weeks.any { week -> week.any { it in ids } } || run?.overrides?.values.orEmpty().any { it in ids } ||
+            run?.extraTemplates?.values.orEmpty().any { it in ids }
+
+    private suspend fun dirtyBundle(programTargets: Boolean): SyncPushRequest {
+        val dirty = db.collectSyncPushRequest("tonal-kiosk", includeLogParents = true)
         val protectedIds = if (programTargets) emptySet() else db.programTargetTemplateIds()
-        val pushBundle = dirty.copy(
-            templates = dirty.templates.filterNot { it.id in protectedIds },
+        return dirty.copy(
+            templates = dirty.templates.filterNot { it.id in protectedIds }.map {
+                if (it.deletedAtMs == null) it else it.copy(blocksJson = "[]", description = null)
+            },
             programs = dirty.programs.filterNot { program ->
                 program.weeks.flatten().any { it in protectedIds } ||
                     program.run?.overrides?.values.orEmpty().any { it in protectedIds } ||
@@ -266,6 +377,10 @@ class CloudSyncManager(
                 if (session.templateId in protectedIds) session.copy(templateId = null) else session
             }
         )
+    }
+
+    private suspend fun pushBatch(base: String, pushBundle: SyncPushRequest, current: () -> Boolean): SyncPushResponse {
+        if (pushBundle.wireBytes() > PUSH_LIMIT) throw IOException("Sync batch exceeds 2 MiB")
         val pushReq = buildAuthedRequest("$base/api/sync/push")
             .post(SwonalJson.encodeToString(pushBundle).toRequestBody(jsonMediaType))
             .build()
@@ -281,11 +396,19 @@ class CloudSyncManager(
             pushRespText
         )
         checkRemoteProtocolVersion(pushResp.syncProtocolVersion)
+        check(pushResp.ok && current()) { "Sync declined or settings changed" }
+        val rejected = pushResp.rejectedTemplates.map { it.getValue("id").jsonPrimitive.content }.toSet()
+        val missing = pushResp.rejectedTemplates.flatMap { row ->
+            (row["unknownExerciseIds"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
+        }.toSet()
         val acknowledged = pushBundle.copy(
-            programs = if ("programs" in pushResp.acceptedCounts) pushBundle.programs else emptyList(),
+            templates = pushBundle.templates.filterNot { it.id in rejected },
+            sessions = pushBundle.sessions.filterNot { it.templateId in rejected },
+            programs = if ("programs" in pushResp.acceptedCounts || pushResp.rejectedPrograms.isNotEmpty())
+                pushBundle.programs.filterNot { it.id in pushResp.rejectedPrograms || it.referencesAny(rejected) } else emptyList(),
             programShelves = if ("programShelves" in pushResp.acceptedCounts) pushBundle.programShelves else emptyList()
         )
-        db.markPushedClean(acknowledged, pushResp.exerciseIdRemap)
+        db.markPushedClean(acknowledged, pushResp.exerciseIdRemap, missing)
         return pushResp
     }
 
@@ -538,4 +661,41 @@ class CloudSyncManager(
          */
         const val SYNC_PROTOCOL_VERSION = 1
     }
+}
+
+private const val PUSH_LIMIT = 2 * 1024 * 1024
+
+private inline fun <reified T> T.wireBytes() = SwonalJson.encodeToString(this).toByteArray().size
+
+private fun SyncPushRequest.fitsServer(): Boolean {
+    val base = SyncPushRequest(deviceId = deviceId, pushedAtMs = pushedAtMs)
+    var remaining = PUSH_LIMIT - base.wireBytes()
+    fun <T> fits(rows: List<T>, size: (T) -> Int): Boolean {
+        for ((index, row) in rows.withIndex()) {
+            remaining -= size(row) + if (index == 0) 0 else 1
+            if (remaining < 0) return false
+        }
+        return true
+    }
+    return remaining >= 0 && fits(users) { it.wireBytes() } && fits(exercises) { it.wireBytes() } &&
+        fits(templates) { it.wireBytes() } && fits(lifterProfiles) { it.wireBytes() } &&
+        fits(sessions) { it.wireBytes() } && fits(setLogs) { it.wireBytes() } &&
+        fits(personalRecords) { it.wireBytes() } && fits(friends) { it.wireBytes() } &&
+        fits(programShelves) { it.wireBytes() } && fits(programs) { it.wireBytes() }
+}
+
+internal fun <T> List<T>.batches(available: Int, sizeOf: (T) -> Int): Sequence<List<T>> = sequence {
+    var remaining = available
+    var start = 0
+    for ((index, row) in this@batches.withIndex()) {
+        val bytes = sizeOf(row)
+        if (bytes > available) throw IOException("An individual record exceeds the server sync limit.")
+        if (index > start && bytes + 1 > remaining) {
+            yield(subList(start, index))
+            start = index
+            remaining = available
+        }
+        remaining -= bytes + if (index == start) 0 else 1
+    }
+    if (start < size) yield(subList(start, size))
 }

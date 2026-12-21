@@ -543,13 +543,22 @@ export async function reconcileExerciseCatalog(
         };
 
         if (options.insertOnly) {
-          const existing = byKey(entry.key);
+          let existing = byKey(entry.key);
+          // Older sync stripped keys longer than 120 characters. Only repair an exact
+          // deterministic match. Never adopt a name collision or revive a tombstone.
+          const stripped = byId.get(entry.id);
+          if (!existing && entry.key.length > 120 && stripped && !stripped.deletedAt &&
+              stripped.catalogKey === null && stripped.name === entry.name && stripped.accessory === entry.accessory) {
+            await write(stripped, { catalogKey: entry.key, ...stamp(stripped) });
+            result.linked++;
+            existing = stripped;
+          }
           if (!existing) {
             if (!byId.has(entry.id) && !rows.some((row) => row.name.toLowerCase() === entry.name.toLowerCase())) await insert();
           } else if (!existing.deletedAt) {
             const protectedUrl = canUseDemo(existing.mediaUrl) ? undefined : existing.mediaUrl ?? undefined;
             const mediaUrl = options.animation?.(entry.key, protectedUrl);
-            if (mediaUrl) await write(existing, { mediaUrl, ...stamp(existing) });
+            if (mediaUrl && mediaUrl !== existing.mediaUrl) await write(existing, { mediaUrl, ...stamp(existing) });
           }
           continue;
         }

@@ -103,6 +103,22 @@ describe('Scheduled backups survive restarts', () => {
     }
   });
 
+  it.each(['corrupt', 'publishing'])('keeps a primary-only snapshot when the catalog is %s', async state => {
+    const source = path.join(dir, 'source-catalog.sqlite');
+    vi.stubEnv('SWONAL_PROGRAM_LIBRARY_DB', source);
+    try {
+      if (state === 'corrupt') fs.writeFileSync(source, 'corrupt database');
+      else fs.writeFileSync(source + '.publication.json', '{}');
+      const primary = await runBackupIfDue(prisma, { backupDir: dir });
+      expect(primary).toMatch(/-primary-only\.db$/);
+      expect(fs.statSync(primary!).size).toBeGreaterThan(0);
+      expect(newestBackupAgeMs(dir)).not.toBeNull();
+      expect(fs.readdirSync(dir).filter(f => f.startsWith('swonal-backup-'))).toHaveLength(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('checks soon after start-up and hourly, not only 24 h after start', async () => {
     vi.useFakeTimers();
     const run = vi.fn(() => Promise.resolve(null));
