@@ -337,7 +337,7 @@ describe('the web client owes a step load refused while the weight is on (server
     expect(startCb.indexOf(adopt)).toBeGreaterThan(startCb.indexOf("fetch('/api/sessions'"));
     expect(startCb.indexOf(adopt)).toBeLessThan(startCb.indexOf('sendStepIntent('));
     // Also when the lifter moved on while the start was out: the server started it all the same.
-    expect(startCb.indexOf(adopt)).toBeLessThan(startCb.indexOf("if (seq !== workoutStartSeqRef.current) return 'started';"));
+    expect(startCb.indexOf(adopt)).toBeLessThan(startCb.indexOf("if (seq !== workoutStartSeqRef.current || lifterSeq !== lifterChangeSeqRef.current) return 'superseded';"));
     expect(startCb).toMatch(/\[\s*activeUser\?\.id,[^\]]*applySharedSessionId,\s*\]\s*\);/);
     // A workout start names the workout its reply started (its session_state may come later); a set log, its own.
     expect(callback('startWorkoutTemplate').replace(/\s+/g, ' ')).toContain('targetUserId, lifterSeq, // The workout this reply started: its session_state may not be here yet. session?.id ?? null );');

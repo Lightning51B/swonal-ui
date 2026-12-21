@@ -16,15 +16,16 @@ describe("the Companion's Start of a workout", () => {
     expect(body).toContain('Promise<WorkoutStartOutcome>');
     expect(body).toContain("return 'started';");
     expect(body).toContain("return 'failed';");
-    expect(hook).toContain("export type WorkoutStartOutcome = 'started' | 'failed';");
+    expect(hook).toContain("export type WorkoutStartOutcome = 'started' | 'failed' | 'superseded';");
   });
 
   it('queues the workout to the kiosk only after the start was answered', () => {
     const view = src('components/CompanionView.tsx');
     const at = view.indexOf('startWorkoutTemplate(tpl)');
     expect(at).toBeGreaterThanOrEqual(0);
-    const handler = view.slice(view.lastIndexOf('onClick={', at), view.indexOf('workoutPickerDialogRef.current?.close();', at));
-    expect(handler).toContain('void startWorkoutTemplate(tpl).then(() => queueTemplateToTonal(tpl.id, tpl.name));');
+    const handler = view.slice(view.lastIndexOf('onClick={', at), view.indexOf('</button>', at));
+    expect(handler).toContain('void startWorkoutTemplate(tpl).then(result => {');
+    expect(handler).toContain("if (result === 'started' && current()) return queueTemplateToTonal(tpl.id, tpl.name);");
     // Nowhere else in that handler.
     expect(handler.split('queueTemplateToTonal(').length - 1).toBe(1);
   });
