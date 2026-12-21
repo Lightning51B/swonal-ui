@@ -94,10 +94,12 @@ export function stepLoadMessage(
   id: string,
   userId: string | null | undefined,
   accessory: AccessoryType | null | undefined,
-  load: WeightLoad | null | undefined
+  load: WeightLoad | null | undefined,
+  sessionId?: string | null
 ): Record<string, unknown> {
   return {
     type: 'step_load',
+    ...(sessionId ? { sessionId } : {}),
     id,
     ...(userId ? { userId } : {}),
     ...(accessory ? { accessory } : {}),

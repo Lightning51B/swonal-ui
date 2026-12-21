@@ -5272,6 +5272,7 @@ class SwonalRepository(
         profileMode: String?,
         modifierPct: Int?,
         userId: String?,
+        sessionId: String? = null,
         reply: (StepLoadStatus) -> Unit
     ) {
         fun refuse(reason: String, message: String = StepLoadStatus.reasonMessage(reason)) =
@@ -5280,6 +5281,11 @@ class SwonalRepository(
         // Never owed with no link to the daemon: nothing might ever deliver it, so the Companion is told plainly.
         if (localDaemon.currentSocket() == null && !canSendMotorViaServer()) return refuse(StepLoadStatus.REASON_NO_MOTOR)
         synchronized(telemetryLock) {
+            if (sessionId != null && sessionId != localEngine.getSessionState().activeSessionId) {
+                val reason = StepLoadStatus.REASON_SESSION_CHANGED
+                reply(StepLoadStatus(id, StepLoadStatus.DROPPED, reason, StepLoadStatus.reasonMessage(reason)))
+                return
+            }
             val activeUserId = localEngine.getSessionState().activeUserId.takeIf { it.isNotBlank() }
             if (userId != null && userId != activeUserId) {
                 val reason = StepLoadStatus.REASON_USER_CHANGED
@@ -8622,10 +8628,16 @@ class SwonalRepository(
         profileMode: String?,
         modifierPct: Int?,
         userId: String,
+        sessionId: String? = null,
         reply: (StepLoadStatus) -> Unit
     ) {
         fun status(state: String, reason: String) = StepLoadStatus(id, state, reason, StepLoadStatus.reasonMessage(reason))
         synchronized(telemetryLock) {
+            if (sessionId != null && sessionId != localEngine.getSessionState().activeSessionId) {
+                val reason = StepLoadStatus.REASON_SESSION_CHANGED
+                reply(StepLoadStatus(id, StepLoadStatus.DROPPED, reason, StepLoadStatus.reasonMessage(reason)))
+                return
+            }
             // As applyRemoteStepLoad answers them, in its order. Answered as found here: the lock and the link
             // change without telemetryLock, so a second look could disagree.
             val early = when {
@@ -8656,7 +8668,7 @@ class SwonalRepository(
             val weightLb = remoteAutoStepWeightLocked(userId, auto, stepWeightLb, profileMode, modifierPct)
                 ?: return refuseRemoteStepLoad(status(StepLoadStatus.REFUSED, StepLoadStatus.REASON_AUTO_UNKNOWN), reply)
             // Within what a step can hold: applyRemoteStepLoad caps it to the motor's range and keeps the weight asked.
-            applyRemoteStepLoad(id, accessory, WeightLimits.DEFAULT.clamp(weightLb), profileMode, modifierPct, userId, reply)
+            applyRemoteStepLoad(id, accessory, WeightLimits.DEFAULT.clamp(weightLb), profileMode, modifierPct, userId, sessionId, reply)
         }
     }
 

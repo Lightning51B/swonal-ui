@@ -433,15 +433,18 @@ function WeeklyCalendar({
 export function useWorkoutSelection(userId?: string, tab?: string) {
   const generation = useRef(0);
   const expectedOwner = useRef<string | undefined>(undefined);
-  useLayoutEffect(() => () => { generation.current++; }, [tab]);
+  const navigation = useRef(0);
+  useLayoutEffect(() => () => { generation.current++; }, []);
+  useLayoutEffect(() => { navigation.current++; }, [tab]);
   useLayoutEffect(() => {
     if (!expectedOwner.current || userId !== expectedOwner.current) generation.current++;
     expectedOwner.current = undefined;
   }, [userId]);
-  return (owner?: string) => {
+  return (owner?: string, deliverQueue = false) => {
+    const page = navigation.current;
     expectedOwner.current = owner;
     const selected = ++generation.current;
-    return () => generation.current === selected;
+    return () => generation.current === selected && (deliverQueue || page === navigation.current);
   };
 }
 

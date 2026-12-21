@@ -30,3 +30,10 @@ describe("the Companion's Start of a workout", () => {
     expect(handler.split('queueTemplateToTonal(').length - 1).toBe(1);
   });
 });
+
+it('retains explicit Save & Send and picker deliveries across tab changes', () => {
+  const view = src('components/CompanionView.tsx');
+  expect(view).toContain('andQueue ? beginSelection(undefined, true)');
+  expect(view).toContain('const current = beginSelection(tpl.userId, true)');
+  expect(src('components/TrainingPrograms.tsx')).toContain('generation.current === selected && (deliverQueue || page === navigation.current)');
+});

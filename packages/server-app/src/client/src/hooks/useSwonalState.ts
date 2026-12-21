@@ -1,4 +1,4 @@
-import { invalidateWorkoutData, startOwnerMatches, unchangedWorkout, workoutRevision } from '../utils/workoutStart';
+import { invalidateWorkoutData, startOwnerMatches, verifyWorkoutRevision, canLoadExercise, sessionMatchesStart, workoutRevision } from '../utils/workoutStart';
 import { useProgramInterval } from './useProgramInterval';
 import { requiresProgramTargets } from '../../../routineCompatibility';
 import { programWeight } from '../../../programModes';
@@ -893,6 +893,8 @@ export function useSwonalState() {
     [owedStepLoad, owedLoadEmptied, lifterChosen]
   );
   // The shared session as last reported by the server (bootstrap or `session_state`).
+  const unverifiedSession = useRef<string | null>(null);
+  const installedSession = useRef<string | null>(null);
   const sharedSessionIdRef = useRef<string | null>(null);
   // The session this client's own finish ends, noted before that finish goes out (and restored if it fails): its
   // session update, which can come before or after the finish's reply, then clears no declaration
@@ -912,6 +914,14 @@ export function useSwonalState() {
    */
   const applySharedSessionId = useCallback(
     (nextSessionId: string | null | undefined) => {
+      // A new session may precede its HTTP response. Never show or log the outgoing plan under it.
+      if (installedSession.current && installedSession.current !== nextSessionId) {
+        installedSession.current = null;
+        setActiveTemplateName(null);
+        setRoutineSteps([]);
+        setCurrentStepIdx(0);
+        setSelectedExerciseId('');
+      }
       if ((nextSessionId ?? null) !== sharedSessionIdRef.current) sharedSessionChangesRef.current += 1;
       if (isWorkoutEnded(sharedSessionIdRef.current, nextSessionId)) {
         resetSetReps();
@@ -1204,7 +1214,7 @@ export function useSwonalState() {
         stepLoadsForStepRef.current = [
           { id, seq: appLoadSeqRef.current, ...(load?.auto?.oneStepRoutine ? { oneStepRoutine: true as const } : {}) },
         ];
-        ws.send(JSON.stringify(stepLoadMessage(id, userId, accessory, load)));
+        ws.send(JSON.stringify(stepLoadMessage(id, userId, accessory, load, sessionId ?? installedSession.current)));
         return true;
       }
       // server-app or an older kiosk: flagged, so it refuses them under load instead of turning the weight off.
@@ -2098,6 +2108,10 @@ export function useSwonalState() {
         // their AUTO weight on a kiosk); in a free lift, 85% of their best on the exercise, in the mode shown.
         let load: WeightLoad | null = null;
         if (currentStep) {
+          if (!canLoadExercise(activeExercise, currentStep.accessory)) {
+            showMotorNotice(LOAD_NOT_SENT);
+            return;
+          }
           load = routineStepLoad(currentStep);
         } else {
           const prsResp = await fetch(`/api/prs/${encodeURIComponent(userId)}`);
@@ -2218,6 +2232,8 @@ export function useSwonalState() {
         return false;
       }
       workoutStartSeqRef.current += 1;
+      unverifiedSession.current = null;
+      installedSession.current = null;
       setActiveTemplateName(null);
       setRoutineSteps([]);
       setCurrentStepIdx(0);
@@ -2250,6 +2266,11 @@ export function useSwonalState() {
         showMotorNotice('This workout has incomplete per-set targets. Refresh the program before starting.');
         return 'failed';
       }
+      if (template.blocks.some(block => block.items.some(item =>
+        !canLoadExercise(exercises.find(ex => ex.id === item.exerciseId), item.accessory)))) {
+        showMotorNotice('A movement or attachment is unavailable. Refresh before starting this workout.');
+        return 'superseded';
+      }
       const targetUserId = template.userId || activeUser?.id;
       if (!targetUserId) return 'failed';
       // With the socket closed the first step's load can't be asked for (nothing resends it): start nothing
@@ -2278,7 +2299,7 @@ export function useSwonalState() {
       setBusy('start');
       startsInFlightRef.current += 1;
       let resp: Response | null = null;
-      let verifiedRevision = templateSeq;
+      let verifiedRevision: number | null = templateSeq;
       let body: unknown = null;
       try {
         resp = await fetch('/api/sessions', {
@@ -2292,8 +2313,7 @@ export function useSwonalState() {
       }
       try {
         if (templateSeq !== workoutRevision() && seq === workoutStartSeqRef.current) {
-          const checkRevision = workoutRevision();
-          if (await unchangedWorkout(targetUserId, template, exercises)) verifiedRevision = checkRevision;
+          verifiedRevision = await verifyWorkoutRevision(targetUserId, template, exercises);
         }
       } finally {
         startsInFlightRef.current -= 1;
@@ -2322,7 +2342,10 @@ export function useSwonalState() {
       // The lifter moved on while it was out: the server started it (its session_state brings the session in), but
       // this client keeps the newer pick and asks for no load.
       if (seq !== workoutStartSeqRef.current || !ownerMatches) return 'superseded';
+      if (!sessionMatchesStart(session?.id, sharedSessionIdRef.current)) return 'superseded';
       if (verifiedRevision !== workoutRevision()) {
+        unverifiedSession.current = session?.id ?? null;
+        if (session?.id) setSessionState(prev => ({ ...prev, activeSessionId: session.id }));
         showMotorNotice('Workout details changed during start. Check the trainer before lifting.');
         return 'superseded';
       }
@@ -2339,6 +2362,8 @@ export function useSwonalState() {
         );
       }
       const steps = flattenTemplateBlocks(template.blocks);
+      unverifiedSession.current = null;
+      installedSession.current = session?.id ?? null;
       setActiveTemplateName(template.name);
       setRoutineSteps(steps);
       setCurrentStepIdx(0);
@@ -2462,6 +2487,8 @@ export function useSwonalState() {
       ) {
         showMotorNotice(LOAD_NOT_SENT);
       }
+      unverifiedSession.current = null;
+      installedSession.current = null;
       setActiveTemplateName(null);
       setRoutineSteps([]);
       setCurrentStepIdx(0);
@@ -2490,7 +2517,12 @@ export function useSwonalState() {
       /** From the "No reps counted" prompt: the set that opened it; only logged while it is current. */
       expected?: { generation: number; workoutSeq: number }
     ): Promise<LogSetResult> => {
-      if (!activeUser || !activeExercise) return 'not_logged';
+      if (unverifiedSession.current && unverifiedSession.current === sharedSessionIdRef.current) {
+        showMotorNotice('Select the current workout or a Free Lift exercise before logging.');
+        return 'not_logged';
+      }
+      if (!activeUser || !activeExercise || startsInFlightRef.current > 0 ||
+          (currentStep && !sessionMatchesStart(installedSession.current ?? undefined, sessionState.activeSessionId))) return 'not_logged';
       // A finish is out (the routine is still shown, so a weight-off auto-log or a voice "complete set" can get
       // here): a set posted now could be stored after the server took the finish, in the finished workout but not
       // in its summary. Not logged; its reps stay held, so it can still be logged on this step if the finish fails.
@@ -2643,7 +2675,7 @@ export function useSwonalState() {
             // server-app the flagged weight names this lifter and workout and is refused on receipt if either isn't
             // the current one there by then; a kiosk without step loads doesn't check it (known limit 19). With another lifter
             // chosen since this log began (lifterSeq), the weight is left out, never sent or owed for them.
-            const asked = sendStepIntent(
+            const asked = canLoadExercise(ex, nextStep.accessory) && sendStepIntent(
               ex ? resolveAccessory(ex.accessory, nextStep.accessory) : null,
               routineStepLoad(nextStep, routineSteps.length),
               lifterId,
@@ -2910,6 +2942,10 @@ export function useSwonalState() {
         // client then owes it until the weight is off, and the lifter is told). For the lifter shown, so
         // a lifter switch this client hasn't heard of yet drops it rather than loading this step for another.
         const ex = exercises.find((e) => e.id === step.exerciseId);
+        if (!canLoadExercise(ex, step.accessory)) {
+          showMotorNotice(LOAD_NOT_SENT);
+          return 'moved';
+        }
         sendStepIntent(
           ex ? resolveAccessory(ex.accessory, step.accessory) : null,
           routineStepLoad(step, routineSteps.length),

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { invalidateWorkoutData, unchangedWorkout, closeLoadedLibrary, readCurrentTemplate, shouldQueueAfterStart, startOwnerMatches } from '../src/client/src/utils/workoutStart';
+import { stepLoadMessage } from '../src/client/src/utils/motorCommands';
+import { canLoadExercise, sessionMatchesStart, verifyWorkoutRevision, workoutRevision, invalidateWorkoutData, unchangedWorkout, closeLoadedLibrary, readCurrentTemplate, shouldQueueAfterStart, startOwnerMatches } from '../src/client/src/utils/workoutStart';
 import type { Exercise, WorkoutTemplate } from '../src/client/src/types';
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -57,4 +58,30 @@ it('accepts unrelated edits but refuses a changed attachment during start', asyn
   expect(await unchangedWorkout('owner', template, old)).toBe(true);
   accessory = 'HANDLES';
   expect(await unchangedWorkout('owner', template, old)).toBe(false);
+});
+
+it('retries invalidated reads and rejects a different session observed during verification', async () => {
+  const template = { id: 'routine', userId: 'owner', blocks: [{ items: [{ exerciseId: 'press' }] }] } as WorkoutTemplate;
+  const exercises = [{ id: 'press', accessory: 'BAR' }] as Exercise[];
+  let current = 'A';
+  let checks = 0;
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url !== '/api/exercises') return Response.json([template]);
+    if (++checks === 1) invalidateWorkoutData();
+    else current = 'B';
+    return Response.json(exercises);
+  });
+  const verified = await verifyWorkoutRevision('owner', template, exercises);
+  expect(verified).toBe(workoutRevision());
+  expect(checks).toBe(2);
+  expect(sessionMatchesStart('A', current)).toBe(false);
+  expect(sessionMatchesStart('A', null)).toBe(false);
+  expect(sessionMatchesStart('B', current)).toBe(true);
+  expect(stepLoadMessage('load', 'owner', 'BAR', null, 'A')).toMatchObject({ sessionId: 'A' });
+});
+
+it('withholds BAR loads until the exercise bootstrap resolves', () => {
+  expect(canLoadExercise(undefined, 'BAR')).toBe(false);
+  expect(canLoadExercise({ id: 'press' } as Exercise, 'BAR')).toBe(false);
+  expect(canLoadExercise({ id: 'press', accessory: 'BAR' } as Exercise, 'BAR')).toBe(true);
 });

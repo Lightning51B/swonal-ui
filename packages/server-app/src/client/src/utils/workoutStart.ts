@@ -1,3 +1,4 @@
+import { isAccessoryType, resolveAccessory } from './accessories';
 import type { Exercise, WorkoutTemplate } from '../types';
 
 // The socket broadcasts invalidations without row IDs. Track them across both
@@ -59,4 +60,26 @@ export async function unchangedWorkout(owner: string, template: Pick<WorkoutTemp
   } finally {
     clearTimeout(timeout);
   }
+}
+
+
+export function canLoadExercise(exercise: Exercise | undefined, accessory?: string | null) {
+  return !!exercise && isAccessoryType(exercise.accessory) &&
+    isAccessoryType(resolveAccessory(exercise.accessory, accessory));
+}
+
+// A later session for the same lifter also invalidates this start.
+export function sessionMatchesStart(requested: string | undefined, current: string | null) {
+  return !!requested && requested === current;
+}
+
+export async function verifyWorkoutRevision(owner: string, template: Pick<WorkoutTemplate, 'id' | 'blocks'>,
+  exercises: Exercise[]) {
+  // Broadcasts do not include row IDs. Retry only invalidated reads, never session creation.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const before = revision;
+    const matches = await unchangedWorkout(owner, template, exercises);
+    if (before === revision) return matches ? before : null;
+  }
+  return null;
 }

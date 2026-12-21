@@ -1327,7 +1327,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
       blocks: validBlocks,
     };
 
-    const current = andQueue ? beginSelection() : undefined;
+    const current = andQueue ? beginSelection(undefined, true) : undefined;
     let savedId = editingTemplateId;
     if (editingTemplateId) {
       const resp = await fetch(`/api/templates/${encodeURIComponent(editingTemplateId)}`, {
@@ -2608,7 +2608,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                               showToast('This workout has incomplete per-set targets. Refresh the program before starting.');
                               return;
                             }
-                            const current = beginSelection(tpl.userId);
+                            const current = beginSelection(tpl.userId, true);
                             void startWorkoutTemplate(tpl).then(result => {
                               if (current() && shouldQueueAfterStart(result, requiresProgramTargets(tpl.blocks))) {
                                 return queueTemplateToTonal(tpl.id, tpl.name, tpl.userId);

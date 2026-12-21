@@ -266,6 +266,7 @@ export interface StepLoadStatus {
     | 'LINK_LOST'
     | 'NO_MOTOR'
     | 'USER_CHANGED'
+    | 'SESSION_CHANGED'
     | 'INVALID'
     | 'LOCKED'
     | 'SET_UNLOGGED'
