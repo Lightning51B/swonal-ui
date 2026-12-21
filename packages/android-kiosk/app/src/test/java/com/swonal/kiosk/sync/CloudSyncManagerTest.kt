@@ -12,6 +12,9 @@ import com.swonal.kiosk.db.StoredTemplateSyncRecord
 import com.swonal.kiosk.db.exportRestoreBundle
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.SyncPullResponse
+import com.swonal.kiosk.db.SyncPushResponse
+import com.swonal.kiosk.db.TrainingProgram
+import com.swonal.kiosk.db.ProgramRun
 import com.swonal.kiosk.db.applyPulledSync
 import com.swonal.kiosk.db.countDirtySyncRows
 import com.swonal.kiosk.engine.LocalWorkoutEngine
@@ -69,6 +72,25 @@ class CloudSyncManagerTest {
                 pending.forEach { (k, v) -> if (v == null) map.remove(k) else map[k] = v }
             }
         }
+    }
+
+    @Test
+    fun programSwitchWaitsForReplacementAcrossBatchesAndRetries() = runBlocking {
+        val active = TrainingProgram("first", "Next", listOf(listOf("missing")), id = "new", run = ProgramRun("new", 2))
+        val closure = active.copy(id = "old", weeks = listOf(listOf("ok")), run = ProgramRun("old", 2, status = "paused"))
+        val other = closure.copy(userId = "second", id = "other")
+        val rows = listOf(closure, other, active)
+        assertEquals(listOf(other), rows.readyPrograms { it.id != active.id })
+        for (response in listOf(SyncPushResponse(), SyncPushResponse(rejectedPrograms = listOf(active.id)))) {
+            assertEquals(listOf(other), rows.activateBeforeClosing(4096) {
+                assertEquals(listOf(active), it)
+                response
+            })
+        }
+        assertEquals(listOf(closure, other), rows.activateBeforeClosing(4096) {
+            assertEquals(listOf(active), it)
+            SyncPushResponse(acceptedCounts = mapOf("programs" to 1))
+        })
     }
 
     @Test

@@ -154,6 +154,26 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun automaticPullPreservesUnacknowledgedProgramUntilReconciled() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val template = db.createTemplate(user.id, "Workout", null, emptyList())
+            db.createProgram(TrainingProgram(user.id, "Plan", listOf(listOf(template.id))))
+            val pending = db.collectSyncPushRequest()
+            val plan = pending.programs.single()
+            val remote = plan.state.copy(revision = plan.state.revision + 1, moves = mapOf(0 to 42L))
+            val pull = SyncPullResponse(programs = listOf(plan.copy(run = remote)))
+            repeat(2) { db.applyPulledSync(pull, preservePendingPrograms = true) }
+            assertEquals(plan, db.collectSyncPushRequest().programs.single())
+            db.markPushedClean(pending)
+            db.applyPulledSync(pull, preservePendingPrograms = true)
+            assertEquals(remote, db.exportRestoreBundle().programs.single().run)
+            assertTrue(db.collectSyncPushRequest().programs.isEmpty())
+        } finally { db.close() }
+    }
+
+    @Test
     fun sparseExtrasAndFutureTimestampsCannotDestroyRunState() {
         val run = ProgramRun("p", 10, extras = mapOf(1 to 22L), extraTemplates = mapOf(1 to "workout"))
         assertEquals(0, run.nextExtraIndex())

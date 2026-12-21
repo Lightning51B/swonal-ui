@@ -897,6 +897,7 @@ private val HASH_PATTERN = Regex("^[0-9a-f]{64}$")
 suspend fun SwonalDatabase.applyPulledSync(
     pull: SyncPullResponse,
     preferRemoteOnInitialImport: Boolean = false,
+    preservePendingPrograms: Boolean = false,
     rebuildWholePrLog: Boolean = false,
     authorized: () -> Boolean = { true },
     /**
@@ -1157,7 +1158,15 @@ suspend fun SwonalDatabase.applyPulledSync(
             storeShelf(c,item,false)
         }
     }
-    for (plan in pull.programs) insertProgram(c, plan, false)
+    // Recheck in this transaction, including edits made after the push snapshot.
+    // Explicit restore still uses the normal newer-revision rule.
+    for (plan in pull.programs) {
+        if (preservePendingPrograms && c.prepare("SELECT dirty_sync FROM training_programs WHERE id=?").useStmt {
+                it.bindText(1, plan.id)
+                it.step() && it.getInt(0) != 0
+            }) continue
+        insertProgram(c, plan, false)
+    }
 
     // 4. Sessions & SetLogs (union; edits and deletion marks from an edit-aware server apply
     // update-if-newer, see db/history/HistoryEditSync.kt; total_volume = the live sets). A set's lifter

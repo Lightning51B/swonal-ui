@@ -226,8 +226,9 @@ Only needed if you want **24/7 always-on MCP agent access**, centralized Home As
 git clone https://github.com/brombomb/swonal-ui.git
 cd swonal-ui
 
-# Optional: customize passcode, API token, or Home Assistant MQTT settings
-cp .env.example .env
+# Keep an existing .env. Set SWONAL_AUTH_PASSCODE for the dashboard and
+# SWONAL_API_TOKEN for remote kiosk sync and MCP before starting.
+test -e .env || cp .env.example .env
 
 # Pull pre-built image and launch server-app only (no mock daemon) with persistent /data volume
 docker compose -f docker-compose.server.yml up -d

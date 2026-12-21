@@ -144,14 +144,17 @@ export function isRequestAuthenticated(
   req: IncomingMessage,
   options?: { allowQueryToken?: boolean }
 ): boolean {
-  if (!isAuthEnabled()) return true;
+  // Network reachability alone must not grant household access (including
+  // sync, MCP, token retrieval and passcode setup). A previously public
+  // runtime token or cookie cannot bootstrap access with the lock off.
+  const passcode = isAuthEnabled();
   if (isLocalhostTrusted() && isDirectLocalhost(req)) return true;
 
   const settings = getRuntimeSettings();
   // Both are accepted: the environment's token (what ensureApiToken hands out when it is set) and a token saved
   // in runtime settings (older versions generated and saved one even with SWONAL_API_TOKEN set, and a kiosk may
   // have been paired with it since).
-  const apiTokens = [envApiToken(), settings.apiToken].filter((t): t is string => Boolean(t));
+  const apiTokens = [envApiToken(), passcode ? settings.apiToken : undefined].filter((t): t is string => Boolean(t));
   const matchesApiToken = (provided: string): boolean => {
     const a = Buffer.from(provided, 'utf8');
     return apiTokens.some((token) => {
@@ -164,7 +167,7 @@ export function isRequestAuthenticated(
     if (authHeader?.startsWith('Bearer ')) {
       if (matchesApiToken(authHeader.slice(7).trim())) return true;
     }
-    if (options?.allowQueryToken && req.url) {
+    if (passcode && options?.allowQueryToken && req.url) {
       try {
         const parsedUrl = new URL(req.url, 'http://localhost');
         const tokenParam = parsedUrl.searchParams.get('token') || '';
@@ -175,6 +178,7 @@ export function isRequestAuthenticated(
     }
   }
 
+  if (!passcode) return false;
   const cookies = parseCookies(req.headers.cookie);
   return verifySessionCookieValue(cookies[SESSION_COOKIE_NAME]);
 }

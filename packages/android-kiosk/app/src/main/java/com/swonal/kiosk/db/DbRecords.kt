@@ -332,6 +332,7 @@ data class SyncPushRequest(
 data class SyncPushResponse(
     val rejectedTemplates: List<kotlinx.serialization.json.JsonObject> = emptyList(),
     val rejectedPrograms: List<String> = emptyList(),
+    val conflictingPrograms: List<String> = emptyList(),
     val ok: Boolean = true,
     val syncProtocolVersion: Int? = null,
     val serverTimeMs: Long = 0L,

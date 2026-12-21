@@ -119,6 +119,28 @@ it('rejects fixed-weight percentages from sync before queueing or replaying them
   }
 });
 
+it('holds the outgoing closure until the replacement routine is available', async () => {
+  const id = randomUUID();
+  const next = randomUUID();
+  const template = { id: randomUUID(), name: 'Before', userId };
+  const missing = { ...template, id: randomUUID(), name: 'After' };
+  const active = { id, userId, name: 'First', createdAtMs: 1, weeks: [[template.id]],
+    run: { root: id, revision: 1, since: 1 } };
+  await push({ templates: [template], programs: [active] });
+  const closing = { ...active, run: { ...active.run, revision: 2, status: 'paused', windows: [[1, 2]] } };
+  const opening = { ...active, id: next, weeks: [[missing.id]], run: { root: next, revision: 2, since: 2 } };
+  for (const programs of [[closing, opening], [opening, closing]]) {
+    expect((await push({ programs })).rejectedPrograms.sort()).toEqual([id, next].sort());
+    const row = await prisma.trainingProgram.findUniqueOrThrow({ where: { id } });
+    expect(JSON.parse(row.runJson!).status).toBe('active');
+  }
+  const programs = [closing, opening];
+  expect((await push({ templates: [missing], programs })).acceptedCounts.programs).toBe(2);
+  expect((await push({ programs })).acceptedCounts.programs).toBe(2);
+  const row = await prisma.trainingProgram.findUniqueOrThrow({ where: { id } });
+  expect(JSON.parse(row.runJson!).status).toBe('paused');
+});
+
 it('acknowledges identical run retries but retains conflicting equal revisions until a newer edit', async () => {
   const id = randomUUID();
   const template = { id: randomUUID(), name: 'Tie', userId };
@@ -139,6 +161,12 @@ it('acknowledges identical run retries but retains conflicting equal revisions u
   expect(poke).not.toHaveBeenCalled();
   const newer = { ...program, run: { ...edit, revision: 3 } };
   expect((await push({ programs: [newer] })).acceptedCounts.programs).toBe(1);
+  for (let retry = 0; retry < 2; retry++) {
+    const stale = await push({ programs: [program] });
+    expect(stale.rejectedPrograms).toEqual([id]);
+    expect(stale.conflictingPrograms).toEqual([id]);
+    expect(stale.acceptedCounts).not.toHaveProperty('programs');
+  }
   expect(await stored()).toMatchObject(newer.run);
   expect(poke).toHaveBeenCalledTimes(1);
 });

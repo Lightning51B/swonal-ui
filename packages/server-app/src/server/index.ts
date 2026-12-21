@@ -1190,7 +1190,7 @@ export async function createSwonalServer(
   // REST Routes
   app.use('/api/auth', createAuthRouter());
 
-  // Protect API endpoints when app passcode is enabled (allows health & OAuth callback)
+  // Require household access for remote API callers (except health and OAuth callback).
   app.use('/api', (req, res, next) => {
     if (req.path === '/health' || req.path === '/spotify/callback') {
       next();

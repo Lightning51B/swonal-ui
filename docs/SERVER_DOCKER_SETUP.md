@@ -28,12 +28,16 @@ The Docker image runs in **`sync-hub` mode** by default (`SWONAL_SERVER_MODE=syn
 From the repository root (or any folder containing [`docker-compose.server.yml`](../docker-compose.server.yml)):
 
 ```bash
-# Optional: copy .env.example to .env if you want to set a passcode, API token, or MQTT broker
-cp .env.example .env
+# Preserve any existing configuration. Edit .env before starting.
+test -e .env || cp .env.example .env
+# Set SWONAL_AUTH_PASSCODE for web login and a separate, random
+# SWONAL_API_TOKEN for remote kiosk sync and MCP.
 
 # Pull the pre-built image and start server-app in the background
 docker compose -f docker-compose.server.yml up -d
 ```
+
+Remote access requires credentials even on a LAN. Without a passcode, a remote client must send the configured `SWONAL_API_TOKEN` as a bearer header. A token alone does not enable web login. Only a trusted direct loopback connection can bypass authentication. Docker port forwarding generally is not loopback inside the container. Use HTTPS and configure reverse proxies to forward the client address. The public health check does not grant data access.
 
 Verify the container is healthy and responding:
 
@@ -57,10 +61,45 @@ Multi-architecture images (`linux/amd64` and `linux/arm64` for x86 servers, Rasp
 
 ### Updating the Container
 
+Before upgrading, configure credentials as above and pair clients. Rotate previously exposed tokens and set a fresh `SWONAL_SESSION_SECRET`. Keep the previous image ID and a cold copy of the entire volume, including any separate media or catalog mounts. Stop other writers first. These commands assume the default container name and a single data volume. Keep the recovery directory private and outside the volume.
+
 ```bash
+set -eu
+umask 077
+recovery=$(mktemp -d "$HOME/swonal-recovery.XXXXXXXX")
+echo "Save this directory: $recovery"
+docker inspect --format '{{.Image}}' swonal-server > "$recovery/previous-image"
+docker compose -f docker-compose.server.yml stop server-app
+docker run --rm --network none --volumes-from swonal-server:ro alpine:3.24.2 tar -C /data -cf - . > "$recovery/before.tar"
+tar -tf "$recovery/before.tar" | grep -Fx './swonal.db'
 docker compose -f docker-compose.server.yml pull
 docker compose -f docker-compose.server.yml up -d
 ```
+
+### Rolling back across the program schema change
+
+The preceding image runs `prisma db push` at startup. Its schema omits the program tables and `WorkoutSession.programClocks`. **Never start its default command on the upgraded volume or force a destructive schema push.** To recover service with the previous version, use the pre-upgrade snapshot on a separate volume. Preserve the upgraded state, including server-only writes, before switching. Keep trainers offline and pause integrations during recovery. In a new shell set `recovery` to the saved directory first.
+
+```bash
+set -eu
+umask 077
+previous=$(cat "$recovery/previous-image")
+docker image inspect "$previous" >/dev/null
+docker compose -f docker-compose.server.yml stop server-app
+snapshot=$(mktemp "$recovery/after.XXXXXXXX")
+docker run --rm --network none --volumes-from swonal-server:ro alpine:3.24.2 tar -C /data -cf - . > "$snapshot"
+tar -tf "$snapshot" | grep -Fx './swonal.db'
+rollback=$(docker volume create)
+echo "Recovery volume: $rollback"
+docker run --rm -i --network none -v "$rollback:/data" alpine:3.24.2 tar -C /data -xpf - < "$recovery/before.tar"
+docker run -d --name swonal-recovery --network none -v "$rollback:/data" "$previous"
+# After startup, check health from inside the isolated container.
+docker exec swonal-recovery node -e "fetch('http://127.0.0.1:3000/api/health').then(r => { if (!r.ok) process.exit(1); return r.text() }).then(console.log)"
+```
+
+For inspection of **post-upgrade** workouts with the immediately preceding image, restore `"$snapshot"` instead of `"$recovery/before.tar"` into another fresh volume. On that disposable copy only, use `docker run -d --name swonal-inspect --network none -v "$rollback:/data" "$previous" node dist/server/index.js` to start Node directly, leaving the additive tables and nullable column in place. Never connect this copy to trainers or promote it to primary storage.
+
+Verify the old records locally. Use recovery mode for inspection only. The previous version cannot display new programs. It operates on a separate timeline and writes will not merge automatically. To regain the post-upgrade records, stop `swonal-recovery`, start a compatible fixed image with the original Compose volume and verify the plans, preferences and session history before resuming sync. If there is no pre-upgrade snapshot, keep the upgraded data and recover with a compatible version.
 
 ### Data Persistence & Backups
 
@@ -93,7 +132,7 @@ Once `http://<SERVER_IP>:3000` is reachable on your network:
    http://<SERVER_IP>:3000
    ```
    *(Or your HTTPS reverse-proxy URL if exposing remotely.)*
-4. If you configured `SWONAL_AUTH_PASSCODE` and `SWONAL_API_TOKEN` in `.env`, enter the matching **API Token** in the Kiosk sync settings.
+4. Enter the matching `SWONAL_API_TOKEN` from `.env` as the **API Token** in the Kiosk sync settings.
 5. Save and trigger a sync. Your Kiosk will now sync lifters, routines, completed sessions, PRs, and queued MCP workouts over `/api/sync/*` and `/ws/sync` — and seamlessly continue offline if the server is temporarily unavailable.
 
 ---
@@ -119,7 +158,7 @@ Workouts queued via `queue_workout_for_session` while your Tonal is asleep are s
 }
 ```
 
-If you enabled passcode authentication (`SWONAL_AUTH_PASSCODE` + `SWONAL_API_TOKEN`), pass the token in an HTTP header:
+For network access, pass the token in an HTTP header:
 
 ```json
 {
@@ -154,7 +193,7 @@ Use `mcp-remote` (via `npx`) to bridge Claude Desktop to the server's MCP endpoi
 }
 ```
 
-If authentication is enabled, pass the bearer header via `mcp-remote` (use `https://` when connecting remotely, or `--allow-http` only on a trusted private LAN / encrypted tunnel):
+For network access, pass the bearer header via `mcp-remote` (use `https://` when connecting remotely, or `--allow-http` only on a trusted private LAN / encrypted tunnel):
 
 ```json
 {
@@ -185,7 +224,7 @@ Set any of these in a `.env` file next to `docker-compose.server.yml` before run
 | `SWONAL_PORT` | `3000` | Host port mapped to container port `3000`. |
 | `PUBLIC_URL` | *(empty)* | External base URL (e.g. `https://swonal.example.com`) for CORS allowlisting, Companion QR codes, and OAuth callbacks. |
 | `SWONAL_AUTH_PASSCODE` | *(empty)* | Locks the web UI, REST API, and MCP endpoints behind a passcode. |
-| `SWONAL_API_TOKEN` | *(empty)* | Bearer token (`Authorization: Bearer <token>`) for Kiosk Sync and MCP clients when passcode lock is enabled. |
+| `SWONAL_API_TOKEN` | *(empty)* | Bearer token (`Authorization: Bearer <token>`) for Kiosk Sync and MCP clients even without a web passcode. |
 | `SWONAL_SESSION_SECRET` | *(empty)* | Secret used to sign browser session cookies (recommended when `SWONAL_AUTH_PASSCODE` is set). |
 | `MQTT_BROKER_URL` | *(empty)* | Home Assistant MQTT broker URL (e.g. `mqtt://192.168.1.50:1883`) for auto-discovery sensors. |
 | `MQTT_TOPIC_PREFIX` | `swonal` | Base MQTT topic prefix. |

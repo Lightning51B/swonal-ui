@@ -3,6 +3,7 @@ package com.swonal.kiosk.sync
 import com.swonal.kiosk.db.RestoreBundleDto
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.applyPulledSync
+import com.swonal.kiosk.db.TrainingProgram
 import com.swonal.kiosk.db.SyncPushRequest
 import com.swonal.kiosk.db.SyncPushResponse
 import com.swonal.kiosk.db.collectSyncPushRequest
@@ -208,7 +209,7 @@ class CloudSyncManager(
             val pulled = fetchPullBundle(base, sinceMs = cursor)
             val protectedIds = if (programTargets) emptySet() else db.programTargetTemplateIds()
             val pull = pulled.copy(templates = pulled.templates.filterNot { it.id in protectedIds })
-            db.applyPulledSync(pull, preferRemoteOnInitialImport = false, inProgress = ::inProgressSessionIds)
+            db.applyPulledSync(pull, preservePendingPrograms = true, inProgress = ::inProgressSessionIds)
             db.setSetting(LocalWorkoutEngine.SETTING_SYNC_CURSOR_MS, pull.serverTimeMs.toString())
             if (fullProgramPull) db.setSetting("program_targets_sync_base", base)
             if (isInitialSync) {
@@ -268,7 +269,11 @@ class CloudSyncManager(
             fun current() = isEnabled() && serverBaseUrl() == base && prefs.apiToken == token && prefs.sessionCookie == cookie
             check(current()) { "Sync settings changed" }
             val result = pushBatch(base, rows, ::current)
-            if (result.rejectedTemplates.isNotEmpty() || result.rejectedPrograms.isNotEmpty()) {
+            if (result.conflictingPrograms.isNotEmpty()) {
+                warnings.add("Program edits conflict with Home Server. Compare schedules and save the intended changes again.")
+            }
+            if (result.rejectedTemplates.isNotEmpty() ||
+                result.rejectedPrograms.any { it !in result.conflictingPrograms }) {
                 warnings.add("Some workouts need missing exercises or routines. Retry after restoring them.")
             }
             return result
@@ -288,7 +293,8 @@ class CloudSyncManager(
         // repeatedly notify peers of an unlinked session on every retry.
         val pendingParents = bundle.templates.mapTo(mutableSetOf()) { it.id }
         val pendingLinks = pendingParents.filterTo(mutableSetOf()) { db.getSetting("pending_session_link:$it") != null }
-        if (pendingLinks.isEmpty() && bundle.sessions.none { it.templateId in pendingParents } && bundle.fitsServer()) {
+        if (bundle.programs.switchOwners().isEmpty() &&
+            pendingLinks.isEmpty() && bundle.sessions.none { it.templateId in pendingParents } && bundle.fitsServer()) {
             return sendBatch(bundle)
         }
 
@@ -335,7 +341,7 @@ class CloudSyncManager(
             val held = bundle.sessions.mapNotNull { it.templateId }.toSet().intersect(deferred)
             for (id in held) db.setSetting("pending_session_link:$id", "1")
             bundle = bundle.copy(
-                programs = bundle.programs.filterNot { it.referencesAny(deferred) }
+                programs = bundle.programs.readyPrograms { !it.referencesAny(deferred) }
             )
         }
         val repaired = pendingLinks - deferred
@@ -350,14 +356,18 @@ class CloudSyncManager(
                 if (!fits) warnings.add("Program shelf exceeds 2 MiB. Remove some favorites.")
                 fits
             },
-            programs = bundle.programs.filter {
+            programs = bundle.programs.readyPrograms {
                 val fits = it.wireBytes() <= available
                 if (!fits) warnings.add("Program exceeds 2 MiB. Shorten it to sync.")
                 fits
             }
         )
-        val remaining = bundle.copy(templates = emptyList())
-        if (remaining.fitsServer()) return sendBatch(remaining)
+        // Send the activation first, even across the byte limit or to an older server.
+        // Once durable, it supersedes the outgoing run even if the second POST is lost.
+        bundle = bundle.copy(templates = emptyList(), programs = bundle.programs.activateBeforeClosing(available) {
+            sendBatch(envelope.copy(programs = it))
+        })
+        if (bundle.fitsServer()) return sendBatch(bundle)
         var last: SyncPushResponse? = null
         suspend fun <T> send(rows: List<T>, size: (T) -> Int, request: (List<T>) -> SyncPushRequest) {
             for (batch in rows.batches(available, size)) last = sendBatch(request(batch))
@@ -390,11 +400,7 @@ class CloudSyncManager(
         val protectedIds = if (programTargets) emptySet() else db.programTargetTemplateIds()
         return dirty.copy(
             templates = dirty.templates.filterNot { it.id in protectedIds },
-            programs = dirty.programs.filterNot { program ->
-                program.weeks.flatten().any { it in protectedIds } ||
-                    program.run?.overrides?.values.orEmpty().any { it in protectedIds } ||
-                    program.run?.extraTemplates?.values.orEmpty().any { it in protectedIds }
-            },
+            programs = dirty.programs.readyPrograms { !it.referencesAny(protectedIds) },
             sessions = dirty.sessions.map { session ->
                 if (session.templateId in protectedIds) session.copy(templateId = null) else session
             }
@@ -694,6 +700,34 @@ class CloudSyncManager(
          */
         const val SYNC_PROTOCOL_VERSION = 1
     }
+}
+
+private val TrainingProgram.activating get() = run == null || run.status == "active"
+
+private fun List<TrainingProgram>.switchOwners(): Set<String> {
+    val opening = filter { it.activating }.mapTo(mutableSetOf()) { it.userId }
+    return filterNot { it.activating }.mapTo(mutableSetOf()) { it.userId }.intersect(opening)
+}
+
+// Apply the same dependency rule to legacy targets, deferred templates and oversized rows.
+internal fun List<TrainingProgram>.readyPrograms(ready: (TrainingProgram) -> Boolean): List<TrainingProgram> {
+    val (send, held) = partition(ready)
+    val blocked = held.filter { it.activating }.mapTo(mutableSetOf()) { it.userId }
+    return send.filterNot { !it.activating && it.userId in blocked }
+}
+
+internal suspend fun List<TrainingProgram>.activateBeforeClosing(
+    available: Int, send: suspend (List<TrainingProgram>) -> SyncPushResponse
+): List<TrainingProgram> {
+    val switches = switchOwners()
+    val (opening, rest) = partition { it.activating && it.userId in switches }
+    val blocked = mutableSetOf<String>()
+    for (rows in opening.batches(available) { it.wireBytes() }) {
+        val result = send(rows)
+        val supported = "programs" in result.acceptedCounts || result.rejectedPrograms.isNotEmpty()
+        rows.filter { !supported || it.id in result.rejectedPrograms }.mapTo(blocked) { it.userId }
+    }
+    return rest.filterNot { it.userId in blocked }
 }
 
 private const val PUSH_LIMIT = 2 * 1024 * 1024

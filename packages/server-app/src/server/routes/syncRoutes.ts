@@ -388,6 +388,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
       };
       let programsChanged = false;
       const rejectedPrograms: string[] = [];
+      const conflictingPrograms: string[] = [];
       const rejectedTemplates: Array<{ id: string; name: string; unknownExerciseIds: string[] }> = [];
 
       await prisma.$transaction(async (tx) => {
@@ -596,36 +597,53 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
           acceptedCounts.programShelves++;
         }
         const rejectedParents = new Set(rejectedTemplates.map((row) => row.id));
-        for (const candidate of bundle.programs) {
-          const parsed = programRecord.safeParse(candidate);
+        // Older peers can send both halves of a switch in either order.
+        // A failed activation must not retire the previous run for that lifter.
+        const blockedClosures = new Set<string>();
+        const plans = bundle.programs.map(candidate => ({ candidate, parsed: programRecord.safeParse(candidate) }));
+        for (const { candidate, parsed } of plans) {
+          if (!parsed.success && typeof candidate.userId === 'string') blockedClosures.add(candidate.userId);
+        }
+        const closing = ({ parsed }: typeof plans[number]) =>
+          parsed.success && parsed.data.run && parsed.data.run.status !== 'active' ? 1 : 0;
+        for (const { candidate, parsed } of plans.sort((a, b) => closing(a) - closing(b))) {
           if (!parsed.success) {
             rejectedPrograms.push(candidate.id);
             continue;
           }
           const plan = parsed.data;
+          const activation = !plan.run || plan.run.status === 'active';
+          const reject = () => {
+            rejectedPrograms.push(plan.id);
+            if (activation) blockedClosures.add(plan.userId);
+          };
+          if (!activation && blockedClosures.has(plan.userId)) {
+            reject();
+            continue;
+          }
           const parents = [...plan.weeks.flat(), ...Object.values(plan.run?.overrides ?? {}),
             ...Object.values(plan.run?.extraTemplates ?? {})];
           if (parents.some((id) => rejectedParents.has(id))) {
-            rejectedPrograms.push(plan.id);
+            reject();
             continue;
           }
           try {
             if (await insertProgram(tx, plan, true)) {
               programsChanged = true;
             } else if (plan.run) {
-              // The kiosk ignores equal revisions on pull. Acknowledge only a true replay
-              // at that revision, otherwise leave the local edit dirty for reconciliation.
+              // Only an identical replay is safe to acknowledge. A stale edit needs reconciliation.
               const row = await tx.trainingProgram.findUniqueOrThrow({
                 where: { id: plan.id }, select: { runJson: true, createdAt: true },
               });
               const stored = row.runJson
                 ? runSchema.parse(JSON.parse(row.runJson))
                 : newRun(plan.id, row.createdAt.getTime());
-              if (stored.revision === plan.run.revision && !isDeepStrictEqual(
+              if (stored.revision > plan.run.revision || !isDeepStrictEqual(
                 { ...stored, libraryId: stored.libraryId ?? null },
                 { ...plan.run, prior: retainPrior(stored.prior, plan.run.prior), libraryId: plan.run.libraryId ?? null },
               )) {
-                rejectedPrograms.push(plan.id);
+                conflictingPrograms.push(plan.id);
+                reject();
                 continue;
               }
             }
@@ -633,7 +651,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
           } catch (error) {
             // Validation runs before any program write. Storage failures must still roll back.
             if (!(error instanceof InvalidProgram)) throw error;
-            rejectedPrograms.push(plan.id);
+            reject();
           }
         }
 
@@ -924,6 +942,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         // Older kiosks acknowledge every program when the collection key is present.
         acceptedCounts: rejectedPrograms.length ? { ...acceptedCounts, programs: undefined } : acceptedCounts,
         rejectedPrograms,
+        conflictingPrograms,
         rejectedTemplates,
         // Tells an edit-aware kiosk that this server stores edits and deletion marks (PR 14b).
         historyEditSync: true,

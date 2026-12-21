@@ -62,6 +62,24 @@ describe('API token with SWONAL_API_TOKEN set', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('requires an explicit bearer for network access without a passcode', () => {
+    delete process.env.SWONAL_AUTH_PASSCODE;
+    delete process.env.SWONAL_API_TOKEN;
+    updateRuntimeSettings({ authTrustLocalhost: true, apiToken: 'previously-public' });
+    for (const url of ['/api/programs', '/api/program-library/shelf', '/api/sync/pull', '/api/sync/push',
+      '/api/auth/token', '/api/auth/configure', '/mcp', '/ws/sync']) {
+      expect(isRequestAuthenticated(lanRequest({}, url))).toBe(false);
+    }
+    const local = { headers: {}, socket: { remoteAddress: '127.0.0.1' } } as IncomingMessage;
+    expect(isRequestAuthenticated(local)).toBe(true);
+    local.headers['x-forwarded-for'] = '192.168.0.123';
+    expect(isRequestAuthenticated(local)).toBe(false);
+    process.env.SWONAL_API_TOKEN = ENV_TOKEN;
+    expect(isRequestAuthenticated(lanRequest())).toBe(false);
+    expect(isRequestAuthenticated(lanRequest({ authorization: 'Bearer previously-public' }))).toBe(false);
+    expect(isRequestAuthenticated(lanRequest({ authorization: 'Bearer ' + ENV_TOKEN }))).toBe(true);
+  });
+
   it('hands out the environment token and saves nothing', () => {
     expect(ensureApiToken()).toBe(ENV_TOKEN);
     expect(ensureApiToken()).toBe(ENV_TOKEN);
