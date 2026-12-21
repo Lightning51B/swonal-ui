@@ -1,4 +1,4 @@
-import { canLogRoutineSet, shouldDiscardRoutine, invalidateWorkoutData, startOwnerMatches, verifyWorkoutRevision, canLoadExercise, sessionMatchesStart, workoutRevision } from '../utils/workoutStart';
+import { canLogRoutineSet, invalidateWorkoutData, startOwnerMatches, verifyWorkoutRevision, canLoadExercise, sessionMatchesStart, workoutRevision } from '../utils/workoutStart';
 import { useProgramInterval } from './useProgramInterval';
 import { requiresProgramTargets } from '../../../routineCompatibility';
 import { programWeight } from '../../../programModes';
@@ -459,9 +459,17 @@ export function useSwonalState() {
 
   // Active routine & exercise state
   const [selectedExerciseId, setSelectedExerciseId] = useState<string>('');
-  const [activeTemplateName, setActiveTemplateName] = useState<string | null>(null);
-  const [routineSteps, setRoutineSteps] = useState<RoutineStep[]>([]);
-  const [currentStepIdx, setCurrentStepIdx] = useState<number>(0);
+  const [installedName, setActiveTemplateName] = useState<string | null>(null);
+  const [installedSteps, setRoutineSteps] = useState<RoutineStep[]>([]);
+  const [installedIndex, setCurrentStepIdx] = useState<number>(0);
+  // The socket can lag a Start reply or replay a provisional end after a failed
+  // Finish. Hide the prescription on a mismatch, keeping exactly one plan so
+  // the matching session can resume at the same step without issuing a load.
+  const [routineSessionId, setRoutineSessionId] = useState<string | null>(null);
+  const showingRoutine = sessionMatchesStart(routineSessionId ?? undefined, sessionState.activeSessionId);
+  const activeTemplateName = showingRoutine ? installedName : null;
+  const routineSteps = useMemo(() => showingRoutine ? installedSteps : [], [showingRoutine, installedSteps]);
+  const currentStepIdx = showingRoutine ? installedIndex : 0;
   const [restSecondsRemaining, setRestSecondsRemaining] = useState<number>(0);
   const [lastCompletedWorkoutSummary, setLastCompletedWorkoutSummary] =
     useState<WorkoutSummaryData | null>(null);
@@ -913,15 +921,6 @@ export function useSwonalState() {
    */
   const applySharedSessionId = useCallback(
     (nextSessionId: string | null | undefined) => {
-      // A new session may precede its HTTP response. Never show or log the outgoing plan under it.
-      const finishing = finishesInFlightRef.current > 0 ? finishedHereRef.current : null;
-      if (shouldDiscardRoutine(installedSession.current, nextSessionId, finishing)) {
-        installedSession.current = null;
-        setActiveTemplateName(null);
-        setRoutineSteps([]);
-        setCurrentStepIdx(0);
-        if (nextSessionId) setSelectedExerciseId('');
-      }
       if ((nextSessionId ?? null) !== sharedSessionIdRef.current) sharedSessionChangesRef.current += 1;
       if (isWorkoutEnded(sharedSessionIdRef.current, nextSessionId)) {
         resetSetReps();
@@ -1215,7 +1214,10 @@ export function useSwonalState() {
           { id, seq: appLoadSeqRef.current, ...(load?.auto?.oneStepRoutine ? { oneStepRoutine: true as const } : {}) },
         ];
         // Omitted inherits the current routine. Explicit null means Finish is returning to Free Lift.
-        const binding = sessionId === undefined ? installedSession.current ?? undefined : sessionId;
+        const installed = installedSession.current;
+        const binding = sessionId === undefined
+          ? installed && installed === sharedSessionIdRef.current ? installed : undefined
+          : sessionId;
         ws.send(JSON.stringify(stepLoadMessage(id, userId, accessory, load, binding)));
         return true;
       }
@@ -2234,6 +2236,7 @@ export function useSwonalState() {
       workoutStartSeqRef.current += 1;
       unverifiedSession.current = null;
       installedSession.current = null;
+      setRoutineSessionId(null);
       setActiveTemplateName(null);
       setRoutineSteps([]);
       setCurrentStepIdx(0);
@@ -2312,7 +2315,10 @@ export function useSwonalState() {
       }
       try {
         if (templateSeq !== workoutRevision() && seq === workoutStartSeqRef.current) {
-          verifiedRevision = await verifyWorkoutRevision(targetUserId, template, exercises);
+          verifiedRevision = await verifyWorkoutRevision(targetUserId, template, exercises, () =>
+            seq === workoutStartSeqRef.current && switchSeq === switchUserSeqRef.current &&
+            wsRef.current?.readyState === WebSocket.OPEN &&
+            startOwnerMatches(targetUserId, chosenLifterRef.current, lifterChangeSeqRef.current - lifterSeq, false));
         }
       } finally {
         startsInFlightRef.current -= 1;
@@ -2365,6 +2371,7 @@ export function useSwonalState() {
       const steps = flattenTemplateBlocks(template.blocks);
       unverifiedSession.current = null;
       installedSession.current = session?.id ?? null;
+      setRoutineSessionId(installedSession.current);
       setActiveTemplateName(template.name);
       setRoutineSteps(steps);
       setCurrentStepIdx(0);
@@ -2493,6 +2500,7 @@ export function useSwonalState() {
       }
       unverifiedSession.current = null;
       installedSession.current = null;
+      setRoutineSessionId(null);
       setActiveTemplateName(null);
       setRoutineSteps([]);
       setCurrentStepIdx(0);
@@ -2969,6 +2977,12 @@ export function useSwonalState() {
         return 'not_connected';
       }
       workoutStartSeqRef.current += 1;
+      // This explicit Free Lift selection retires any hidden plan.
+      installedSession.current = null;
+      setRoutineSessionId(null);
+      setActiveTemplateName(null);
+      setRoutineSteps([]);
+      setCurrentStepIdx(0);
       setSelectedExerciseId(nextEx.id);
       sendStepIntent(nextEx.accessory, null, activeUser?.id);
       return 'moved';

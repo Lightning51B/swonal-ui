@@ -38,10 +38,10 @@ export function closeLoadedLibrary(dialog: Pick<HTMLDialogElement, 'open' | 'clo
 }
 
 export async function unchangedWorkout(owner: string, template: Pick<WorkoutTemplate, 'id' | 'blocks'>,
-  exercises: Exercise[], timeoutMs = 5000) {
+  exercises: Exercise[]) {
   const before = revision;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const [latest, response] = await Promise.all([
       readCurrentTemplate(owner, template.id, controller.signal),
@@ -58,6 +58,7 @@ export async function unchangedWorkout(owner: string, template: Pick<WorkoutTemp
   } catch {
     return false;
   } finally {
+    controller.abort(); // Also stop a sibling read if the other request failed.
     clearTimeout(timeout);
   }
 }
@@ -74,24 +75,17 @@ export function sessionMatchesStart(requested: string | undefined, current: stri
 }
 
 export async function verifyWorkoutRevision(owner: string, template: Pick<WorkoutTemplate, 'id' | 'blocks'>,
-  exercises: Exercise[]) {
-  // A burst of edits may invalidate any number of reads. Wait for a stable
-  // comparison within one network deadline, without repeating the start POST.
-  const deadline = performance.now() + 5000;
-  while (performance.now() < deadline) {
+  exercises: Exercise[], stillSelected: () => boolean = () => true) {
+  // Only the reads are retried. Each request has a timeout, but a burst of
+  // unrelated broadcasts cannot exhaust the selection's opportunity to settle.
+  while (stillSelected()) {
     const before = revision;
-    const matches = await unchangedWorkout(owner, template, exercises, deadline - performance.now());
+    const matches = await unchangedWorkout(owner, template, exercises);
+    if (!stillSelected()) return null;
     if (before === revision) return matches ? before : null;
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, 100));
   }
   return null;
-}
-
-// A null session during a local Finish can be provisional until storage commits.
-// A replacement session always wins, even with a Finish still outstanding.
-export function shouldDiscardRoutine(installed: string | null, observed: string | null | undefined,
-  finishing: string | null) {
-  return !!installed && installed !== observed && (!!observed || finishing !== installed);
 }
 
 export function canLogRoutineSet(installed: string | null, rendered: string | null, shared: string | null) {
