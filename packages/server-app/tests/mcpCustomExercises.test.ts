@@ -415,7 +415,7 @@ describe('stdio MCP exercise refresh notification', () => {
       updateRuntimeSettings({
         authPasscodeHash: hashPasscode('2468'),
         authTrustLocalhost: false,
-        apiToken: 'stdio-notify-secret',
+        householdApiToken: 'stdio-notify-secret',
       });
       const unauthRes = await fetch(`${baseUrl}/api/exercises/notify-updated`, { method: 'POST' });
       expect(unauthRes.status).toBe(401);

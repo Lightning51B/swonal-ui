@@ -88,14 +88,15 @@ Run `server-app` optionally on your home server, NAS, or VPS if you want **24/7 
 > 📖 **Full Server-Only Docker Guide:** See [`docs/SERVER_DOCKER_SETUP.md`](docs/SERVER_DOCKER_SETUP.md) for [`docker-compose.server.yml`](docker-compose.server.yml), Tonal Kiosk pairing, and MCP client setup (Claude Desktop / Cursor).
 
 ```bash
-# Recommended: server-only Docker Compose (zero daemon/hardware dependencies)
+# Set SWONAL_AUTH_PASSCODE and SWONAL_API_TOKEN in .env first.
 docker compose -f docker-compose.server.yml up -d
 ```
 
-Or run directly with `docker run`:
+Or export `SWONAL_AUTH_PASSCODE` and `SWONAL_API_TOKEN` in your shell and run directly with `docker run`:
 
 ```bash
 docker run -d \
+  -e SWONAL_AUTH_PASSCODE -e SWONAL_API_TOKEN \
   --name swonal-server \
   --restart unless-stopped \
   -p 3000:3000 \
@@ -103,7 +104,7 @@ docker run -d \
   ghcr.io/brombomb/swonal-ui:latest
 ```
 
-Once running, enter `http://<SERVER_IP>:3000` under **Settings → Application Settings → Admin & System → Cloud & Home Server Sync** on your Tonal (paired tablets sync idempotently via `/api/sync/*` and `/ws/sync`). Fresh Docker Sync Hub containers boot with only the built-in exercise catalog (no default demo profiles that could overwrite your Tonal's real users), serve a responsive Desktop and Mobile web workspace, and show live Tonal connection status in the header **Sync Hub** indicator. Automated builds and releases are produced continuously by [.github/workflows/release.yml](.github/workflows/release.yml) whenever a release tag is pushed.
+Once running, enter `http://<SERVER_IP>:3000` and the matching API token under **Settings → Application Settings → Admin & System → Cloud & Home Server Sync** on your Tonal (paired tablets sync idempotently via `/api/sync/*` and `/ws/sync`). Fresh Docker Sync Hub containers boot with only the built-in exercise catalog (no default demo profiles that could overwrite your Tonal's real users), serve a responsive Desktop and Mobile web workspace, and show live Tonal connection status in the header **Sync Hub** indicator. Automated builds and releases are produced continuously by [.github/workflows/release.yml](.github/workflows/release.yml) whenever a release tag is pushed.
 
 ### Standalone (Serverless) vs. Optional Sync Server
 

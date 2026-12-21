@@ -92,12 +92,29 @@ describe('API token with SWONAL_API_TOKEN set', () => {
     expect(isRequestAuthenticated(lanRequest({ authorization: `Bearer ${ENV_TOKEN}` }))).toBe(true);
   });
 
-  it('accepts both the environment token and a token an older version saved', () => {
+  it('never reactivates an old unlocked token when a passcode is enabled', () => {
+    delete process.env.SWONAL_AUTH_PASSCODE;
     updateRuntimeSettings({ apiToken: 'saved-by-an-older-version' });
+    const old = lanRequest({ authorization: 'Bearer saved-by-an-older-version' });
+    expect(isRequestAuthenticated(old)).toBe(false);
+    process.env.SWONAL_AUTH_PASSCODE = PASSCODE;
+    invalidateRuntimeSettingsCache();
     expect(isRequestAuthenticated(lanRequest({ authorization: `Bearer ${ENV_TOKEN}` }))).toBe(true);
-    expect(isRequestAuthenticated(lanRequest({ authorization: 'Bearer saved-by-an-older-version' }))).toBe(true);
+    expect(isRequestAuthenticated(old)).toBe(false);
     // ensureApiToken still hands out the environment's token, the one kiosks are told to use.
     expect(ensureApiToken()).toBe(ENV_TOKEN);
+  });
+
+  it('replaces legacy runtime credentials even without an environment token', () => {
+    delete process.env.SWONAL_API_TOKEN;
+    updateRuntimeSettings({ apiToken: 'legacy' });
+    const old = lanRequest({ authorization: 'Bearer legacy' });
+    expect(isRequestAuthenticated(old)).toBe(false);
+    const fresh = ensureApiToken();
+    invalidateRuntimeSettingsCache();
+    expect(ensureApiToken()).toBe(fresh);
+    expect(isRequestAuthenticated(old)).toBe(false);
+    expect(isRequestAuthenticated(lanRequest({ authorization: 'Bearer ' + fresh }))).toBe(true);
   });
 
   it('refuses a wrong or missing token', () => {
@@ -118,7 +135,7 @@ describe('API token with SWONAL_API_TOKEN set', () => {
     expect(first).toMatch(/^[0-9a-f]{48}$/);
     invalidateRuntimeSettingsCache();
     expect(ensureApiToken()).toBe(first);
-    expect(savedSettings(settingsFile).apiToken).toBe(first);
+    expect(savedSettings(settingsFile).householdApiToken).toBe(first);
     expect(isRequestAuthenticated(lanRequest({ authorization: `Bearer ${first}` }))).toBe(true);
   });
 });
