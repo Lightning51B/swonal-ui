@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createSwonalServer, SwonalServerHandle } from '../src/server/index';
-import { ensureApiToken, isRequestAuthenticated } from '../src/server/services/authService';
+import { ensureApiToken, hashPasscode, isRequestAuthenticated } from '../src/server/services/authService';
 import { invalidateRuntimeSettingsCache, updateRuntimeSettings } from '../src/server/services/runtimeSettings';
 
 // SWONAL_API_TOKEN is the token kiosks and MCP clients are paired with. Logging in to the web dashboard (or
@@ -175,6 +175,29 @@ describe('logging in does not lock out kiosks paired with SWONAL_API_TOKEN', () 
     restore('SWONAL_AUTH_PASSCODE', prev.passcode);
     invalidateRuntimeSettingsCache();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('keeps the last remote credential until an environment token is configured', async () => {
+    delete process.env.SWONAL_AUTH_PASSCODE;
+    delete process.env.SWONAL_API_TOKEN;
+    try {
+      updateRuntimeSettings({ authPasscodeHash: hashPasscode(PASSCODE) });
+      const token = ensureApiToken();
+      const disable = (bearer: string) => fetch(baseUrl + '/api/auth/configure', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + bearer },
+        body: JSON.stringify({ enabled: false }),
+      });
+      expect((await disable(token)).status).toBe(409);
+      expect(isRequestAuthenticated(lanRequest({ authorization: 'Bearer ' + token }))).toBe(true);
+      process.env.SWONAL_API_TOKEN = ENV_TOKEN;
+      expect((await disable(ENV_TOKEN)).status).toBe(200);
+      expect(isRequestAuthenticated(lanRequest({ authorization: 'Bearer ' + ENV_TOKEN }))).toBe(true);
+    } finally {
+      fs.writeFileSync(settingsFile, JSON.stringify({ authTrustLocalhost: false }), 'utf8');
+      invalidateRuntimeSettingsCache();
+      process.env.SWONAL_AUTH_PASSCODE = PASSCODE;
+      process.env.SWONAL_API_TOKEN = ENV_TOKEN;
+    }
   });
 
   it('login, then the Settings token request: the kiosk token still works and is the one shown', async () => {

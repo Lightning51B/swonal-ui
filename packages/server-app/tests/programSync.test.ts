@@ -27,10 +27,11 @@ beforeAll(async () => {
 });
 afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
-async function push(body: unknown) {
+async function push(body: unknown, epoch?: string) {
   const { port } = server.address() as AddressInfo;
   const result = await fetch(`http://127.0.0.1:${port}/push`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Swonal-Program-Targets': '1' },
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Swonal-Program-Targets': '1',
+      ...(epoch ? { 'X-Swonal-Program-Epoch': epoch } : {}) },
     body: JSON.stringify(body),
   });
   expect(result.status).toBe(200);
@@ -134,8 +135,11 @@ it('holds the outgoing closure until the replacement routine is available', asyn
     const row = await prisma.trainingProgram.findUniqueOrThrow({ where: { id } });
     expect(JSON.parse(row.runJson!).status).toBe('active');
   }
+  const stale = await push({ programs: [closing] }, 'before-restore');
+  expect(stale.rejectedPrograms).toEqual([id]);
+  expect(JSON.parse((await prisma.trainingProgram.findUniqueOrThrow({ where: { id } })).runJson!).status).toBe('active');
   const programs = [closing, opening];
-  expect((await push({ templates: [missing], programs })).acceptedCounts.programs).toBe(2);
+  expect((await push({ templates: [missing], programs }, stale.programClocksEpoch)).acceptedCounts.programs).toBe(2);
   expect((await push({ programs })).acceptedCounts.programs).toBe(2);
   const row = await prisma.trainingProgram.findUniqueOrThrow({ where: { id } });
   expect(JSON.parse(row.runJson!).status).toBe('paused');

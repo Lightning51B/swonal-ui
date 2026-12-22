@@ -321,7 +321,12 @@ it('creates new movements once and rejects a mismatched V1 setup before publicat
     expect((await pull()).programCatalogSha256).toBe(expected);
     expect((await pull()).programCatalogSha256).toBe(expected);
     expect(existsSync(target + '.publication.json')).toBe(false);
-    expect((await fetch(clipUrl)).status).toBe(200);
+    const clip = await fetch(clipUrl);
+    expect(clip.status).toBe(200);
+    expect(clip.headers.get('cache-control')).toContain('no-store');
+    for (const url of [clipUrl, clipUrl.replace('program-', '%70rogram-')]) {
+      expect((await fetch(url, { headers: { 'X-Forwarded-For': '192.0.2.1', Range: 'bytes=0-8' } })).status).toBe(401);
+    }
     expect((await (await upload('neutral-curl', 2)).json()).movementsAdded).toBe(0);
     expect(readFileSync(join(dir, 'media/program-neutral-curl.mp4')).at(-1)).toBe(1);
     // A receiver can have the canonical URL from exercise sync before the clip arrives.

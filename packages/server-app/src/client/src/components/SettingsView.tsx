@@ -2463,6 +2463,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                       setAuthEnabled(false);
                       setAuthMsg('Passcode lock disabled.');
                       setTimeout(() => setAuthMsg(null), 3000);
+                    } else {
+                      const data = await resp.json().catch(() => null);
+                      setAuthMsg(data?.error || 'Could not disable the passcode lock.');
                     }
                   }}
                   className="elevated-pill px-4 py-2.5 rounded-xl text-xs font-bold text-red-400"

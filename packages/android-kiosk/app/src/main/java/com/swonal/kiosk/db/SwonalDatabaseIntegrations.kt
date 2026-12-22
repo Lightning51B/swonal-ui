@@ -564,13 +564,42 @@ internal suspend fun SwonalDatabase.markProgramLinkedSessionsDirty(templateIds: 
 
 // Queue old acknowledgements and record the peer together so an interrupted replay stays dirty.
 internal suspend fun SwonalDatabase.queueProgramClockReplay(base: String): Boolean = withTx { c ->
-    c.execSQL("""
-        UPDATE workout_sessions SET dirty_sync=1
-        WHERE prepared=0 AND dirty_sync=0 AND program_clocks IS NOT NULL AND program_clocks <> 'null'
-    """.trimIndent())
+    val snapshots = "prepared=0 AND program_clocks IS NOT NULL AND program_clocks <> 'null'"
+    c.execSQL("UPDATE workout_sessions SET dirty_sync=1 WHERE $snapshots")
     val queued = c.prepare("SELECT changes()").useStmt { it.step() && it.getLong(0) > 0 }
+
+    // A restored server can be missing the whole workout, not just its attribution.
+    c.execSQL("UPDATE set_logs SET dirty_sync=1 WHERE session_id IN (SELECT id FROM workout_sessions WHERE $snapshots)")
+    c.execSQL("UPDATE workout_templates SET dirty_sync=1 WHERE id IN (SELECT template_id FROM workout_sessions WHERE $snapshots)")
+
+    // Restore the other half of a pending switch before retrying a closure.
+    c.execSQL("UPDATE training_programs SET dirty_sync=1 WHERE user_id IN (SELECT user_id FROM training_programs WHERE dirty_sync=1)")
+    val plans = readPrograms(c, dirtyOnly = true)
+    val templates = plans.flatMap { it.weeks.flatten() + it.state.overrides.values + it.state.extraTemplates.values }
+    c.prepare("UPDATE workout_templates SET dirty_sync=1 WHERE id=?").useStmt { stmt ->
+        for (id in templates.toSet()) {
+            stmt.bindText(1, id)
+            stmt.step()
+            stmt.reset()
+        }
+    }
+    if (queued || plans.isNotEmpty()) {
+        c.execSQL("UPDATE exercises SET dirty_sync=1 WHERE id IN (SELECT exercise_id FROM set_logs WHERE dirty_sync=1)")
+        c.prepare("SELECT COALESCE(native_blocks_json, blocks_json) FROM workout_templates WHERE dirty_sync=1").useStmt { rows ->
+            c.prepare("UPDATE exercises SET dirty_sync=1 WHERE id=?").useStmt { stmt ->
+                while (rows.step()) {
+                    val blocks = runCatching { SwonalJson.decodeFromString<List<WorkoutBlock>>(rows.getText(0)) }.getOrNull() ?: continue
+                    for (item in blocks.flatMap { it.items }) {
+                        stmt.bindText(1, item.exerciseId)
+                        stmt.step()
+                        stmt.reset()
+                    }
+                }
+            }
+        }
+    }
     setSettingUnlocked(c, "program_clocks_sync_base", base)
-    queued
+    queued || plans.isNotEmpty()
 }
 
 suspend fun SwonalDatabase.markPushedClean(

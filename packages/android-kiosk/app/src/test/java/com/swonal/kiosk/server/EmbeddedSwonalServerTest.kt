@@ -1111,6 +1111,14 @@ class EmbeddedSwonalServerTest {
                 assertNotNull(setCookie)
                 sessionCookie = setCookie!!.substringBefore(';')
             }
+            File(mediaDir, "program-test.mp4").writeBytes(byteArrayOf(1))
+            val clipRequest = Request.Builder().url("$baseUrl/media/program-test.mp4")
+                .header("x-swonal-test-remote-ip", "192.168.1.42")
+            http.newCall(clipRequest.build()).execute().use { assertEquals(401, it.code) }
+            http.newCall(clipRequest.header("Cookie", sessionCookie).build()).execute().use {
+                assertEquals(200, it.code)
+                assertEquals("private, no-store", it.header("Cache-Control"))
+            }
             http.newCall(
                 Request.Builder().url("$baseUrl/api/users")
                     .header("x-swonal-test-remote-ip", "192.168.1.42")

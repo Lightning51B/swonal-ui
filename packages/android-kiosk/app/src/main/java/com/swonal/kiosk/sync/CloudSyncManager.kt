@@ -455,8 +455,14 @@ class CloudSyncManager(
 
     private suspend fun pushBatch(peer: Peer, pushBundle: SyncPushRequest): SyncPushResponse {
         if (pushBundle.wireBytes() > PUSH_LIMIT) throw IOException("Sync batch exceeds 2 MiB")
-        val pushReq = peer.request("/api/sync/push")
-            .post(SwonalJson.encodeToString(pushBundle).toRequestBody(jsonMediaType))
+        val request = peer.request("/api/sync/push")
+        if (pushBundle.programs.any { !it.activating }) {
+            // A clean replacement may have been acknowledged by a different server incarnation.
+            val marker = db.getSetting("program_clocks_sync_base")
+            val epoch = marker?.takeIf { it.startsWith("${peer.base}\n") }?.substringAfter('\n')
+            request.header("X-Swonal-Program-Epoch", epoch ?: "unconfirmed")
+        }
+        val pushReq = request.post(SwonalJson.encodeToString(pushBundle).toRequestBody(jsonMediaType))
             .build()
         val pushRespText = withContext(Dispatchers.IO) {
             client.newCall(pushReq).execute().use { resp ->

@@ -104,7 +104,7 @@ docker run -d \
   ghcr.io/brombomb/swonal-ui:latest
 ```
 
-Once running, enter `http://<SERVER_IP>:3000` and the matching API token under **Settings → Application Settings → Admin & System → Cloud & Home Server Sync** on your Tonal (paired tablets sync idempotently via `/api/sync/*` and `/ws/sync`). Fresh Docker Sync Hub containers boot with only the built-in exercise catalog (no default demo profiles that could overwrite your Tonal's real users), serve a responsive Desktop and Mobile web workspace, and show live Tonal connection status in the header **Sync Hub** indicator. Automated builds and releases are produced continuously by [.github/workflows/release.yml](.github/workflows/release.yml) whenever a release tag is pushed.
+Before pairing, put the server behind an HTTPS reverse proxy that supports WebSocket upgrades and forwards the client IP, or use an encrypted tunnel. Enter the protected URL (for example, `https://swonal.example.com`) and the matching API token under **Settings → Application Settings → Admin & System → Cloud & Home Server Sync** on your Tonal (paired tablets sync idempotently via `/api/sync/*` and `/ws/sync`). Fresh Docker Sync Hub containers boot with only the built-in exercise catalog (no default demo profiles that could overwrite your Tonal's real users), serve a responsive Desktop and Mobile web workspace, and show live Tonal connection status in the header **Sync Hub** indicator. Automated builds and releases are produced continuously by [.github/workflows/release.yml](.github/workflows/release.yml) whenever a release tag is pushed.
 
 ### Standalone (Serverless) vs. Optional Sync Server
 
@@ -201,7 +201,7 @@ Swonal Kiosk runs **100% standalone** directly on the Tonal tablet with zero sep
   --allow-debug
 ```
 
-*(Optionally pass `--server-url http://<SERVER_IP>:3000` if you also run the optional Home Sync Server below, or pair it anytime from the Kiosk UI under **Settings → Application Settings → Admin & System → Cloud & Home Server Sync**.)*
+*(Optionally pass `--server-url https://swonal.example.com` if you also run the optional Home Sync Server below, or pair it anytime from the Kiosk UI under **Settings → Application Settings → Admin & System → Cloud & Home Server Sync**.)*
 
 #### What the Automated Installer Configures:
 - **Native Fullscreen Kiosk (`:53013` Embedded LAN Server)**: Deploys Swonal Kiosk with on-device SQLite persistence, built-in Web SPA (`http://<TONAL_IP>:53013/companion`), Nostr Swocial, QR-code Spotify Keymaster PKCE pairing, and 100% native Android screens for Workout, History, Settings, Admin, and Routine Builder (zero embedded browser overhead).
@@ -250,7 +250,7 @@ npm run build
 npm start
 ```
 
-Verify that the dashboard opens cleanly at `http://<SERVER_IP>:3000`, then enter `http://<SERVER_IP>:3000` and the server’s `SWONAL_API_TOKEN` under **Settings → Application Settings → Admin & System → Cloud & Home Server Sync** on your Tonal. Once paired, `server-app` automatically syncs sessions, PRs, routines, and MCP queued workouts (`/api/sync/*` and `/ws/sync`), while Tonal seamlessly continues offline if your server reboots.
+Use an HTTPS reverse proxy with WebSocket support and client IP forwarding, or an encrypted tunnel, before sending credentials. Verify the dashboard at the protected URL (for example, `https://swonal.example.com`), then enter that URL and the server’s `SWONAL_API_TOKEN` under **Settings → Application Settings → Admin & System → Cloud & Home Server Sync** on your Tonal. Once paired, `server-app` automatically syncs sessions, PRs, routines, and MCP queued workouts (`/api/sync/*` and `/ws/sync`), while Tonal seamlessly continues offline if your server reboots.
 
 ---
 

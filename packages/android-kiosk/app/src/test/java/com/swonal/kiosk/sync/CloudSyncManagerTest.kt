@@ -423,8 +423,13 @@ class CloudSyncManagerTest {
                         assertEquals(if (attempt == 0) 1 else 0, sent.size)
                         if (attempt == 0) {
                             val replay = SwonalJson.decodeFromString(com.swonal.kiosk.db.SyncPushRequest.serializer(), sent.single())
-                            assertTrue(replay.users.isEmpty() && replay.templates.isEmpty() && replay.setLogs.isEmpty())
-                            assertEquals(listOf(user.id), replay.lifterProfiles.map { it.id })
+                            val requests = batches.map {
+                                SwonalJson.decodeFromString(com.swonal.kiosk.db.SyncPushRequest.serializer(), it)
+                            }
+                            assertTrue(requests.any { batch -> batch.lifterProfiles.any { it.id == user.id } })
+                            assertTrue(requests.any { batch -> batch.exercises.any { it.id == exercise.id } })
+                            assertTrue(requests.any { batch -> batch.templates.any { it.id == linked.id } })
+                            assertTrue(replay.setLogs.any { it.sessionId == linkedSession.id })
                             assertEquals(emptyMap<String, Long>(), replay.sessions.single { it.id == linkedSession.id }.programClocks)
                         }
                     }

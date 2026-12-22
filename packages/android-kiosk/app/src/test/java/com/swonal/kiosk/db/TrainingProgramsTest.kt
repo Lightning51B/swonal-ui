@@ -154,6 +154,26 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun restoredServerReceivesAcknowledgedReplacementBeforePendingClosure() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val template = db.createTemplate(user.id, "Workout", null, emptyList())
+            val plan = TrainingProgram(user.id, "Before", listOf(listOf(template.id)))
+            val old = db.createProgram(plan)
+            db.markPushedClean(db.collectSyncPushRequest())
+            val next = db.createProgram(plan.copy(name = "After"))
+            val switch = db.collectSyncPushRequest()
+            db.markPushedClean(switch.copy(programs = switch.programs.filter { it.id == next.id }))
+            assertEquals(old.id, db.collectSyncPushRequest().programs.single().id)
+            assertTrue(db.queueProgramClockReplay("restored"))
+            val retry = db.collectSyncPushRequest()
+            assertEquals(setOf(old.id, next.id), retry.programs.map { it.id }.toSet())
+            assertEquals(template.id, retry.templates.single().id)
+        } finally { db.close() }
+    }
+
+    @Test
     fun automaticPullPreservesUnacknowledgedProgramUntilReconciled() = runBlocking {
         val db = SwonalDatabase(":memory:")
         try {

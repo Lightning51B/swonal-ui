@@ -603,6 +603,10 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         // Older peers can send both halves of a switch in either order.
         // A failed activation must not retire the previous run for that lifter.
         const blockedClosures = new Set<string>();
+        // Older kiosks omit this precondition. A stale kiosk keeps closures dirty and
+        // replays the replacement first using the epoch returned by this response.
+        const expectedEpoch = req.get('X-Swonal-Program-Epoch');
+        const staleEpoch = expectedEpoch !== undefined && expectedEpoch !== programClocksEpoch;
         const plans = bundle.programs.map(candidate => ({ candidate, parsed: programRecord.safeParse(candidate) }));
         for (const { candidate, parsed } of plans) {
           if (!parsed.success && typeof candidate.userId === 'string') blockedClosures.add(candidate.userId);
@@ -620,7 +624,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
             rejectedPrograms.push(plan.id);
             if (activation) blockedClosures.add(plan.userId);
           };
-          if (!activation && blockedClosures.has(plan.userId)) {
+          if (!activation && (staleEpoch || blockedClosures.has(plan.userId))) {
             reject();
             continue;
           }
