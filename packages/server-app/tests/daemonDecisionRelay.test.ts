@@ -68,6 +68,28 @@ describe("server-app's frames and daemon readings for the browser", () => {
       JSON.stringify({ type: 'telemetry', mode: 'CUSTOM', link_lost: false, target_weight_lb: 40, ...fields })
     );
 
+  it('routes the locked browser POST only to emergency disengagement', async () => {
+    const commands: string[] = [];
+    const record = (data: WebSocket.RawData) => commands.push(JSON.parse(data.toString()).type);
+    const link = daemonSocket!;
+    link.on('message', record);
+    const request = (command: string) => fetch(`http://127.0.0.1:${srv.port}/api/emergency/weight-off`, {
+      method: 'POST',
+      headers: { 'X-Forwarded-For': '192.0.2.1', 'X-Swonal-Emergency': command },
+    });
+    try {
+      expect((await request('enable_weight')).status).toBe(400);
+      const accepted = await request('disable_weight');
+      expect(accepted.status).toBe(202);
+      expect(accepted.headers.has('set-cookie')).toBe(false);
+      expect(await accepted.text()).toBe('');
+      await until('locked browser disable', () => commands.includes('disable_weight'));
+      expect(commands.filter(command => command !== 'ping')).toEqual(['disable_weight']);
+    } finally {
+      link.off('message', record);
+    }
+  });
+
   it('allows only emergency disengagement without exposing session state or telemetry', async () => {
     const headers = { 'X-Forwarded-For': '192.0.2.1' };
     const health = await fetch(`http://127.0.0.1:${srv.port}/api/health`, { headers });

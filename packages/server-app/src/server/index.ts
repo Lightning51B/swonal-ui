@@ -1203,6 +1203,16 @@ export async function createSwonalServer(
   // REST Routes
   app.use('/api/auth', createAuthRouter());
 
+  // The locked browser has no session. Match the standalone trainer's fixed, write-only action.
+  app.post('/api/emergency/weight-off', (req, res) => {
+    if (req.get('X-Swonal-Emergency') !== 'disable_weight') {
+      res.status(400).end();
+      return;
+    }
+    void disableResistance();
+    res.status(202).end();
+  });
+
   // Require household access for remote API callers (except health and OAuth callback).
   app.use('/api', (req, res, next) => {
     if (req.path === '/health' || req.path === '/spotify/callback') {

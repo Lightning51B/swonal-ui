@@ -190,6 +190,16 @@ class EmbeddedSwonalServer(
         val response = try {
             val rawPath = session.uri ?: "/"
             when {
+                // One fixed, write-only action. Never grant a session, open a socket or dispatch a payload.
+                rawPath == "/api/emergency/weight-off" && session.method == Method.POST -> {
+                    val result = if (session.headers["x-swonal-emergency"] != "disable_weight") {
+                        jsonError(Response.Status.BAD_REQUEST, "Expected emergency weight off")
+                    } else {
+                        repo.disableWeight()
+                        newFixedLengthResponse(Response.Status.ACCEPTED, MIME_PLAINTEXT, "")
+                    }
+                    result.apply { closeConnection(true) } // No request body is consumed.
+                }
                 rawPath == "/api/trainer-camera" -> handleTrainerCamera(session)
                 rawPath == "/api" || rawPath.startsWith("/api/") -> {
                     // Mutating requests are user actions; GET polling from idle phones must not keep the screen on.

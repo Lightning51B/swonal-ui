@@ -31,13 +31,13 @@ function EmergencyWeightOff() {
   const [requested, setRequested] = useState(false);
   const stop = () => {
     setRequested(true);
-    const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-    const expiry = window.setTimeout(() => socket.close(), 3000);
-    socket.onopen = () => {
-      socket.send(JSON.stringify({ type: 'disable_weight' }));
-      socket.close();
-    };
-    socket.onclose = () => window.clearTimeout(expiry);
+    // Both hosts accept this one command without granting a session. Delivery is not proof of disengagement.
+    void fetch('/api/emergency/weight-off', {
+      method: 'POST',
+      headers: { 'X-Swonal-Emergency': 'disable_weight' },
+      credentials: 'omit',
+      redirect: 'error',
+    }).catch(() => { /* Keep the warning and retry control visible. */ });
   };
   return (
     <div className="w-full max-w-sm">

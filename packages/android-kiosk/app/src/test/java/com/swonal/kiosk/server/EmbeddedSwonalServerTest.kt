@@ -506,10 +506,12 @@ class EmbeddedSwonalServerTest {
         val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         val disableCalls = AtomicInteger(0)
+        val emergencyReceived = CountDownLatch(1)
         val mockDaemon = object : NanoHTTPD("127.0.0.1", 0) {
             override fun serve(session: IHTTPSession): Response {
                 if (session.uri == "/api/motor/disable") {
                     disableCalls.incrementAndGet()
+                    emergencyReceived.countDown()
                 }
                 return newFixedLengthResponse(Response.Status.OK, "application/json", """{"ok":true,"status":"ok","mock_mode":true}""")
             }
@@ -1066,6 +1068,27 @@ class EmbeddedSwonalServerTest {
             ).execute().use { r ->
                 assertEquals(200, r.code)
             }
+            // Same request as the locked browser. The loopback daemon must receive the command,
+            // while the phone remains unable to read household data or issue other commands.
+            fun emergency(command: String, origin: String = baseUrl): Int {
+                val request = Request.Builder().url("$baseUrl/api/emergency/weight-off")
+                    .header("x-swonal-test-remote-ip", "192.168.1.42")
+                    .header("Origin", origin)
+                    .header("X-Swonal-Emergency", command)
+                    .post("".toRequestBody(null))
+                    .build()
+                return http.newCall(request).execute().use { response ->
+                    assertNull(response.header("Set-Cookie"))
+                    if (response.code == 202) assertTrue(response.body?.string().isNullOrEmpty())
+                    response.code
+                }
+            }
+            assertEquals(403, emergency("disable_weight", "https://evil.example"))
+            assertEquals(400, emergency("enable_weight"))
+            assertEquals(0, disableCalls.get())
+            assertEquals(202, emergency("disable_weight"))
+            assertTrue(emergencyReceived.await(5, TimeUnit.SECONDS), "Daemon did not receive WEIGHT OFF")
+            assertEquals(1, disableCalls.get())
             for (path in listOf("users", "readiness/$createdUserId")) {
                 http.newCall(
                     Request.Builder().url("$baseUrl/api/$path")
