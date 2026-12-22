@@ -96,13 +96,16 @@ export function createAuthRouter(): Router {
       });
       const parsed = schema.parse(req.body ?? {});
 
-      if (parsed.enabled === false) {
-        // The generated household token and browser cookie both require a passcode.
-        const trustedLocal = isDirectLocalhost(req) && (parsed.trustLocalhost ?? isLocalhostTrusted());
-        if (!trustedLocal && !process.env.SWONAL_API_TOKEN?.trim() && !process.env.SWONAL_AUTH_PASSCODE?.trim()) {
-          res.status(409).json({ error: 'Set SWONAL_API_TOKEN or disable the lock from a trusted local browser.' });
-          return;
-        }
+      // The generated household token and browser cookie both require a passcode.
+      const disabling = parsed.enabled === false;
+      const keepsPasscode = !disabling && (parsed.passcode || isAuthEnabled());
+      const trustedLocal = isDirectLocalhost(req) && (parsed.trustLocalhost ?? isLocalhostTrusted());
+      if (!keepsPasscode && !trustedLocal && !process.env.SWONAL_API_TOKEN?.trim() && !process.env.SWONAL_AUTH_PASSCODE?.trim()) {
+        res.status(409).json({ error: 'Set a passcode or SWONAL_API_TOKEN, or keep trusted localhost access enabled.' });
+        return;
+      }
+
+      if (disabling) {
         updateRuntimeSettings({
           authPasscodeHash: null,
           ...(parsed.trustLocalhost !== undefined

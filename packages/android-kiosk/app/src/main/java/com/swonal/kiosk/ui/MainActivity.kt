@@ -147,6 +147,7 @@ class MainActivity : AppCompatActivity() {
     private var profileMenu: PopupWindow? = null
     private var lastUsersKey: String = ""
     private var lastMediaUrl: String? = null
+    private var lastMediaGeneration = -1L
     private var lastAlbumArtUrl: String? = null
     private var exoPlayer: ExoPlayer? = null
     private var seekingVolume: Boolean = false
@@ -3367,8 +3368,11 @@ class MainActivity : AppCompatActivity() {
         return "${serverUrl.trimEnd('/')}/$rel"
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun loadFormDemoMedia(fullUrl: String) {
-        if (fullUrl == lastMediaUrl) return
+        val generation = app.prefs.syncGeneration
+        if (fullUrl == lastMediaUrl && generation == lastMediaGeneration) return
+        lastMediaGeneration = generation
         lastMediaUrl = fullUrl
         val isVideo = fullUrl.matches(Regex(".*\\.(mp4|webm)(\\?.*)?$", RegexOption.IGNORE_CASE))
         if (isVideo) {
@@ -3380,7 +3384,16 @@ class MainActivity : AppCompatActivity() {
                 it.repeatMode = Player.REPEAT_MODE_ONE
                 it.volume = 0f
             }
-            player.setMediaItem(MediaItem.fromUri(fullUrl))
+            val item = MediaItem.fromUri(fullUrl)
+            val calls = app.repository.cloudSyncManager.catalogClipCalls(fullUrl)
+            if (calls == null) {
+                player.setMediaItem(item)
+            } else {
+                val source = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
+                    .setDataSourceFactory(androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(calls))
+                    .createMediaSource(item)
+                player.setMediaSource(source)
+            }
             player.prepare()
             player.playWhenReady = true
         } else {

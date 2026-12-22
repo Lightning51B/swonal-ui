@@ -1789,7 +1789,7 @@ const PUBLIC_USER_SELECT = {
       try {
         const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
         const { sourceSchema, bundle } = await extractRestoreBundleFromSqlite(buf);
-        const { acceptedCounts, rejectedTemplates } = await applySyncBundle(bundle, {
+        const { acceptedCounts, rejectedTemplates, rejectedPrograms, conflictingPrograms } = await applySyncBundle(bundle, {
           mode: 'restore',
           broadcastToClients: bridge.broadcastToClients,
           notifyTonalSyncPoke: bridge.notifyTonalSyncPoke,
@@ -1808,6 +1808,8 @@ const PUBLIC_USER_SELECT = {
           restoredFriends: acceptedCounts.friends,
           acceptedCounts,
           rejectedTemplates,
+          rejectedPrograms,
+          conflictingPrograms,
         });
       } catch (err) {
         next(err);

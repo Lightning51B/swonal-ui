@@ -154,6 +154,24 @@ class TrainingProgramsTest {
     }
 
     @Test
+    fun replayIncludesCleanPlanReferencedByWorkoutClock() = runBlocking {
+        val db = SwonalDatabase(":memory:")
+        try {
+            val user = db.createUser("Lifter")
+            val template = db.createTemplate(user.id, "Workout", null, emptyList())
+            val plan = db.createProgram(TrainingProgram(user.id, "Plan", listOf(listOf(template.id))))
+            val session = db.createSession(user.id, template.id)
+            db.markPushedClean(db.collectSyncPushRequest())
+            assertTrue(db.collectSyncPushRequest().programs.isEmpty())
+            assertTrue(db.queueProgramClockReplay("restored"))
+            val retry = db.collectSyncPushRequest()
+            assertEquals(plan.id, retry.programs.single().id)
+            assertEquals(session.id, retry.sessions.single().id)
+            assertTrue(retry.sessions.single().programClocks!!.containsKey(plan.id))
+        } finally { db.close() }
+    }
+
+    @Test
     fun restoredServerReceivesAcknowledgedReplacementBeforePendingClosure() = runBlocking {
         val db = SwonalDatabase(":memory:")
         try {

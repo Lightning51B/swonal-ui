@@ -181,7 +181,15 @@ describe('logging in does not lock out kiosks paired with SWONAL_API_TOKEN', () 
     delete process.env.SWONAL_AUTH_PASSCODE;
     delete process.env.SWONAL_API_TOKEN;
     try {
+      updateRuntimeSettings({ authTrustLocalhost: true });
+      const untrust = () => fetch(baseUrl + '/api/auth/configure', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trustLocalhost: false }),
+      });
+      expect((await untrust()).status).toBe(409);
+      expect(savedSettings(settingsFile).authTrustLocalhost).toBe(true);
       updateRuntimeSettings({ authPasscodeHash: hashPasscode(PASSCODE) });
+      expect((await untrust()).status).toBe(200);
       const token = ensureApiToken();
       const disable = (bearer: string) => fetch(baseUrl + '/api/auth/configure', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + bearer },

@@ -108,6 +108,9 @@ class CloudSyncManagerTest {
         val pushed = java.util.concurrent.atomic.AtomicInteger()
         val server = object : NanoHTTPD("127.0.0.1", 0) {
             override fun serve(session: IHTTPSession): Response {
+                if (session.uri == "/media/program-demo.mp4") {
+                    return newFixedLengthResponse(listOf("authorization", "cookie", "range").joinToString("|") { session.headers[it].orEmpty() })
+                }
                 if (session.uri == "/api/sync/push") {
                     session.parseBody(HashMap())
                     pushed.incrementAndGet()
@@ -125,6 +128,22 @@ class CloudSyncManagerTest {
         }
         try {
             prefs.syncMode = SyncMode.SERVER_SYNC
+            select(original, "paired")
+            val media = CloudSyncManager(db, LocalWorkoutEngine(db), prefs, scope)
+            val url = "$original/media/program-demo.mp4"
+            assertNull(media.catalogClipCalls("file:///media/program-demo.mp4"))
+            assertNull(media.catalogClipCalls("$original/media/ordinary.mp4"))
+            assertNull(media.catalogClipCalls("http://127.0.0.1:1/media/program-demo.mp4"))
+            val calls = requireNotNull(media.catalogClipCalls(url))
+            val request = okhttp3.Request.Builder().url(url).header("Range", "bytes=3-").build()
+            calls.newCall(request).execute().use {
+                assertEquals("Bearer paired|sid=paired|bytes=3-", it.body?.string())
+            }
+            select(original, "changed")
+            org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException::class.java) {
+                calls.newCall(request).execute().close()
+            }
+            media.stop()
             db.createUser("Pending")
             for (phase in listOf("before", "after", "retry")) {
                 select(original, "first")

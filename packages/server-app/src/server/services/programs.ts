@@ -30,7 +30,7 @@ export const withDays = {
   days: { orderBy: [{ week: 'asc' }, { day: 'asc' }] },
 } satisfies Prisma.TrainingProgramInclude;
 
-export function unpackProgram(row: TrainingProgram & { days: TrainingProgramDay[] }): Program {
+export function unpackProgram(row: Omit<TrainingProgram, 'receivedAt'> & { days: TrainingProgramDay[] }): Program {
   const weeks: string[][] = [];
   for (const slot of row.days) (weeks[slot.week - 1] ??= []).push(slot.templateId);
   return programRecord.parse({

@@ -2482,12 +2482,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
               checked={trustLocalhost}
               onChange={async (e) => {
                 const next = e.target.checked;
-                setTrustLocalhost(next);
-                await fetch('/api/auth/configure', {
+                const resp = await fetch('/api/auth/configure', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ trustLocalhost: next }),
-                });
+                }).catch(() => null);
+                if (resp?.ok) {
+                  setTrustLocalhost(next);
+                  setAuthMsg(null);
+                } else {
+                  const data = await resp?.json().catch(() => null);
+                  setAuthMsg(data?.error || 'Could not change localhost access.');
+                }
               }}
               className="w-4 h-4 accent-current"
               style={{ color: 'var(--accent-primary)' }}

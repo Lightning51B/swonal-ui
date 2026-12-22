@@ -128,6 +128,23 @@ class CloudSyncManager(
     private val lifecycle = AtomicLong()
     private fun capturePeer() = synchronized(prefs) { Peer() }
 
+    // Reuse the paired, redirect-disabled client only for the selected server's catalog clip.
+    internal fun catalogClipCalls(url: String): okhttp3.Call.Factory? {
+        val peer = capturePeer()
+        if (!peer.current() || !url.startsWith(peer.base)) return null
+        val path = url.removePrefix(peer.base)
+        if (!path.matches(Regex("/media/program-[a-z0-9-]+[.]mp4"))) return null
+        val clip = peer.pairedRequest(path).build()
+        return object : okhttp3.Call.Factory {
+            override fun newCall(request: Request): okhttp3.Call {
+                // Keep range seeks, but pin every call to the original clip and credentials.
+                val builder = clip.newBuilder()
+                request.header("Range")?.let { builder.header("Range", it) }
+                return catalogClient.newCall(builder.build())
+            }
+        }
+    }
+
     // Never read live credentials while building a request for a captured URL.
     private inner class Peer {
         val base = prefs.syncServerUrl.trim().removeSuffix("/")
@@ -143,6 +160,10 @@ class CloudSyncManager(
 
         fun request(path: String): Request.Builder {
             verify()
+            return pairedRequest(path)
+        }
+
+        fun pairedRequest(path: String): Request.Builder {
             require(path.startsWith("/"))
             val builder = Request.Builder().url(base + path).tag(Peer::class.java, this)
                 .header("X-Swonal-Program-Targets", "1")

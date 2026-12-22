@@ -572,6 +572,12 @@ internal suspend fun SwonalDatabase.queueProgramClockReplay(base: String): Boole
     c.execSQL("UPDATE set_logs SET dirty_sync=1 WHERE session_id IN (SELECT id FROM workout_sessions WHERE $snapshots)")
     c.execSQL("UPDATE workout_templates SET dirty_sync=1 WHERE id IN (SELECT template_id FROM workout_sessions WHERE $snapshots)")
 
+    // Clock keys identify plans even for a partner lifting in another user's session.
+    c.execSQL("""
+        UPDATE training_programs SET dirty_sync=1 WHERE id IN (
+            SELECT clock.key FROM workout_sessions, json_each(program_clocks) AS clock WHERE $snapshots
+        )
+    """.trimIndent())
     // Restore the other half of a pending switch before retrying a closure.
     c.execSQL("UPDATE training_programs SET dirty_sync=1 WHERE user_id IN (SELECT user_id FROM training_programs WHERE dirty_sync=1)")
     val plans = readPrograms(c, dirtyOnly = true)
