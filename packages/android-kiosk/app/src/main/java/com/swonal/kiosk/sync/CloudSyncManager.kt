@@ -235,9 +235,11 @@ class CloudSyncManager(
             // (PR 14b) marks the history edits and deletions an older server dropped, and pushes them.
             val pushResp = pushDirtyRows(peer, programTargets)
             // Program targets predate attribution. Only trust an explicit push acknowledgement.
-            val replayClocks = pushResp.programClocksSync && db.getSetting("program_clocks_sync_base") != base &&
-                db.queueProgramClockReplay(base)
-            if (db.noteServerHistoryEditSync(pushResp.historyEditSync) > 0 || replayClocks) {
+            val clockPeer = pushResp.programClocksEpoch?.let { "$base\n$it" } ?: base
+            val replayClocks = pushResp.programClocksSync && db.getSetting("program_clocks_sync_base") != clockPeer &&
+                db.queueProgramClockReplay(clockPeer)
+            val replayHistory = pushResp.historyEditSync && db.noteServerHistoryEditSync(true) > 0
+            if (replayHistory || replayClocks) {
                 pushDirtyRows(peer, programTargets)
             }
 
@@ -491,6 +493,7 @@ class CloudSyncManager(
         }
         // A rollback can occur between batches. Invalidate before any old response clears dirty rows.
         if (!pushResp.programClocksSync) db.deleteSetting("program_clocks_sync_base")
+        if (!pushResp.historyEditSync) db.noteServerHistoryEditSync(false)
         db.markPushedClean(acknowledged, pushResp.exerciseIdRemap, missing, peer::current)
         return pushResp
     }

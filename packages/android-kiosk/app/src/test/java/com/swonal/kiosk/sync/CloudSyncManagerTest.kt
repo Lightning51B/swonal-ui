@@ -287,6 +287,8 @@ class CloudSyncManagerTest {
         val refused = java.util.concurrent.atomic.AtomicReference("")
         val capable = AtomicBoolean(false)
         val clocks = AtomicBoolean(false)
+        val clockEpoch = java.util.concurrent.atomic.AtomicReference("first")
+        val failTemplate = AtomicBoolean(false)
         val programHeader = java.util.concurrent.atomic.AtomicReference("")
         val pulledCursor = java.util.concurrent.atomic.AtomicReference("")
         val restoreSupportsPrograms = AtomicBoolean(false)
@@ -308,12 +310,15 @@ class CloudSyncManagerTest {
                         runCatching { session.parseBody(files) }
                         pushedBody.set(files["postData"].orEmpty())
                         batches.add(pushedBody.get())
+                        if (failTemplate.get() && pushedBody.get().contains("After rollback")) {
+                            return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "retry")
+                        }
                         val rejected = refused.get().takeIf { it.isNotEmpty() && pushedBody.get().contains(it) && pushedBody.get().contains("setTargets") }
                             ?.let { """[{"id":"$it","unknownExerciseIds":[]}]""" } ?: "[]"
                         newFixedLengthResponse(
                             Response.Status.OK,
                             "application/json",
-                            """{"ok":true,"programClocksSync":${clocks.get()},"rejectedTemplates":$rejected,"serverTimeMs":3000000,"exerciseIdRemap":{},"acceptedCounts":{"users":1}}"""
+                            """{"ok":true,"programClocksSync":${clocks.get()},"programClocksEpoch":"${clockEpoch.get()}","rejectedTemplates":$rejected,"serverTimeMs":3000000,"exerciseIdRemap":{},"acceptedCounts":{"users":1}}"""
                         )
                     }
                     "/api/sync/pull" -> {
@@ -393,6 +398,12 @@ class CloudSyncManagerTest {
                 ))))
                 val linkedSession = db.createSession(user.id, linked.id)
                 db.insertSetAndEvaluatePr(linkedSession.id, user.id, exercise.id, 1, "standard", 0, 20.0, 8, 160.0, null, 25.0)
+                // A legacy profile acknowledgement must invalidate edit support even if the template fails.
+                db.setSetting("history_edit_sync_server", "1")
+                failTemplate.set(true)
+                assertTrue(syncManager.syncNow().isFailure)
+                assertEquals(null, db.getSetting("history_edit_sync_server"))
+                failTemplate.set(false)
                 batches.clear()
                 assertTrue(syncManager.syncNow().isSuccess)
                 val profileBatch = batches.indexOfFirst { it.contains("lifterProfiles") && it.contains("Rob") }
@@ -401,7 +412,9 @@ class CloudSyncManagerTest {
                 assertTrue(batches.indexOfFirst { it.contains(linkedSession.id) } > templateBatch)
                 // Same URL and unchanged program-target support. A new server must receive
                 // previously acknowledged standalone snapshots once, including after rollback.
-                repeat(2) {
+                repeat(3) { cycle ->
+                    // A restored database can keep clock support and the URL but lose attribution.
+                    if (cycle == 2) clockEpoch.set("restored")
                     clocks.set(true)
                     repeat(2) { attempt ->
                         batches.clear()
@@ -415,8 +428,10 @@ class CloudSyncManagerTest {
                             assertEquals(emptyMap<String, Long>(), replay.sessions.single { it.id == linkedSession.id }.programClocks)
                         }
                     }
-                    clocks.set(false)
-                    assertTrue(syncManager.syncNow().isSuccess)
+                    if (cycle == 0) {
+                        clocks.set(false)
+                        assertTrue(syncManager.syncNow().isSuccess)
+                    }
                 }
                 capable.set(false)
                 assertTrue(syncManager.syncNow().isSuccess)

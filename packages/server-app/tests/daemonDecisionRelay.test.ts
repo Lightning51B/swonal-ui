@@ -90,6 +90,13 @@ describe("server-app's frames and daemon readings for the browser", () => {
     }
   });
 
+  it('rejects oversized browser messages at the receiver', async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/ws`, { headers: { 'X-Forwarded-For': '192.0.2.1' } });
+    const closed = new Promise<number>((resolve, reject) => ws.once('close', resolve).once('error', reject));
+    ws.once('open', () => ws.send('x'.repeat(64 * 1024 + 1)));
+    expect(await closed).toBe(1009);
+  });
+
   it('allows only emergency disengagement without exposing session state or telemetry', async () => {
     const headers = { 'X-Forwarded-For': '192.0.2.1' };
     const health = await fetch(`http://127.0.0.1:${srv.port}/api/health`, { headers });

@@ -291,9 +291,12 @@ it('backfills missing program clocks once on replay and retains them on pull and
   const startedAt = new Date().toISOString();
   const active = { [randomUUID()]: Date.now() };
   const sessions = [randomUUID(), randomUUID()].map(id => ({ id, userId, startedAt }));
-  expect((await push({ sessions })).programClocksSync).toBe(true);
+  const first = await push({ sessions });
+  expect(first.programClocksSync).toBe(true);
+  expect(first.programClocksEpoch).toEqual(expect.any(String));
   await prisma.workoutSession.update({ where: { id: sessions[0].id }, data: { programClocks: null } });
-  await push({ sessions: sessions.map(row => ({ ...row, userId: other.id, programClocks: active })) });
+  const second = await push({ sessions: sessions.map(row => ({ ...row, userId: other.id, programClocks: active })) });
+  expect(second.programClocksEpoch).toBe(first.programClocksEpoch);
   const updates = sessions.map((row, i) => ({ ...row, programClocks: i === 0 ? {} : active }));
   await push({ sessions: updates });
   await push({ sessions: updates });

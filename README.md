@@ -242,14 +242,15 @@ To build locally from source instead of pulling `ghcr.io/brombomb/swonal-ui:late
 ```bash
 cd packages/server-app
 npm install
-cp ../../.env.example .env
+test -e .env || cp ../../.env.example .env
+# Set SWONAL_AUTH_PASSCODE and SWONAL_API_TOKEN in .env before starting.
 npx prisma db push
 npx tsx prisma/seed.ts
 npm run build
 npm start
 ```
 
-Verify that the dashboard opens cleanly at `http://<SERVER_IP>:3000`, then enter `http://<SERVER_IP>:3000` under **Settings → Application Settings → Admin & System → Cloud & Home Server Sync** on your Tonal. Once paired, `server-app` automatically syncs sessions, PRs, routines, and MCP queued workouts (`/api/sync/*` and `/ws/sync`), while Tonal seamlessly continues offline if your server reboots.
+Verify that the dashboard opens cleanly at `http://<SERVER_IP>:3000`, then enter `http://<SERVER_IP>:3000` and the server’s `SWONAL_API_TOKEN` under **Settings → Application Settings → Admin & System → Cloud & Home Server Sync** on your Tonal. Once paired, `server-app` automatically syncs sessions, PRs, routines, and MCP queued workouts (`/api/sync/*` and `/ws/sync`), while Tonal seamlessly continues offline if your server reboots.
 
 ---
 

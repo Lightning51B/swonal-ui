@@ -213,7 +213,7 @@ export async function createSwonalServer(
   app.use('/media', express.static(resolvedMediaDir));
 
   const httpServer = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const syncWss = new WebSocketServer({ noServer: true });
   const browserClients = new Set<WebSocket>();
   const tonalSyncClients = new Set<WebSocket>();
@@ -752,10 +752,10 @@ export async function createSwonalServer(
   }
 
   wss.on('connection', (client, req) => {
+    client.on('error', () => client.terminate());
     if (!isRequestAuthenticated(req)) {
       // Emergency only. Never register as a browser, send state, relay a
       // heartbeat, or forward a caller-controlled payload to the motor.
-      client.on('error', () => client.terminate());
       client.on('message', (raw, binary) => {
         if (binary) return;
         try {

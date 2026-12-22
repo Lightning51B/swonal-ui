@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { newRun, runSchema } from '../services/programRun';
 import { shelfSchema, syncShelf, unpackShelf } from '../services/programShelf';
@@ -349,6 +350,8 @@ export interface SyncRouterDeps {
 
 export function createSyncRouter(deps: SyncRouterDeps): Router {
   const router = Router();
+  // Restoring an older database requires restarting the server, even at the same URL.
+  const programClocksEpoch = randomUUID();
 
   router.get('/program-catalog', (_req, res) => { res.json(programIds()); });
   const notifyCatalogExercises = () => deps.broadcastToClients({ type: 'exercises_updated' });
@@ -947,6 +950,7 @@ export function createSyncRouter(deps: SyncRouterDeps): Router {
         // Tells an edit-aware kiosk that this server stores edits and deletion marks (PR 14b).
         historyEditSync: true,
         programClocksSync: true,
+        programClocksEpoch,
       });
     } catch (err) {
       next(err);

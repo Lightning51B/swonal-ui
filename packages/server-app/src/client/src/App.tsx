@@ -189,6 +189,7 @@ export function App() {
   const [passcode, setPasscode] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [retryStatus, setRetryStatus] = useState(false);
 
   const checkAuth = useCallback(async () => {
     const controller = new AbortController();
@@ -198,11 +199,15 @@ export function App() {
       const resp = await fetch('/api/auth/status', { signal: controller.signal });
       if (resp.ok) {
         const data = (await resp.json()) as { enabled?: boolean; authenticated?: boolean };
+        if (typeof data.authenticated !== 'boolean' && typeof data.enabled !== 'boolean') return null;
         setNeedsSetup(data.enabled === false && data.authenticated === false);
-        setAuthenticated(data.authenticated ?? !data.enabled);
+        const allowed = data.authenticated ?? !data.enabled;
+        setAuthenticated(allowed);
+        return allowed;
       }
+      return null;
     } catch {
-      // ignore network error or timeout during initial boot; bootstrap screen will surface retry if server is unreachable
+      return null;
     } finally {
       clearTimeout(slowTimer);
       clearTimeout(timeoutTimer);
@@ -216,22 +221,29 @@ export function App() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passcode.trim()) return;
+    if (submitting || (!retryStatus && !passcode.trim())) return;
     setSubmitting(true);
     setLoginError(null);
     try {
-      const resp = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode: passcode.trim() }),
-      });
-      if (resp.ok) {
-        await checkAuth();
-        setPasscode('');
-      } else {
-        const err = (await resp.json().catch(() => ({}))) as { error?: string };
-        setLoginError(err.error || 'Invalid passcode');
+      if (!retryStatus) {
+        const resp = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ passcode: passcode.trim() }),
+        });
+        if (!resp.ok) {
+          const err = (await resp.json().catch(() => ({}))) as { error?: string };
+          setLoginError(err.error || 'Invalid passcode');
+          return;
+        }
       }
+      const allowed = await checkAuth();
+      setRetryStatus(allowed === null);
+      if (allowed === null) setLoginError('Signed in, but could not verify the session. Retry the status check.');
+      else if (!allowed) setLoginError('Session unavailable. Please sign in again.');
+      else setPasscode('');
+    } catch {
+      setLoginError('Could not reach the server. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -275,7 +287,8 @@ export function App() {
                 type="password"
                 autoFocus
                 value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
+                disabled={submitting}
+                onChange={(e) => { setPasscode(e.target.value); setRetryStatus(false); setLoginError(null); }}
                 placeholder="Enter passcode"
                 className="w-full elevated-pill px-4 py-3 rounded-xl text-center text-base font-bold outline-none"
               />
@@ -288,7 +301,7 @@ export function App() {
                 className="w-full py-3 rounded-xl font-black text-sm text-slate-950 disabled:opacity-50"
                 style={{ backgroundColor: 'var(--accent-primary)' }}
               >
-                {submitting ? 'Unlocking...' : 'Unlock Swonal'}
+                {submitting ? 'Unlocking...' : retryStatus ? 'Retry status check' : 'Unlock Swonal'}
               </button>
             </>
           )}
