@@ -47,7 +47,7 @@ import { createFriendsRouter } from './routes/friendsRoutes';
 import { createSyncRouter } from './routes/syncRoutes';
 import { startScheduledBackupLoop } from './services/backupService';
 import { getServerConfig } from './config';
-import { isRequestAuthenticated } from './services/authService';
+import { isDirectLocalhost, isRequestAuthenticated } from './services/authService';
 import {
   getEffectivePublicBaseUrl,
   getExperimentalModesEnabled,
@@ -777,6 +777,10 @@ export async function createSwonalServer(
   wss.on('connection', (client, req) => {
     client.on('error', () => client.terminate());
     if (!isRequestAuthenticated(req)) {
+      if (!isDirectLocalhost(req)) {
+        client.close(1008, 'Authentication required');
+        return;
+      }
       // Emergency only. Never register as a browser, send state, relay a
       // heartbeat, or forward a caller-controlled payload to the motor.
       client.on('message', (raw, binary) => {
@@ -1228,6 +1232,10 @@ export async function createSwonalServer(
 
   // The locked browser has no session. Match the standalone trainer's fixed, write-only action.
   app.post('/api/emergency/weight-off', (req, res) => {
+    if (!isDirectLocalhost(req) && !isRequestAuthenticated(req)) {
+      res.status(401).end();
+      return;
+    }
     if (req.get('X-Swonal-Emergency') !== 'disable_weight') {
       res.status(400).end();
       return;

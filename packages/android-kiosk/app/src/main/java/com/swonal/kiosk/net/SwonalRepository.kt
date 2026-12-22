@@ -84,6 +84,7 @@ data class KioskUiState(
     val syncMode: SyncMode = SyncMode.STANDALONE,
     val syncServerUrl: String = "",
     val syncConnected: Boolean = false,
+    val syncEpoch: Long = 0,
     val pendingSyncCount: Int = 0,
     val lastSyncedAtMs: Long? = null,
     val syncError: String? = null,
@@ -2333,6 +2334,8 @@ class SwonalRepository(
 
         // 2. Start or stop optional background Home / Cloud Server sync without blocking offline lifting
         cloudSyncManager.startOrReconfigure()
+        // Refresh any paired clip that was bound during the earlier hydration updates.
+        _uiStateFlow.update { it.copy(syncEpoch = cloudSyncManager.lifecycleEpoch) }
         if (usesServerControlSocket()) {
             startServerWsLoop()
         }

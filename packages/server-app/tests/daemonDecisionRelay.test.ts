@@ -2,6 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import type { AddressInfo } from 'net';
 import { prisma } from '../src/server/db';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { invalidateRuntimeSettingsCache } from '../src/server/services/runtimeSettings';
 import { createSwonalServer, SwonalServerHandle } from '../src/server/index';
 
 // The browser owes a refused step load against the command daemon's own readings: each relayed frame says where it
@@ -73,11 +77,12 @@ describe("server-app's frames and daemon readings for the browser", () => {
     const record = (data: WebSocket.RawData) => commands.push(JSON.parse(data.toString()).type);
     const link = daemonSocket!;
     link.on('message', record);
-    const request = (command: string) => fetch(`http://127.0.0.1:${srv.port}/api/emergency/weight-off`, {
+    const request = (command: string, remote = false) => fetch(`http://127.0.0.1:${srv.port}/api/emergency/weight-off`, {
       method: 'POST',
-      headers: { 'X-Forwarded-For': '192.0.2.1', 'X-Swonal-Emergency': command },
+      headers: { ...(remote ? { 'X-Forwarded-For': '192.0.2.1' } : {}), 'X-Swonal-Emergency': command },
     });
     try {
+      expect((await request('disable_weight', true)).status).toBe(401);
       expect((await request('enable_weight')).status).toBe(400);
       const accepted = await request('disable_weight');
       expect(accepted.status).toBe(202);
@@ -91,7 +96,7 @@ describe("server-app's frames and daemon readings for the browser", () => {
   });
 
   it('rejects oversized browser messages at the receiver', async () => {
-    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/ws`, { headers: { 'X-Forwarded-For': '192.0.2.1' } });
+    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/ws`);
     const closed = new Promise<number>((resolve, reject) => ws.once('close', resolve).once('error', reject));
     ws.once('open', () => ws.send('x'.repeat(64 * 1024 + 1)));
     expect(await closed).toBe(1009);
@@ -101,7 +106,18 @@ describe("server-app's frames and daemon readings for the browser", () => {
     const headers = { 'X-Forwarded-For': '192.0.2.1' };
     const health = await fetch(`http://127.0.0.1:${srv.port}/api/health`, { headers });
     expect(await health.json()).not.toHaveProperty('sessionState');
-    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/ws`, { headers });
+    const url = `ws://127.0.0.1:${srv.port}/ws`;
+    const remote = new WebSocket(url, { headers });
+    const closed = new Promise<number>((resolve, reject) => remote.once('close', resolve).once('error', reject));
+    remote.once('open', () => remote.send(JSON.stringify({ type: 'disable_weight' })));
+    expect(await closed).toBe(1008);
+
+    const previous = process.env.SWONAL_SETTINGS_FILE;
+    const dir = mkdtempSync(join(tmpdir(), 'swonal-locked-'));
+    process.env.SWONAL_SETTINGS_FILE = join(dir, 'settings.json');
+    writeFileSync(process.env.SWONAL_SETTINGS_FILE, JSON.stringify({ authTrustLocalhost: false }));
+    invalidateRuntimeSettingsCache();
+    const ws = new WebSocket(url);
     const frames: string[] = [];
     const commands: Array<{ type: string }> = [];
     const record = (data: WebSocket.RawData) => commands.push(JSON.parse(data.toString()));
@@ -120,6 +136,10 @@ describe("server-app's frames and daemon readings for the browser", () => {
     } finally {
       link.off('message', record);
       ws.close();
+      if (previous === undefined) delete process.env.SWONAL_SETTINGS_FILE;
+      else process.env.SWONAL_SETTINGS_FILE = previous;
+      invalidateRuntimeSettingsCache();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

@@ -194,6 +194,8 @@ class EmbeddedSwonalServer(
                 rawPath == "/api/emergency/weight-off" && session.method == Method.POST -> {
                     val result = if (session.headers["x-swonal-emergency"] != "disable_weight") {
                         jsonError(Response.Status.BAD_REQUEST, "Expected emergency weight off")
+                    } else if (!isLoopbackClient(session) && !runBlocking { checkRequestAuth(session) }.hasValidCredentials) {
+                        jsonError(Response.Status.UNAUTHORIZED, "Authentication required")
                     } else {
                         repo.disableWeight()
                         newFixedLengthResponse(Response.Status.ACCEPTED, MIME_PLAINTEXT, "")

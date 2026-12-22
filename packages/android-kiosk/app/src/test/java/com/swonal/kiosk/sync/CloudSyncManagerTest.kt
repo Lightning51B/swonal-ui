@@ -139,9 +139,26 @@ class CloudSyncManagerTest {
             calls.newCall(request).execute().use {
                 assertEquals("Bearer paired|sid=paired|bytes=3-", it.body?.string())
             }
-            select(original, "changed")
+            val initialEpoch = media.lifecycleEpoch
+            media.stop()
+            assertTrue(media.lifecycleEpoch != initialEpoch)
             org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException::class.java) {
                 calls.newCall(request).execute().close()
+            }
+            val refreshed = requireNotNull(media.catalogClipCalls(url))
+            refreshed.newCall(request).execute().use { assertEquals(200, it.code) }
+            select(original, "changed")
+            org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException::class.java) {
+                refreshed.newCall(request).execute().close()
+            }
+            for (host in listOf("http://example.org", "http://10.0.0.1.example.org")) {
+                select(host, "secret")
+                assertNull(media.catalogClipCalls("$host/media/program-demo.mp4"))
+                assertTrue(media.syncNow().exceptionOrNull()?.message.orEmpty().contains("HTTPS"))
+            }
+            for (host in listOf("https://example.org", "http://192.168.1.10", "http://trainer.local")) {
+                select(host, "paired")
+                requireNotNull(media.catalogClipCalls("$host/media/program-demo.mp4"))
             }
             media.stop()
             db.createUser("Pending")

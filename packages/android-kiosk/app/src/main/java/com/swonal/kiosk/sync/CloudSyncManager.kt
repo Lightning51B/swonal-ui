@@ -41,6 +41,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -126,14 +127,15 @@ class CloudSyncManager(
         prefs.syncMode == SyncMode.SERVER_SYNC && prefs.syncServerUrl.trim().isNotBlank()
 
     private val lifecycle = AtomicLong()
+    internal val lifecycleEpoch: Long get() = lifecycle.get()
     private fun capturePeer() = synchronized(prefs) { Peer() }
 
     // Reuse the paired, redirect-disabled client only for the selected server's catalog clip.
     internal fun catalogClipCalls(url: String): okhttp3.Call.Factory? {
         val peer = capturePeer()
-        if (!peer.current() || !url.startsWith(peer.base)) return null
         val path = url.removePrefix(peer.base)
-        if (!path.matches(Regex("/media/program-[a-z0-9-]+[.]mp4"))) return null
+        if (!peer.current() || !peer.safeTransport || path == url ||
+            !path.matches(Regex("/media/program-[a-z0-9-]+[.]mp4"))) return null
         val clip = peer.pairedRequest(path).build()
         return object : okhttp3.Call.Factory {
             override fun newCall(request: Request): okhttp3.Call {
@@ -153,6 +155,9 @@ class CloudSyncManager(
         private val token = prefs.apiToken
         private val cookie = prefs.sessionCookie
         private val enabled = isEnabled()
+        val safeTransport = base.toHttpUrlOrNull()?.let {
+            it.isHttps || SwonalPreferences.isLoopbackOrPrivateHost(it.host)
+        } == true
 
         fun sameConfiguration() = enabled && generation == prefs.syncGeneration
         fun current() = sameConfiguration() && epoch == lifecycle.get()
@@ -165,6 +170,9 @@ class CloudSyncManager(
 
         fun pairedRequest(path: String): Request.Builder {
             require(path.startsWith("/"))
+            if (!safeTransport && (!token.isNullOrBlank() || !cookie.isNullOrBlank())) {
+                throw IOException("Use HTTPS to send pairing credentials to a public Home Server")
+            }
             val builder = Request.Builder().url(base + path).tag(Peer::class.java, this)
                 .header("X-Swonal-Program-Targets", "1")
             if (!token.isNullOrBlank()) builder.header("Authorization", "Bearer $token")

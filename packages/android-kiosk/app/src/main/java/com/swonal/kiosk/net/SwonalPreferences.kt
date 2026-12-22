@@ -679,12 +679,14 @@ class SwonalPreferences(context: Context) {
             val h = host.lowercase().removePrefix("[").removeSuffix("]")
             if (isLoopbackHost(h)) return true
             if (h.endsWith(".local")) return true
-            if (h.startsWith("10.") || h.startsWith("192.168.")) return true
-            if (h.startsWith("172.")) {
-                val second = h.split(".").getOrNull(1)?.toIntOrNull()
-                if (second != null && second in 16..31) return true
-            }
-            return false
+            // A hostname starting with a private address can still resolve publicly.
+            val octets = h.split('.')
+            if (octets.size != 4 || octets.any {
+                    val n = it.toIntOrNull()
+                    n == null || n !in 0..255 || n.toString() != it
+                }) return false
+            return octets[0] == "10" || (octets[0] == "192" && octets[1] == "168") ||
+                (octets[0] == "172" && octets[1].toInt() in 16..31)
         }
 
         fun sameOrigin(urlA: String, urlB: String): Boolean {

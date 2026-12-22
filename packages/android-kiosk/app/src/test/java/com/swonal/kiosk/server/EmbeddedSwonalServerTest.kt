@@ -1070,9 +1070,12 @@ class EmbeddedSwonalServerTest {
             }
             // Same request as the locked browser. The loopback daemon must receive the command,
             // while the phone remains unable to read household data or issue other commands.
-            fun emergency(command: String, origin: String = baseUrl): Int {
+            fun emergency(command: String, origin: String = baseUrl, remote: Boolean = false, cookie: String? = null): Int {
                 val request = Request.Builder().url("$baseUrl/api/emergency/weight-off")
-                    .header("x-swonal-test-remote-ip", "192.168.1.42")
+                    .apply {
+                        if (remote) header("x-swonal-test-remote-ip", "192.168.1.42")
+                        if (cookie != null) header("Cookie", cookie)
+                    }
                     .header("Origin", origin)
                     .header("X-Swonal-Emergency", command)
                     .post("".toRequestBody(null))
@@ -1085,6 +1088,7 @@ class EmbeddedSwonalServerTest {
             }
             assertEquals(403, emergency("disable_weight", "https://evil.example"))
             assertEquals(400, emergency("enable_weight"))
+            assertEquals(401, emergency("disable_weight", remote = true))
             assertEquals(0, disableCalls.get())
             assertEquals(202, emergency("disable_weight"))
             assertTrue(emergencyReceived.await(5, TimeUnit.SECONDS), "Daemon did not receive WEIGHT OFF")
@@ -1111,6 +1115,7 @@ class EmbeddedSwonalServerTest {
                 assertNotNull(setCookie)
                 sessionCookie = setCookie!!.substringBefore(';')
             }
+            assertEquals(202, emergency("disable_weight", remote = true, cookie = sessionCookie))
             File(mediaDir, "program-test.mp4").writeBytes(byteArrayOf(1))
             val clipRequest = Request.Builder().url("$baseUrl/media/program-test.mp4")
                 .header("x-swonal-test-remote-ip", "192.168.1.42")

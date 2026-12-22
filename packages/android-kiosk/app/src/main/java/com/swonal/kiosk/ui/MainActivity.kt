@@ -148,6 +148,7 @@ class MainActivity : AppCompatActivity() {
     private var lastUsersKey: String = ""
     private var lastMediaUrl: String? = null
     private var lastMediaGeneration = -1L
+    private var lastMediaEpoch = -1L
     private var lastAlbumArtUrl: String? = null
     private var exoPlayer: ExoPlayer? = null
     private var seekingVolume: Boolean = false
@@ -495,7 +496,7 @@ class MainActivity : AppCompatActivity() {
         val ui = app.repository.uiStateFlow.value
         val mediaUrl = resolveMediaUrl(ui.serverUrl, ui.activeExercise?.mediaUrl)
         if (ui.showDemoPip && !mediaUrl.isNullOrBlank()) {
-            loadFormDemoMedia(mediaUrl)
+            loadFormDemoMedia(mediaUrl, ui.syncEpoch)
         }
     }
 
@@ -2377,7 +2378,7 @@ class MainActivity : AppCompatActivity() {
             binding.tvCenteredStepStatus.visibility = View.GONE
             binding.btnRestoreFormDemo.visibility = View.GONE
             binding.tvFormDemoName.text = ex.name
-            loadFormDemoMedia(mediaUrl)
+            loadFormDemoMedia(mediaUrl, ui.syncEpoch)
         } else {
             binding.formDemoCard.visibility = View.GONE
             releaseFormDemoVideo()
@@ -3369,9 +3370,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun loadFormDemoMedia(fullUrl: String) {
+    private fun loadFormDemoMedia(fullUrl: String, epoch: Long) {
         val generation = app.prefs.syncGeneration
-        if (fullUrl == lastMediaUrl && generation == lastMediaGeneration) return
+        if (fullUrl == lastMediaUrl && generation == lastMediaGeneration && epoch == lastMediaEpoch) return
+        lastMediaEpoch = epoch
         lastMediaGeneration = generation
         lastMediaUrl = fullUrl
         val isVideo = fullUrl.matches(Regex(".*\\.(mp4|webm)(\\?.*)?$", RegexOption.IGNORE_CASE))

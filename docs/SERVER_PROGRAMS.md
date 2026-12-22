@@ -1,6 +1,6 @@
 # Training programs on the sync server
 
-Public health checks report availability and protocol capabilities without session data. A locked browser can still request emergency WEIGHT OFF. It receives no telemetry, so confirm disengagement on the trainer. When the server cannot read the next partner’s history for a percentage prescription, Work-In keeps the next exercise and requests 5 lb with the disengagement guard.
+Public health checks report availability and protocol capabilities without session data. A locked browser on the trainer can still request emergency WEIGHT OFF over loopback. Remote callers require authentication. Confirm disengagement on the trainer. When the server cannot read the next partner’s history for a percentage prescription, Work-In keeps the next exercise and requests 5 lb with the disengagement guard.
 
 Home Server access is household-wide. An authenticated caller can select any lifter and manage their plans and preferences. A profile ID selects records, it is not a credential. Use separate servers for separate trust boundaries. See [network credentials and safe rollback](SERVER_DOCKER_SETUP.md#updating-the-container) before upgrading. Standalone trainers need no server.
 

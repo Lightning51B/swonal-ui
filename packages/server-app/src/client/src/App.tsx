@@ -31,11 +31,11 @@ function EmergencyWeightOff() {
   const [requested, setRequested] = useState(false);
   const stop = () => {
     setRequested(true);
-    // Both hosts accept this one command without granting a session. Delivery is not proof of disengagement.
+    // A local trainer can always disengage. Remote browsers need their existing session.
     void fetch('/api/emergency/weight-off', {
       method: 'POST',
       headers: { 'X-Swonal-Emergency': 'disable_weight' },
-      credentials: 'omit',
+      credentials: 'same-origin',
       redirect: 'error',
     }).catch(() => { /* Keep the warning and retry control visible. */ });
   };
