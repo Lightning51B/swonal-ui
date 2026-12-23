@@ -336,6 +336,7 @@ export function useSwonalState() {
   const [exercises, setExercises] = useState<Exercise[]>([]);
   // False until the first /api/state load, so an empty list can mean "still loading" or "no exercises".
   const [exercisesLoaded, setExercisesLoaded] = useState(false);
+  const currentExercises = useRef<Exercise[] | null>(null);
   const [bootstrapState, setBootstrapState] = useState<BootstrapState>(INITIAL_BOOTSTRAP_STATE);
   const bootstrapStateRef = useRef<BootstrapState>(INITIAL_BOOTSTRAP_STATE);
   bootstrapStateRef.current = bootstrapState;
@@ -1312,6 +1313,7 @@ export function useSwonalState() {
       serverModeRef.current = nextServerMode;
       setServerMode(nextServerMode);
       setUsers(data.users);
+      currentExercises.current = data.exercises;
       setExercises(data.exercises);
       setExercisesLoaded(true);
       setTemplates(data.templates);
@@ -1454,12 +1456,15 @@ export function useSwonalState() {
     }
   }, [activeUser?.id, activeProviderId, refreshUserHistory, refreshMusic]);
 
+  // Both hosts send session and telemetry snapshots separately on connection.
+  // Until both arrive, the previous socket's timer and weight are stale.
+  const [restSnapshotReady, setRestSnapshotReady] = useState(false);
   const pauseKey = JSON.stringify(['swonal-rest', sessionState.activeSessionId, activeUser?.id]);
   const [pause, setPause] = useState<{ key: string; seconds: number }>();
   const pausedRest = pause?.key === pauseKey && !sessionState.restTimerEndsAt && !telemetry.weight_enabled
     ? pause.seconds : 0;
   useEffect(() => {
-    if (!wsConnected) return;
+    if (!wsConnected || !restSnapshotReady) return;
     if (sessionState.restTimerEndsAt || telemetry.weight_enabled) {
       setPause(undefined);
       try { sessionStorage.removeItem(pauseKey); } catch { /* memory only */ }
@@ -1469,7 +1474,7 @@ export function useSwonalState() {
       const seconds = Number(sessionStorage.getItem(pauseKey));
       if (seconds > 0 && seconds <= 3600) setPause({ key: pauseKey, seconds });
     } catch { /* memory only */ }
-  }, [pauseKey, wsConnected, sessionState.restTimerEndsAt, telemetry.weight_enabled]);
+  }, [pauseKey, wsConnected, restSnapshotReady, sessionState.restTimerEndsAt, telemetry.weight_enabled]);
   function rememberRest(seconds: number) {
     setPause(seconds ? { key: pauseKey, seconds } : undefined);
     try {
@@ -1547,6 +1552,7 @@ export function useSwonalState() {
   // WebSocket hub connection (connects once on mount)
   useEffect(() => {
     let closed = false;
+    let reconnecting = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let pingTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -1559,7 +1565,12 @@ export function useSwonalState() {
       ws.onopen = () => {
         setWsConnected(true);
         ws.send(JSON.stringify({ type: 'ping' }));
-        if (bootstrapStateRef.current.status === 'error') {
+        if (reconnecting) {
+          // We may have missed attachment changes while disconnected.
+          currentExercises.current = null;
+          invalidateWorkoutData();
+        }
+        if (reconnecting || bootstrapStateRef.current.status === 'error') {
           void refreshBootstrapRef.current();
         }
         pingTimer = setInterval(() => {
@@ -1619,7 +1630,10 @@ export function useSwonalState() {
         }
       };
 
+      let receivedSession = false;
+      let receivedTelemetry = false;
       ws.onmessage = (event) => {
+        if (closed || wsRef.current !== ws) return;
         const messageSeq = ++wsMessageSeqRef.current;
         try {
           const msg = JSON.parse(event.data);
@@ -1725,6 +1739,10 @@ export function useSwonalState() {
               telemetryRef.current = frame;
               lastTelemetryCommitMsRef.current = now;
               setTelemetry(frame);
+            }
+            if (!receivedTelemetry) {
+              receivedTelemetry = true;
+              if (receivedSession) setRestSnapshotReady(true);
             }
           } else if (msg.type === 'load_applied') {
             // The daemon's write of this client's flagged load returned (server-app sends it to its sender only):
@@ -1870,6 +1888,10 @@ export function useSwonalState() {
             sessionSeenForOwedLoad(nextSessionId);
             applySharedSessionId(nextSessionId);
             setSessionState(msg.state);
+            if (!receivedSession) {
+              receivedSession = true;
+              if (receivedTelemetry) setRestSnapshotReady(true);
+            }
             reportedLifterRef.current = nextActiveLifterReport(
               reportedLifterRef.current,
               (msg.state as SharedSessionState | undefined)?.activeUserId
@@ -1940,6 +1962,9 @@ export function useSwonalState() {
       };
 
       ws.onclose = () => {
+        if (wsRef.current !== ws) return;
+        reconnecting = true;
+        setRestSnapshotReady(false);
         setWsConnected(false);
         declarationLinkUpRef.current = false;
         accessoryDeclaration.linkDropped();
@@ -2272,7 +2297,7 @@ export function useSwonalState() {
         showMotorNotice('This workout has incomplete per-set targets. Refresh the program before starting.');
         return 'failed';
       }
-      if (template.blocks.some(block => block.items.some(item =>
+      if (currentExercises.current !== exercises || template.blocks.some(block => block.items.some(item =>
         !canLoadExercise(exercises.find(ex => ex.id === item.exerciseId), item.accessory)))) {
         showMotorNotice('A movement or attachment is unavailable. Refresh before starting this workout.');
         return 'superseded';
