@@ -6683,6 +6683,43 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `a Companion percentage lift preserves its Free Lift base until a genuine Free Lift replaces it`() = withRepo {
+        startRepo()
+        showFreeLift("Bench Press")
+        val user = userId("Alex")
+        val exercise = shownExerciseId()
+        val session = repo.localEngine.createSession(user, null)
+        repo.localEngine.saveExercisePref(ExercisePref(user, exercise, 80.0))
+        repo.refreshAppState()
+        fun lift(lb: Double) {
+            fun frame(on: Boolean, reps: Int = 0) = repo.handleLocalTelemetryFrame(
+                TelemetryFrame(weightEnabled = on, repCount = reps, targetWeightLb = lb, accessory = "HANDLES")
+            )
+            frame(false)
+            frame(true)
+            frame(true, 8)
+            frame(false)
+        }
+        withEmbeddedServer { port ->
+            val (ws, received) = companion(port)
+            val request = autoStepLoad("scaled", 5.0, exercise, 8, user).dropLast(1) +
+                ""","programLoadPct":50,"sessionId":"${session.id}"}"""
+            whileDaemonStreams(weightOn = false) {
+                assertEquals(40.0, stepLoadWeight(ws, received, "scaled", request)["weight_lb"]!!.jsonPrimitive.double)
+            }
+            lift(40.0)
+            repo.awaitRememberedSavesForTest()
+            assertEquals(80.0, repo.localEngine.getExercisePref(user, exercise, ExercisePref.SCOPE_FREE_LIFT)?.weightLb)
+            ws.close(1000, null)
+        }
+        repo.localEngine.createSession(user, null)
+        repo.refreshAppState()
+        lift(55.0)
+        repo.awaitRememberedSavesForTest()
+        assertEquals(55.0, repo.localEngine.getExercisePref(user, exercise, ExercisePref.SCOPE_FREE_LIFT)?.weightLb)
+    }
+
+    @Test
     fun `a Companion's AUTO step loads the lifter's remembered AUTO weight, and the step's own with Auto-Adjust off`() = withRepo {
         startRepo()
         val bench = repo.uiStateFlow.value.exercises.first { it.name == "Bench Press" }
@@ -7576,6 +7613,13 @@ class StepChangeWeightOffTest {
             ws.send(stepLoad("s1", "ROPE", 45.0))
             received.awaitStepLoad("s1", "owed")
             dropLink()
+            // A delayed load from another session cannot supersede the current session's owed load.
+            ws.send(stepLoad("stale", "BAR", 50.0).dropLast(1) + ""","sessionId":"previous"}""")
+            assertEquals("SESSION_CHANGED", received.awaitStepLoad("stale", "dropped").str("reason"))
+            assertEquals(45.0, repo.owedWeightForTest())
+            assertEquals(listOf("owed"), received.stepLoadStates("s1"))
+
+            // An unbound legacy load still supersedes it.
             ws.send(stepLoad("s2", "BAR", 50.0))
             assertEquals("NO_MOTOR", received.awaitStepLoad("s2", "refused").str("reason"))
             received.awaitStepLoad("s1", "superseded")

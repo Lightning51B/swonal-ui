@@ -1768,6 +1768,15 @@ class SwonalRepository(
      */
     private val liftSeq = AtomicLong(0L)
 
+    // A Companion-run program can have no native routine step. Its scaled weight must
+    // not replace the Free Lift baseline the next percentage is calculated from.
+    private data class ReducedProgramSet(val session: String, val user: String, val step: RemoteAutoStep) {
+        fun repsFor(userId: String, exerciseId: String): Int? =
+            step.targetReps.takeIf { userId == user && exerciseId == step.exerciseId }
+    }
+    private var reducedProgramSet: ReducedProgramSet? = null
+    private var reducedLift: ReducedProgramSet? = null
+
     /**
      * The board's count rose during the current engagement ([noteLiftRepsLocked]), or the lifter
      * corrected this engagement's count by hand with the weight on ([adjustSetReps]; not a count held
@@ -5353,19 +5362,20 @@ class SwonalRepository(
         userId: String?,
         sessionId: String? = null,
         requireNoSession: Boolean = false,
+        auto: RemoteAutoStep? = null,
         reply: (StepLoadStatus) -> Unit
     ) {
         fun refuse(reason: String, message: String = StepLoadStatus.reasonMessage(reason)) =
             refuseRemoteStepLoad(StepLoadStatus(id, StepLoadStatus.REFUSED, reason, message), reply)
-        if (_uiStateFlow.value.authRequired) return refuse(StepLoadStatus.REASON_LOCKED)
-        // Never owed with no link to the daemon: nothing might ever deliver it, so the Companion is told plainly.
-        if (localDaemon.currentSocket() == null && !canSendMotorViaServer()) return refuse(StepLoadStatus.REASON_NO_MOTOR)
         synchronized(telemetryLock) {
             if ((requireNoSession || sessionId != null) && sessionId != localEngine.getSessionState().activeSessionId) {
                 val reason = StepLoadStatus.REASON_SESSION_CHANGED
                 reply(StepLoadStatus(id, StepLoadStatus.DROPPED, reason, StepLoadStatus.reasonMessage(reason)))
                 return
             }
+            if (_uiStateFlow.value.authRequired) return refuse(StepLoadStatus.REASON_LOCKED)
+            // Never owed with no link to the daemon: nothing might ever deliver it, so the Companion is told plainly.
+            if (localDaemon.currentSocket() == null && !canSendMotorViaServer()) return refuse(StepLoadStatus.REASON_NO_MOTOR)
             val activeUserId = localEngine.getSessionState().activeUserId.takeIf { it.isNotBlank() }
             if (userId != null && userId != activeUserId) {
                 val reason = StepLoadStatus.REASON_USER_CHANGED
@@ -5465,6 +5475,9 @@ class SwonalRepository(
                 step.seq = weightIntentSeq.get()
                 step.owing = step.accessory != null || (step.hasWeight && owedWeight?.seq == step.seq)
             }
+            reducedProgramSet = if (sessionId != null && auto?.programLoadPct?.let { it < 100.0 } == true) {
+                ReducedProgramSet(sessionId, step.userId, auto)
+            } else null
             if (step.owing) answerRemoteStep(step, StepLoadStatus.OWED, owedReason(_telemetryFlow.value))
             else answerRemoteStep(step, StepLoadStatus.SENT)
             // It keeps that hold until the motor has its own weight, or, with none of its own, the earlier one's while that
@@ -8273,11 +8286,12 @@ class SwonalRepository(
         val lifterId: String?,
         val exerciseId: String?,
         val releasedCountId: Long,
-        val countId: Long
+        val countId: Long,
+        val reduced: ReducedProgramSet? = null
     ) {
         /** This snapshot with no released lift: a kiosk log passes the lift it logged itself ([rememberLoggedLocked]). */
         fun withoutReleased(): LiftAtLog =
-            LiftAtLog(liftId, engaged, null, accessory, lifterId, exerciseId, NO_COUNT_ID, countId)
+            LiftAtLog(liftId, engaged, null, accessory, lifterId, exerciseId, NO_COUNT_ID, countId, reduced)
 
         /** The released lift if it was released with the count [countId] (read with the reps logged). */
         fun countedLift(countId: Long): CountedLift = CountedLift(released?.takeIf { releasedCountId == countId })
@@ -8301,7 +8315,7 @@ class SwonalRepository(
     private fun liftAtLogLocked(telemetry: TelemetryFrame, ui: KioskUiState, accessory: String?): LiftAtLog =
         LiftAtLog(
             liftSeq.get(), telemetry.weightEnabled, lastReleasedLift, accessory, ui.activeUser?.id, ui.activeExercise?.id,
-            lastReleasedLiftCountId, setRepTracker.countId
+            lastReleasedLiftCountId, setRepTracker.countId, reducedLift
         )
 
     /**
@@ -8331,6 +8345,10 @@ class SwonalRepository(
      */
     private fun onEngageLocked() {
         liftSeq.incrementAndGet()
+        // Freeze the step here. A request for the next set can arrive before release.
+        reducedLift = reducedProgramSet?.takeIf {
+            it.session == localEngine.getSessionState().activeSessionId && it.user == activeLifterKey()
+        }
         repsCountedThisLift = false
         // A new engagement's count replaces the held one: a logged lift's reps no longer in it
         consumedRepsGeneration = -1L
@@ -8451,7 +8469,8 @@ class SwonalRepository(
         val lift = RememberedLift(
             lifterId = lifter.id,
             exerciseId = exercise.id,
-            routineTargetReps = ui.currentStep?.takeIf { it.exerciseId == exercise.id }?.targetReps,
+            routineTargetReps = ui.currentStep?.takeIf { it.exerciseId == exercise.id }?.targetReps
+                ?: reducedLift?.repsFor(lifter.id, exercise.id),
             weightLb = frame.targetWeightLb,
             mode = frame.profileMode,
             modifierPct = frame.modifierPct,
@@ -8510,7 +8529,8 @@ class SwonalRepository(
             at.engaged -> RememberedLift(
                 lifterId = lifterId,
                 exerciseId = exercise.id,
-                routineTargetReps = step?.takeIf { it.exerciseId == exercise.id }?.targetReps,
+                routineTargetReps = step?.takeIf { it.exerciseId == exercise.id }?.targetReps
+                    ?: at.reduced?.repsFor(lifterId, exercise.id),
                 weightLb = frame.targetWeightLb,
                 mode = frame.profileMode,
                 modifierPct = frame.modifierPct,
@@ -8569,7 +8589,8 @@ class SwonalRepository(
             return@synchronized withAutoFieldsLocked(RememberedLift(
                 lifterId = lifterId,
                 exerciseId = exercise.id,
-                routineTargetReps = step?.takeIf { it.exerciseId == exercise.id }?.targetReps,
+                routineTargetReps = step?.takeIf { it.exerciseId == exercise.id }?.targetReps
+                    ?: at.reduced?.repsFor(lifterId, exercise.id),
                 weightLb = telemetry.targetWeightLb,
                 mode = telemetry.profileMode,
                 modifierPct = telemetry.modifierPct,
@@ -8758,7 +8779,7 @@ class SwonalRepository(
             val weightLb = remoteAutoStepWeightLocked(userId, auto, stepWeightLb, profileMode, modifierPct)
                 ?: return refuseRemoteStepLoad(status(StepLoadStatus.REFUSED, StepLoadStatus.REASON_AUTO_UNKNOWN), reply)
             // Within what a step can hold: applyRemoteStepLoad caps it to the motor's range and keeps the weight asked.
-            applyRemoteStepLoad(id, accessory, WeightLimits.DEFAULT.clamp(weightLb), profileMode, modifierPct, userId, sessionId, reply = reply)
+            applyRemoteStepLoad(id, accessory, WeightLimits.DEFAULT.clamp(weightLb), profileMode, modifierPct, userId, sessionId, auto = auto, reply = reply)
         }
     }
 

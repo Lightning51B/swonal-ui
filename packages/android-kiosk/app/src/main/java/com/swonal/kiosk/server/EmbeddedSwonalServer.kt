@@ -1093,7 +1093,7 @@ class EmbeddedSwonalServer(
                 if (userId == null) return invalid("An AUTO step load needs its userId")
                 return repo.applyRemoteAutoStepLoad(id, accessory, autoStep, weightLb, profile, mod, userId, sessionId, ::reply)
             }
-            repo.applyRemoteStepLoad(id, accessory, weightLb, profile, mod, userId, sessionId, requireNoSession, ::reply)
+            repo.applyRemoteStepLoad(id, accessory, weightLb, profile, mod, userId, sessionId, requireNoSession, reply = ::reply)
         }
 
         /** Queues [status] for this client alone (see [replies]); safe under the repository's locks. */
