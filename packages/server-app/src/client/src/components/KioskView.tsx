@@ -1,3 +1,4 @@
+import { isTimedOnly } from '../utils/setPlan';
 import { closeLoadedLibrary } from '../utils/workoutStart';
 import { ProgramInterval } from './ProgramInterval';
 import { WorkInControl } from './WorkInControl';
@@ -1621,7 +1622,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               ) : currentStep ? (
                 <span>
                   Set {currentStep.setNumber} of {currentStep.totalSetsInItem} • Target{' '}
-                  {currentStep.targetSeconds && currentStep.targetReps === 1 ? '' : currentStep.targetReps + ' reps' + sidesRepsSuffix(currentStep.targetReps, sidesOf(activeExercise))}
+                  {isTimedOnly(currentStep) ? '' : currentStep.targetReps + ' reps' + sidesRepsSuffix(currentStep.targetReps, sidesOf(activeExercise))}
                   {currentStep.targetSeconds ? ' ' + currentStep.targetSeconds + ' sec' : ''}
                 </span>
               ) : (
@@ -2280,17 +2281,19 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           <div className="flex items-center justify-between gap-4">
             {/* Completed / Target Reps Callout */}
             <div className="flex items-center gap-6">
-              <div>
-                <p className="text-sm uppercase tracking-widest font-bold opacity-65">
-                  Completed Reps
-                </p>
-                <p className="font-mono tabular-nums text-6xl font-black mt-0.5">
-                  {setRepCount}
-                  {currentStep ? (
-                    <span className="text-3xl opacity-55"> / {currentStep.targetSeconds && currentStep.targetReps === 1 ? currentStep.targetSeconds + 's' : currentStep.targetReps}</span>
-                  ) : null}
-                </p>
-              </div>
+              {!isTimedOnly(currentStep) && (
+                <div>
+                  <p className="text-sm uppercase tracking-widest font-bold opacity-65">
+                    Completed Reps
+                  </p>
+                  <p className="font-mono tabular-nums text-6xl font-black mt-0.5">
+                    {setRepCount}
+                    {currentStep ? (
+                      <span className="text-3xl opacity-55"> / {currentStep.targetReps}</span>
+                    ) : null}
+                  </p>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => void completeSet()}

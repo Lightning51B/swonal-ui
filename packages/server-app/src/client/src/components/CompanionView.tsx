@@ -1,3 +1,4 @@
+import { isTimedOnly } from '../utils/setPlan';
 import { shouldQueueAfterStart } from '../utils/workoutStart';
 import { requiresProgramTargets, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../../routineCompatibility';
 import { ProgramInterval } from './ProgramInterval';
@@ -319,7 +320,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   const cameraProfile = activeUser?.id ?? '';
   const cameraEnabled = cameraOwner === cameraProfile && tab === 'remote' && !isSyncHub && !showInitialBootstrapState;
   const cameraUsesTonalReps = !!activeExercise && activeExercise.place !== 'off-tonal' &&
-    activeExercise.tracking !== 'time' && !(currentStep?.targetSeconds && currentStep.targetReps === 1);
+    activeExercise.tracking !== 'time' && !isTimedOnly(currentStep);
   const setCameraEnabled = useCallback((enabled: boolean) => {
     setCameraOwner(enabled ? cameraProfile : null);
   }, [cameraProfile]);
@@ -2065,7 +2066,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                     {(currentStep || !cameraEnabled) && (
                       <p className="text-xs font-semibold opacity-80 mt-0.5">
                         {currentStep
-                          ? `Set ${currentStep.setNumber} of ${currentStep.totalSetsInItem} • Target ${currentStep.targetSeconds && currentStep.targetReps === 1 ? '' : currentStep.targetReps + ' reps' + sidesRepsSuffix(currentStep.targetReps, sidesOf(activeExercise))}${currentStep.targetSeconds ? ' ' + currentStep.targetSeconds + ' sec' : ''}`
+                          ? `Set ${currentStep.setNumber} of ${currentStep.totalSetsInItem} • Target ${isTimedOnly(currentStep) ? '' : currentStep.targetReps + ' reps' + sidesRepsSuffix(currentStep.targetReps, sidesOf(activeExercise))}${currentStep.targetSeconds ? ' ' + currentStep.targetSeconds + ' sec' : ''}`
                           : 'Free Lift Mode'}
                       </p>
                     )}
@@ -2073,13 +2074,13 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                     {currentStep?.note && <div className="text-sm break-words max-h-16 overflow-auto">{currentStep.note}</div>}
                     {!!currentStep?.targetSeconds && <ProgramInterval interval={swonal.interval} resting={restSecondsRemaining > 0} />}
                   </div>
-                  {(!cameraEnabled || !cameraUsesTonalReps) && (
+                  {!isTimedOnly(currentStep) && (!cameraEnabled || !cameraUsesTonalReps) && (
                     <div className="text-right font-mono tabular-nums shrink-0">
                       <p className="text-xs font-bold tracking-wider opacity-65">REPS</p>
                       <p className="text-4xl font-black leading-none mt-0.5">
                         {setRepCount}
                         {currentStep ? (
-                          <span className="text-lg opacity-55"> / {currentStep.targetSeconds && currentStep.targetReps === 1 ? currentStep.targetSeconds + 's' : currentStep.targetReps}</span>
+                          <span className="text-lg opacity-55"> / {currentStep.targetReps}</span>
                         ) : null}
                       </p>
                     </div>

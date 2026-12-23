@@ -1,4 +1,4 @@
-import { autoStepFieldForLog } from '../src/client/src/utils/setPlan';
+import { autoStepFieldForLog, isTimedOnly } from '../src/client/src/utils/setPlan';
 import { it, expect } from 'vitest';
 import { requiresProgramTargets } from '../src/routineCompatibility';
 import type { WorkoutBlock } from '../src/client/src/types';
@@ -71,4 +71,11 @@ it('never learns an AUTO rep weight from a timed set without a percentage', () =
     mode: 'standard', modifierPct: 0, targetWeightLb: 5,
   }] }]);
   expect(autoStepFieldForLog(step, 'row')).toEqual({});
+});
+
+it('hides the rep counter only for timed placeholders', () => {
+  expect(isTimedOnly({ targetSeconds: 30, targetReps: 1 })).toBe(true);
+  expect(isTimedOnly({ targetSeconds: 30, targetReps: 8 })).toBe(false);
+  expect(isTimedOnly({ targetSeconds: null, targetReps: 1 })).toBe(false);
+  expect(isTimedOnly(null)).toBe(false);
 });

@@ -1,5 +1,10 @@
 import type { RoutineStep } from '../types';
 
+// Timed-only steps carry one placeholder rep. Mixed targets still count reps.
+export function isTimedOnly(step: Pick<RoutineStep, 'targetSeconds' | 'targetReps'> | null | undefined) {
+  return !!step?.targetSeconds && step.targetReps === 1;
+}
+
 /** The routine's plan saved with a logged set (SetLog.targetReps etc.; null = no plan). */
 export interface SetPlanFields {
   targetReps: number | null;
