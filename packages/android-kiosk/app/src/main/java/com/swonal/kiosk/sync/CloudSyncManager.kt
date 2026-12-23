@@ -842,7 +842,8 @@ private fun SyncPushRequest.fitsServer(): Boolean {
         fits(templates) { it.wireBytes() } && fits(lifterProfiles) { it.wireBytes() } &&
         fits(sessions) { it.wireBytes() } && fits(setLogs) { it.wireBytes() } &&
         fits(personalRecords) { it.wireBytes() } && fits(friends) { it.wireBytes() } &&
-        fits(programShelves) { it.wireBytes() } && fits(programs) { it.wireBytes() }
+        fits(programShelves) { it.wireBytes() } && fits(programs) { it.wireBytes() } &&
+        fits(programDeletions) { it.wireBytes() }
 }
 
 internal fun <T> List<T>.batches(available: Int, sizeOf: (T) -> Int): Sequence<List<T>> = sequence {
