@@ -5129,6 +5129,38 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `a no-session restoration carries a sent load into Free Lift for confirmation only`() = withRepo {
+        startRepo()
+        showFreeLift("Bench Press")
+        val user = userId("Alex")
+        repo.heldWeightLandMsForTest = 60_000L
+        withEmbeddedServer { port ->
+            val (ws, received) = companion(port)
+            repsCountedWeightOff()
+            ws.send(stepLoad("old", "ROPE", 45.0, user))
+            received.awaitStepLoad("old", "owed")
+            awaitButtonHolds(true)
+            repo.resetReps()
+            whileDaemonStreams(weightOn = false) {
+                received.awaitStepLoad("old", "sent")
+                ws.send("""{"type":"step_load","id":"restore","accessory":"BAR","userId":"$user","requireNoSession":true}""")
+                received.awaitStepLoad("restore", "sent")
+            }
+            awaitKioskSocketFlushed()
+            assertTrue(commands("set_weight").isNotEmpty())
+            clearCommands()
+            assertEquals(201, postSession(port, """{"userId":"$user"}""").first)
+            repo.heldWeightLandMsForTest = 0L
+            framesAtOldLoad()
+            awaitKioskSocketFlushed()
+            assertTrue(buttonHolds().isEmpty(), "released before the original send was confirmed")
+            assertTrue(commands("set_weight").isEmpty(), "resent the carried weight into Free Lift")
+            whileDaemonStreams(weightOn = false, accessory = "BAR", targetLb = 45.0) { awaitButtonHolds(false) }
+            ws.close(1000, null)
+        }
+    }
+
+    @Test
     fun `a kiosk first set drops a no-session attachment queued during preparation`() = withRepo {
         startRepo()
         showFreeLift("Bench Press")

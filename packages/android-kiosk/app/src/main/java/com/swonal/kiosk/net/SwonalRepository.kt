@@ -5015,9 +5015,13 @@ class SwonalRepository(
     // Follows the weight sequence through refusals and engage handoffs even if the step waiter changes.
     private var lifterWeightSessionId: String? = null
 
+    // A detached hold may observe the original send, but neither a retry nor a late refusal
+    // may send it into the new session, even if another attachment inherits the hold.
+    private var detachedWeightSeq: Long? = null
+
     private fun staleSessionWeightLocked(seq: Long): Boolean =
-        seq == lifterWeightSeq && lifterWeightSessionId != null &&
-            lifterWeightSessionId != localEngine.getSessionState().activeSessionId
+        seq == detachedWeightSeq || (seq == lifterWeightSeq && lifterWeightSessionId != null &&
+            lifterWeightSessionId != localEngine.getSessionState().activeSessionId)
 
     /** [userId] is the lifter now: a weight sent for someone else alone (a Work-In partner's, a coach load scoped to them) no longer goes out ([lifterWeightSeq]). */
     private fun endLifterWeightIntent(userId: String) {
@@ -5810,6 +5814,7 @@ class SwonalRepository(
             if (weightIntentSeq.get() != step.seq) return null
             // Only a weight already in flight can outlive the session. Never carry an unsent command.
             if (detached && owedWeight?.seq == step.seq) return null
+            if (detached && step.weight != null && !step.weightShown) detachedWeightSeq = step.seq
         }
         if (step.userId != activeLifterKey()) return null
         val waitWeight = step.weight?.takeIf { !step.weightShown }
