@@ -5268,6 +5268,7 @@ class SwonalRepository(
          * and must neither report that weight as its own nor drop it when superseded.
          */
         @Volatile var hasWeight = false
+        var reducedSet: ReducedProgramSet? = null
         /**
          * The attachment it sent ([sendCompanionPickLocked]) or handed to an engage, until a frame shows the motor
          * on it: while the kiosk owes or holds that attachment again, so does this step load ([stepAttachmentReowed]).
@@ -5490,7 +5491,7 @@ class SwonalRepository(
                 step.seq = weightIntentSeq.get()
                 step.owing = step.accessory != null || (step.hasWeight && owedWeight?.seq == step.seq)
             }
-            reducedProgramSet = if (sessionId != null && auto?.programLoadPct?.let { it < 100.0 } == true) {
+            step.reducedSet = if (sessionId != null && auto?.programLoadPct?.let { it < 100.0 } == true) {
                 ReducedProgramSet(sessionId, step.userId, auto)
             } else null
             if (step.owing) answerRemoteStep(step, StepLoadStatus.OWED, owedReason(_telemetryFlow.value))
@@ -5975,6 +5976,11 @@ class SwonalRepository(
                 // frame if it couldn't be yet).
                 if (step.holdsButton && !step.weightShown) ackHeldStepWeightLocked(step)
                 if (live && !step.weightShown) step.weightShown = heldStepWeightShown(step, frame)
+                // A re-grip continues the counted set while the next load waits. Only a live
+                // report of the replacement load can change what a new engagement will remember.
+                if (live && step.hasWeight && !frame.linkLost && step.weight?.isShownBy(frame) == true &&
+                    (step.reducedSet != null || setRepTracker.countedReps == 0)
+                ) reducedProgramSet = step.reducedSet
                 answerRemoteStep(step, StepLoadStatus.SENT)
             }
         }

@@ -6781,6 +6781,19 @@ class StepChangeWeightOffTest {
             lift(40.0)
             repo.awaitRememberedSavesForTest()
             assertEquals(80.0, repo.localEngine.getExercisePref(user, exercise, ExercisePref.SCOPE_FREE_LIFT)?.weightLb)
+            // The next prescription waits behind the unlogged set. Re-gripping the
+            // scaled weight must not make it the new baseline for Free Lift.
+            val full = autoStepLoad("full", 5.0, exercise, 8, user).dropLast(1) +
+                ""","programLoadPct":100,"sessionId":"${session.id}"}"""
+            ws.send(full)
+            received.awaitStepLoad("full", "owed")
+            lift(40.0)
+            repo.awaitRememberedSavesForTest()
+            assertEquals(80.0, repo.localEngine.getExercisePref(user, exercise, ExercisePref.SCOPE_FREE_LIFT)?.weightLb)
+            repo.resetReps()
+            whileDaemonStreams(weightOn = false, targetLb = 40.0) { received.awaitStepLoad("full", "sent") }
+            lift(80.0)
+            repo.awaitRememberedSavesForTest()
             ws.close(1000, null)
         }
         showFreeLift("Bench Press")
