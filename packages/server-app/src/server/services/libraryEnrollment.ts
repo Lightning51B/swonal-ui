@@ -1,12 +1,13 @@
-import { newRun, weekdays } from './programRun';
+import { randomUUID } from 'node:crypto';
+import { newRun, runSchema, weekdays } from './programRun';
 import { changeProgram } from './programs';
 import { programMode } from '../../programModes';
 import { isDeepStrictEqual } from 'node:util';
-import { stableId } from './programIds';
+import { librarySlotId, stableId } from './programIds';
 import { z } from 'zod';
 import { prisma } from '../db';
 import { readProgramLibrary } from './programLibrary';
-import { insertProgram, InvalidProgram, listPrograms, programRecord } from './programs';
+import { insertProgram, InvalidProgram, isProgramDeleted, listPrograms, programRecord } from './programs';
 
 const summary = z.object({
   id: z.string(),
@@ -196,7 +197,7 @@ export async function enrollLibraryProgram(input: unknown) {
   }
   const createdAt = new Date();
   const templates = days.map((d) => ({
-    id: stableId(id + ':' + d.number),
+    id: librarySlotId(id, d.number),
     userId,
     createdAt,
     archivedAt: createdAt,
@@ -205,37 +206,51 @@ export async function enrollLibraryProgram(input: unknown) {
     blocksJson: JSON.stringify(workouts.get(d.workoutId)),
     scheduleDays: '[]',
   }));
-  const weeks = Array.from({ length: source.weeks }, (_, i) =>
-    templates.filter((_, j) => days[j].week === i + 1).map((t) => t.id),
-  );
   const weekdays =
     days[0].cadence
       ?.split(',')
       .map(Number)
       .sort((a, b) => a - b) ?? [];
   const cadence = weekdays.map((day) => day - weekdays[0]);
-  const record = programRecord.parse({
-    ...source,
-    run: { ...newRun(id, createdAt.getTime(), preferred), libraryId },
-    cadence,
-    id,
-    userId,
-    createdAtMs: createdAt.getTime(),
-    weeks,
-  });
   const ids = [
     ...new Set(
       [...workouts.values()].flatMap((blocks) => blocks.flatMap((b) => b.items.map((it) => it.exerciseId))),
     ),
   ];
   await prisma.$transaction(async (tx) => {
-    if (await tx.trainingProgram.findUnique({ where: { id } })) return;
+    const existing = await tx.trainingProgram.findMany({ where: { userId }, select: { id: true, runJson: true } });
+    if (existing.some(plan => plan.id === id || (plan.runJson && runSchema.parse(JSON.parse(plan.runJson)).root === id))) return;
     if (!(await tx.user.findFirst({ where: { id: userId, deletedAt: null } })))
       throw new InvalidProgram('Unknown lifter.');
     if ((await tx.exercise.count({ where: { id: { in: ids }, deletedAt: null } })) !== ids.length)
       throw new InvalidProgram('Exercise unavailable.');
-    await tx.workoutTemplate.createMany({ data: templates });
-    await insertProgram(tx, record);
+    // A deleted run's routines survive. Reuse live slots and make any deleted slot under the next
+    // deterministic ID exactly as the kiosk does. Create a fresh run rather than reusing its mark.
+    const planId = await isProgramDeleted(tx, id, userId) ? randomUUID() : id;
+    const chosen: string[] = [];
+    const missing: typeof templates = [];
+    for (const [index, template] of templates.entries()) {
+      for (let replacement = 0; ; replacement++) {
+        const slotId = librarySlotId(id, days[index].number, replacement);
+        const saved = await tx.workoutTemplate.findUnique({ where: { id: slotId }, select: { userId: true, deletedAt: true } });
+        if (saved && (saved.userId !== userId || saved.deletedAt !== null)) continue;
+        chosen.push(slotId);
+        if (!saved) missing.push({ ...template, id: slotId });
+        break;
+      }
+    }
+    if (missing.length) await tx.workoutTemplate.createMany({ data: missing });
+    const weeks = Array.from({ length: source.weeks }, (_, i) =>
+      chosen.filter((_, j) => days[j].week === i + 1));
+    await insertProgram(tx, programRecord.parse({
+      ...source,
+      run: { ...newRun(id, createdAt.getTime(), preferred), libraryId },
+      cadence,
+      id: planId,
+      userId,
+      createdAtMs: createdAt.getTime(),
+      weeks,
+    }));
   });
   return (await lookup())!;
 }

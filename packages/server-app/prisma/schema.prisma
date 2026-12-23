@@ -220,6 +220,17 @@ model TrainingProgram {
   @@index([userId, createdAt])
 }
 
+// Final, owner-scoped deletion marks must survive even before the matching program arrives.
+model ProgramDeletion {
+  id          String
+  userId      String
+  deletedAtMs Float
+  receivedAt  DateTime @default(now())
+
+  @@id([id, userId])
+  @@index([receivedAt])
+}
+
 model TrainingProgramDay {
   programId  String
   week       Int

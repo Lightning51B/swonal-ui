@@ -74,9 +74,12 @@ describe('Exercise columns added at startup (no prisma db push)', () => {
   it('creates the program table and index on upgrade and can run twice', async () => {
     await db.$executeRaw`DROP TABLE "TrainingProgramDay"`;
     await db.$executeRaw`DROP TABLE "TrainingProgram"`;
+    await db.$executeRaw`DROP TABLE "ProgramDeletion"`;
     await runStartupSchemaUpgrades(db);
+    await db.programDeletion.create({ data: { id: '00000000-0000-4000-8000-000000000001', userId: 'old-row', deletedAtMs: 1 } });
     await runStartupSchemaUpgrades(db);
     expect(await db.trainingProgram.count()).toBe(0);
+    expect(await db.programDeletion.count()).toBe(1);
   });
 
   it('leaves nothing for `prisma db push` to change', () => {

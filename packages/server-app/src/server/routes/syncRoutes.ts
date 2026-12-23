@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { newRun, runSchema } from '../services/programRun';
 import { shelfSchema, syncShelf, unpackShelf } from '../services/programShelf';
 import { exportCatalog, programCatalogFingerprint, programIds, receiveCatalog, recoverCatalogForSync } from '../services/catalogSync';
-import { InvalidProgram, insertProgram, programRecord, retainPrior, unpackProgram, withDays } from '../services/programs';
+import { applyProgramDeletions, InvalidProgram, insertProgram, isProgramDeleted, programDeletionSchema, programRecord, retainPrior, unpackProgram, withDays } from '../services/programs';
 import { Router, type Request } from 'express';
 import { requiresProgramTargets, requiresProgramTargetsJson } from '../../routineCompatibility';
 import { endDeletedActiveSession, sessionCoordinator } from '../services/sessionState';
@@ -280,6 +280,7 @@ const SyncPushSchema = z.object({
   lifterProfiles: z.array(SyncUserSchema).default([]),
   exercises: z.array(SyncExerciseSchema).default([]),
   programShelves: z.array(shelfSchema).default([]),
+  programDeletions: z.array(programDeletionSchema).default([]),
   // Validate identifiable programs separately so one malformed run cannot block unrelated history.
   programs: z.array(z.object({ id: z.string().min(1).max(128) }).passthrough()).default([]),
   templates: z.array(SyncTemplateSchema).default([]),
@@ -386,6 +387,7 @@ export interface ApplySyncBundleResult {
     exercises: number;
     programs: number;
     programShelves: number;
+    programDeletions: number;
     templates: number;
     sessions: number;
     setLogs: number;
@@ -409,6 +411,7 @@ export async function applySyncBundle(
     users: 0,
     exercises: 0,
     programShelves: 0,
+    programDeletions: 0,
     programs: 0,
     templates: 0,
     sessions: 0,
@@ -678,6 +681,9 @@ export async function applySyncBundle(
         }
       }
 
+      // A deletion is final, even when this POST also contains an older copy of the program.
+      if (await applyProgramDeletions(tx, bundle.programDeletions)) programsChanged = true;
+      acceptedCounts.programDeletions = bundle.programDeletions.length;
       for (const shelf of bundle.programShelves) {
         await syncShelf(tx, shelf);
         acceptedCounts.programShelves++;
@@ -701,6 +707,17 @@ export async function applySyncBundle(
           continue;
         }
         const plan = parsed.data;
+        if (await isProgramDeleted(tx, plan.id, plan.userId)) {
+          // A stale writer may have advanced its pull cursor past the original deletion.
+          // Republish the mark so that it can reconcile on its next incremental pull.
+          await tx.programDeletion.update({
+            where: { id_userId: { id: plan.id, userId: plan.userId } },
+            data: { receivedAt: new Date() },
+          });
+          acceptedCounts.programs++;
+          programsChanged = true;
+          continue;
+        }
         const activation = !plan.run || plan.run.status === 'active';
         const reject = () => {
           rejectedPrograms.push(plan.id);
@@ -1053,7 +1070,7 @@ export async function applySyncBundle(
   const notifyRestored = () => {
     if (acceptedCounts.users > 0) options.broadcastToClients?.({ type: 'users_updated' });
     if (acceptedCounts.exercises > 0) options.broadcastToClients?.({ type: 'exercises_updated' });
-    if (acceptedCounts.templates > 0) options.broadcastToClients?.({ type: 'templates_updated' });
+    if (acceptedCounts.templates > 0 || programsChanged) options.broadcastToClients?.({ type: 'templates_updated' });
     if (anyRestored) options.notifyTonalSyncPoke?.(bundle.deviceId);
   };
 
@@ -1093,7 +1110,7 @@ export async function buildPullPayload(
   // never breaks when historical sessions/logs reference soft-deleted users, exercises, or routines.
   const includeDeleted = includeParentTombstones || effectiveSinceMs === 0;
 
-  const [[programShelves, programs, users, exercises, templates, sessions, setLogs, prs, friends], pendingQueuedWorkout] =
+  const [[programShelves, programs, programDeletions, users, exercises, templates, sessions, setLogs, prs, friends], pendingQueuedWorkout] =
     await Promise.all([
       prisma.$transaction([
         prisma.programShelf.findMany({ where: sinceDate ? { receivedAt: { gte: sinceDate } } : {} }),
@@ -1101,6 +1118,7 @@ export async function buildPullPayload(
           include: withDays,
           where: sinceDate ? { receivedAt: { gte: sinceDate } } : {},
         }),
+        prisma.programDeletion.findMany({ where: sinceDate ? { receivedAt: { gte: sinceDate } } : {} }),
         prisma.user.findMany({
           where: {
             ...(includeDeleted ? {} : { deletedAt: null }),
@@ -1231,6 +1249,7 @@ export async function buildPullPayload(
     })),
     programShelves: programShelves.map(unpackShelf),
     programs: programs.map(unpackProgram),
+    programDeletions: programDeletions.map(({ id, userId, deletedAtMs }) => ({ id, userId, deletedAtMs })),
     templates: templates.map((t) => {
       const incompatible = !supportsProgramTargets && requiresProgramTargetsJson(t.blocksJson);
       // Legacy sync needs a tombstone. Portable backups retain native targets separately.

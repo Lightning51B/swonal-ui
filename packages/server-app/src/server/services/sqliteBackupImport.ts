@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { PrismaClient, type TrainingProgramDay } from '@prisma/client';
-import { unpackProgram, programRecord } from './programs';
+import { unpackProgram, programRecord, programDeletionSchema } from './programs';
 import { shelfSchema } from './programShelf';
 import { parsePositionSet } from '../utils/armPositions';
 
@@ -29,6 +29,7 @@ export interface ExtractedSqliteBackup {
     exercises: Record<string, unknown>[];
     programs: Record<string, unknown>[];
     programShelves: Record<string, unknown>[];
+    programDeletions: Record<string, unknown>[];
     templates: Record<string, unknown>[];
     sessions: Record<string, unknown>[];
     setLogs: Record<string, unknown>[];
@@ -254,7 +255,13 @@ async function readPrograms(client: PrismaClient, tables: Set<string>, android: 
       cadence: android && cadence ? JSON.stringify(cadence.split(',').map(Number)) : cadence,
     });
   });
-  return { programs, programShelves };
+  const deletions = await rows(android ? 'program_deletions' : 'ProgramDeletion');
+  const programDeletions = deletions.map(row => programDeletionSchema.parse({
+    id: toStr(row.id),
+    userId: toStr(android ? row.user_id : row.userId),
+    deletedAtMs: toNum(android ? row.deleted_at_ms : row.deletedAtMs),
+  }));
+  return { programs, programShelves, programDeletions };
 }
 
 async function readAndroidKioskDb(

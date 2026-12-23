@@ -64,7 +64,7 @@ Multi-architecture images (`linux/amd64` and `linux/arm64` for x86 servers, Rasp
 Before upgrading, configure credentials as above and pair clients. Set a fresh `SWONAL_API_TOKEN` and `SWONAL_SESSION_SECRET`. Previously generated runtime tokens are no longer accepted because they could have been obtained while the server was unlocked. Re-pair kiosks and MCP clients with the new environment token, or sign in and obtain a new token from Settings if no environment token is configured. Without an explicit session secret, web users sign in again after a restart. Keep the previous image ID and a cold copy of the entire volume, including any separate media or catalog mounts. Stop other writers first. These commands assume the default container name and a single named volume mounted at `/data`. Keep the recovery directory private and outside the volume.
 
 ```bash
-set -eu
+set -euo pipefail
 umask 077
 recovery=$(mktemp -d "$HOME/swonal-recovery.XXXXXXXX")
 echo "Save this directory: $recovery"

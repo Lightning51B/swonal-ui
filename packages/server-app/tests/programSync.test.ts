@@ -339,3 +339,51 @@ it('restores the missing owner before replaying a session without dirty sets or 
     userId: owner, templateId: null, programClocks: '{}',
   });
 });
+
+
+it('durably acknowledges owner-scoped program deletions, preserves history and defeats stale replays', async () => {
+  const user = await prisma.user.create({ data: { name: 'Deletion owner' } });
+  const other = await prisma.user.create({ data: { name: 'Other owner' } });
+  const routine = await prisma.workoutTemplate.create({ data: { userId: user.id, name: 'Retained routine', blocksJson: '[]' } });
+  const at = Date.now() - 10_000;
+  const make = (since: number) => {
+    const id = randomUUID();
+    return { id, userId: user.id, name: 'Run', weeks: [[routine.id]], createdAtMs: since,
+      run: { root: id, since, revision: since } };
+  };
+  const older = make(at);
+  const newer = make(at + 1000);
+  const unseen = make(at + 2000);
+  const deletion = { id: newer.id, userId: user.id, deletedAtMs: Date.now() };
+  const beforeArrival = { ...deletion, id: unseen.id };
+  const wrongOwner = { ...deletion, userId: other.id };
+  const pull = async (since = 0) => (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/pull?since=${since}`)).json();
+  await push({ programs: [older, newer] });
+  const retained = await prisma.workoutSession.create({ data: { userId: user.id, templateId: routine.id, completedAt: new Date() } });
+  const before = await listPrograms(user.id);
+  expect(before.find(p => p.id === older.id)?.run.status).toBe('paused');
+  expect((await push({ programDeletions: [wrongOwner] })).acceptedCounts.programDeletions).toBe(1);
+  expect(await prisma.trainingProgram.findUnique({ where: { id: newer.id } })).not.toBeNull();
+  const cursor = (await pull()).serverTimeMs;
+  const response = await push({ programDeletions: [deletion, beforeArrival], programs: [newer, unseen] });
+  expect(response.acceptedCounts).toMatchObject({ programDeletions: 2, programs: 2 });
+  expect(response.rejectedPrograms).toEqual([]);
+  expect(await prisma.trainingProgram.count({ where: { id: { in: [newer.id, unseen.id] } } })).toBe(0);
+  const after = await listPrograms(user.id);
+  expect(after.map(p => p.id)).toEqual([older.id]);
+  expect(after[0].run).toMatchObject({ status: 'paused', windows: before.find(p => p.id === older.id)!.run.windows });
+  expect(await prisma.workoutTemplate.findUnique({ where: { id: routine.id } })).not.toBeNull();
+  expect(await prisma.workoutSession.findUnique({ where: { id: retained.id } })).not.toBeNull();
+  expect((await pull(cursor)).programDeletions).toEqual(expect.arrayContaining([deletion, beforeArrival]));
+  expect((await pull()).programDeletions).toEqual(expect.arrayContaining([wrongOwner, deletion, beforeArrival]));
+  const mark = await prisma.programDeletion.findUniqueOrThrow({ where: { id_userId: { id: newer.id, userId: user.id } } });
+  expect(mark.deletedAtMs).toBe(deletion.deletedAtMs);
+  poke.mockClear();
+  expect((await push({ programDeletions: [deletion] })).acceptedCounts.programDeletions).toBe(1);
+  expect(poke).not.toHaveBeenCalled();
+  expect((await prisma.programDeletion.findUniqueOrThrow({ where: { id_userId: { id: newer.id, userId: user.id } } })).receivedAt).toEqual(mark.receivedAt);
+  const staleCursor = (await pull()).serverTimeMs;
+  expect((await push({ programs: [{ ...newer, run: { ...newer.run, revision: Date.now() + 1000 } }] })).acceptedCounts.programs).toBe(1);
+  expect((await pull(staleCursor)).programDeletions).toContainEqual(deletion);
+  expect(await prisma.trainingProgram.findUnique({ where: { id: newer.id } })).toBeNull();
+});

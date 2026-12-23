@@ -136,7 +136,10 @@ it.each(['pause', 'leave', 'repeat'] as const)('retains a partner’s fast-clock
   const { id: exerciseId } = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
   const { id: own } = await prisma.workoutTemplate.create({ data: { userId, name: 'Own', blocksJson: '[]' } });
   const libraryId = 'work-in';
-  const templateId = stableId(stableId('swonal:program:' + owner + ':' + libraryId) + ':1');
+  const root = stableId('swonal:program:' + owner + ':' + libraryId);
+  const original = stableId(root + ':1');
+  const templateId = stableId(root + ':1:1');
+  await prisma.workoutTemplate.create({ data: { id: original, userId: owner, name: 'Deleted partner slot', blocksJson: '[]', deletedAt: new Date() } });
   await prisma.workoutTemplate.create({ data: { id: templateId, userId: owner, name: 'Partner', blocksJson: '[]' } });
   const id = randomUUID();
   const future = Date.now() + 3_600_000;

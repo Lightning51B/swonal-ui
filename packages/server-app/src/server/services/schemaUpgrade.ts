@@ -169,6 +169,12 @@ export async function runStartupSchemaUpgrades(
     logError('[schema] adding User columns failed; not starting:', err);
     throw err;
   }
+  await client.$executeRaw`CREATE TABLE IF NOT EXISTS "ProgramDeletion" (
+    "id" TEXT NOT NULL, "userId" TEXT NOT NULL, "deletedAtMs" REAL NOT NULL,
+    "receivedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY ("id", "userId"))`;
+  await client.$executeRaw`CREATE INDEX IF NOT EXISTS "ProgramDeletion_receivedAt_idx"
+    ON "ProgramDeletion"("receivedAt")`;
   await client.$executeRaw`CREATE TABLE IF NOT EXISTS "ProgramShelf" (
     "userId" TEXT NOT NULL PRIMARY KEY, "data" TEXT NOT NULL,
     "receivedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -731,11 +731,17 @@ class CloudSyncManager(
             private fun valid() = socketPeer === peer && peer.current() && running.get()
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (!valid()) {
+                val accepted = synchronized(this@CloudSyncManager) {
+                    if (!valid() || syncWs !== webSocket) false
+                    else {
+                        wsConnected = true
+                        true
+                    }
+                }
+                if (!accepted) {
                     webSocket.cancel()
                     return
                 }
-                wsConnected = true
                 scope.launch(Dispatchers.IO) {
                     val dirty = runCatching { db.countDirtySyncRows() }.getOrDefault(0)
                     if (valid()) onStatusUpdate(true, dirty, lastSyncedAtMs, null)

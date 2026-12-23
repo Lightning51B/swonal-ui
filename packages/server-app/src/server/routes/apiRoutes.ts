@@ -1700,6 +1700,7 @@ const PUBLIC_USER_SELECT = {
     'lifterProfiles',
     'programs',
     'programShelves',
+    'programDeletions',
     'exercises',
     'templates',
     'sessions',

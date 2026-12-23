@@ -506,6 +506,68 @@ class CloudSyncManagerTest {
         }
     }
 
+    @Test
+    fun `reconfiguring during a socket handshake permits the replacement socket to forward events`() {
+        val dir = Files.createTempDirectory("swonal-sync-socket").toFile()
+        val memPrefs = MemoryPrefs()
+        val ctx = object : android.content.ContextWrapper(null) {
+            override fun getFilesDir(): File = dir
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = memPrefs
+            override fun getApplicationContext(): Context = this
+        }
+        val prefs = SwonalPreferences(ctx)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val oldHandshake = java.util.concurrent.CountDownLatch(1)
+        val releaseOld = java.util.concurrent.CountDownLatch(1)
+        val received = java.util.concurrent.CountDownLatch(1)
+        val old = okhttp3.mockwebserver.MockWebServer()
+        val replacement = okhttp3.mockwebserver.MockWebServer()
+        fun dispatcher(delayOld: Boolean) = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+                if (request.path == "/ws/sync") {
+                    if (delayOld) {
+                        oldHandshake.countDown()
+                        releaseOld.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    return okhttp3.mockwebserver.MockResponse().withWebSocketUpgrade(object : okhttp3.WebSocketListener() {
+                        override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+                            if (!delayOld && text.contains("replacement-probe")) received.countDown()
+                        }
+                    })
+                }
+                return okhttp3.mockwebserver.MockResponse().setBody("""{"ok":true,"serverTimeMs":123,"programTargetsSync":true}""")
+            }
+        }
+        old.dispatcher = dispatcher(true)
+        replacement.dispatcher = dispatcher(false)
+        old.start(java.net.InetAddress.getLoopbackAddress(), 0)
+        replacement.start(java.net.InetAddress.getLoopbackAddress(), 0)
+        val db = SwonalDatabase(":memory:", PlaintextTestCipher)
+        val manager = CloudSyncManager(db, LocalWorkoutEngine(db), prefs, scope)
+        try {
+            prefs.syncMode = SyncMode.SERVER_SYNC
+            prefs.syncServerUrl = old.url("/").toString()
+            manager.startOrReconfigure()
+            assertTrue(oldHandshake.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            prefs.syncServerUrl = replacement.url("/").toString()
+            manager.startOrReconfigure()
+            releaseOld.countDown()
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10)
+            while (received.count > 0 && System.nanoTime() < deadline) {
+                manager.forwardSessionEvent("replacement-probe", kotlinx.serialization.json.JsonObject(emptyMap()))
+                received.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+            assertEquals(0L, received.count)
+        } finally {
+            releaseOld.countDown()
+            manager.stop()
+            scope.cancel()
+            old.shutdown()
+            replacement.shutdown()
+            dir.deleteRecursively()
+        }
+    }
+
     /** A server that ignores deletions and keeps sending the program, then one that stores them. */
     @Test
     fun `a program deletion stays queued until a server confirms it`() {

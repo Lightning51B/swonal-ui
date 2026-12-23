@@ -168,6 +168,29 @@ it('imports only program workouts and their missing movements, without overwriti
     }).then(r => r.json());
     expect(plan.weeks[0][0]).not.toBe(template.id);
     expect((await prepare()).id).toBe(plan.weeks[0][0]);
+    const deletion = { id: plan.id, userId, deletedAtMs: Date.now() };
+    const removed = await fetch(url.replace('/program-library', '/sync/push'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ programDeletions: [deletion] }),
+    });
+    expect(await removed.json()).toMatchObject({ acceptedCounts: { programDeletions: 1 } });
+    const enroll = () => fetch(url.replace('/program-library', '/programs'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, libraryId: 'p' }),
+    }).then(r => r.json());
+    const repeated = await enroll();
+    expect(repeated.id).not.toBe(plan.id);
+    expect(repeated.weeks).toEqual(plan.weeks);
+    expect((await enroll()).id).toBe(repeated.id);
+    await fetch(url.replace('/program-library', '/sync/push'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ programDeletions: [{ ...deletion, id: repeated.id }] }),
+    });
+    await prisma.workoutTemplate.update({ where: { id: plan.weeks[0][0] }, data: { deletedAt: new Date() } });
+    const replacement = await enroll();
+    expect(replacement.id).not.toBe(repeated.id);
+    expect(replacement.weeks[0][0]).toBe(stableId(`${plan.id}:1:1`));
+
     const invalid = new DatabaseSync(src);
     invalid.exec('DROP VIEW set_details');
     invalid.close();

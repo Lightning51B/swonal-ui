@@ -1,5 +1,6 @@
 import { resolveRunWindows, activeAt, changeSchema, closeRun, openRun, newRun, runSchema, weekdays, type Run } from './programRun';
-import { stableId } from './programIds';
+import { stableId, matchesLibrarySlot } from './programIds';
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type { Prisma, TrainingProgram, TrainingProgramDay } from '@prisma/client';
 import { z } from 'zod';
@@ -25,6 +26,66 @@ export const programRecord = programInput.extend({
   createdAtMs: z.number().int().positive().max(8640000000000000),
 });
 type Program = z.infer<typeof programRecord>;
+export const programDeletionSchema = z.object({
+  id: programRecord.shape.id,
+  userId: key,
+  deletedAtMs: z.number().int().positive().max(8639999999999999),
+});
+type ProgramDeletion = z.infer<typeof programDeletionSchema>;
+
+export async function isProgramDeleted(tx: Prisma.TransactionClient, id: string, userId: string) {
+  return !!await tx.programDeletion.findUnique({ where: { id_userId: { id, userId } } });
+}
+
+/** Persist all owner-scoped marks before accepting them, including marks for absent programs. */
+export async function applyProgramDeletions(tx: Prisma.TransactionClient, deletions: ProgramDeletion[]) {
+  const keyOf = ({ id, userId }: { id: string; userId: string }) => JSON.stringify([id, userId]);
+  const unique = new Map<string, ProgramDeletion>();
+  for (const deletion of deletions) if (!unique.has(keyOf(deletion))) unique.set(keyOf(deletion), deletion);
+  const rows = [...unique.values()];
+  let changed = false;
+  // Bound queries for large batches against SQLite's parameter limit.
+  for (let offset = 0; offset < rows.length; offset += 500) {
+    const batch = rows.slice(offset, offset + 500);
+    const ids = [...new Set(batch.map(row => row.id))];
+    const stored = new Set((await tx.programDeletion.findMany({ where: { id: { in: ids } }, select: { id: true, userId: true } })).map(keyOf));
+    const missing = batch.filter(row => !stored.has(keyOf(row)));
+    if (missing.length) {
+      await tx.programDeletion.createMany({ data: missing });
+      changed = true;
+    }
+    const live = new Set((await tx.trainingProgram.findMany({ where: { id: { in: ids } }, select: { id: true, userId: true } })).map(keyOf));
+    for (const deletion of batch) if (live.has(keyOf(deletion))) {
+      await removeDeletedProgram(tx, deletion);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+async function removeDeletedProgram(tx: Prisma.TransactionClient, { id, userId, deletedAtMs }: ProgramDeletion) {
+  const rows = await tx.trainingProgram.findMany({ where: { userId } });
+  // Preserve the other runs' effective windows, including separately started and tied runs.
+  // Removing a later activation must never wake an earlier one or steal workout credit.
+  const plans = rows.map(row => ({ id: row.id, createdAtMs: row.createdAt.getTime(), run: unpackRun(row) }));
+  const effective = resolveRunWindows(plans);
+  const remaining = plans.map((plan, i) => ({ plan, effective: effective[i] })).filter(({ plan }) => plan.id !== id);
+  for (let i = 0; i < remaining.length; i++) {
+    const withoutDeleted = resolveRunWindows(remaining.map(({ plan }) => plan));
+    let changed = false;
+    for (const [index, item] of remaining.entries()) {
+      const { plan, effective: kept } = item;
+      if (isDeepStrictEqual(kept, withoutDeleted[index])) continue;
+      const run = { ...kept, revision: transitionTime(plan.run, deletedAtMs) };
+      await saveRun(tx, plan.id, run);
+      // A changed revision is an ordering detail, not another effective-state difference.
+      remaining[index] = { plan: { ...plan, run }, effective: run };
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  await tx.trainingProgram.deleteMany({ where: { id, userId } });
+}
 
 export const withDays = {
   days: { orderBy: [{ week: 'asc' }, { day: 'asc' }] },
@@ -57,6 +118,7 @@ export function retainPrior(stored: number[][], incoming: number[][]) {
 
 export async function insertProgram(tx: Prisma.TransactionClient, record: Program, syncing = false) {
   const { id, userId, createdAtMs: requestedAt, ...plan } = record;
+  if (await isProgramDeleted(tx, id, userId)) throw new InvalidProgram('Program was deleted.');
   const existing = syncing && (await tx.trainingProgram.findUnique({ where: { id }, include: withDays }));
   if (existing && existing.userId !== userId) throw new InvalidProgram('Program belongs to another lifter.');
   if (existing && (!plan.run || unpackRun(existing).revision >= plan.run.revision)) return false;
@@ -177,6 +239,10 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
   });
   // A captured map names the active run per lifter, even across clock skew.
   // Only sessions from before the snapshot field use the interval fallback.
+  const partnerIds = [...new Set(sessions.map(session => session.userId).filter(id => id !== userId))];
+  const partnerTemplates = new Set(partnerIds.length && runs.some(run => run.libraryId)
+    ? (await db.workoutTemplate.findMany({ where: { userId: { in: partnerIds } }, select: { id: true } })).map(t => t.id)
+    : []);
   const owners = sessions.map(session => {
     const clocks: Record<string, number> | null = JSON.parse(session.programClocks ?? 'null');
     if (clocks !== null) return rows.findIndex(row => Object.hasOwn(clocks, row.id));
@@ -226,13 +292,11 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
     consumeSkips();
     for (const [n, session] of sessions.entries()) {
       const slot = history.length;
-      const expected =
-        session.userId === userId
-          ? days[slot]
-          : slot < days.length && run.libraryId && !run.overrides[slot]
-            ? stableId(stableId('swonal:program:' + session.userId + ':' + run.libraryId) + ':' + (slot + 1))
-            : undefined;
-      if (owners[n] === i && session.templateId === expected) {
+      const matches = session.userId === userId
+        ? session.templateId === days[slot]
+        : slot < days.length && run.libraryId && !run.overrides[slot] && matchesLibrarySlot(
+          partnerTemplates, stableId('swonal:program:' + session.userId + ':' + run.libraryId), slot + 1, session.templateId);
+      if (owners[n] === i && matches) {
         const loads: Record<string, number> = Object.create(null);
         for (const s of session.setLogs)
           if (s.exercise.accessory !== 'BODYWEIGHT')

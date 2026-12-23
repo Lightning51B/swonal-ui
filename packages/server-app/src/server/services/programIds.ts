@@ -22,3 +22,16 @@ export function stableId(value: string) {
   const hex = bytes.toString('hex');
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
+
+// Match LibraryEnrollment.kt: the first slot ID stays stable and replacements use a numbered suffix.
+export function librarySlotId(root: string, number: number, replacement = 0) {
+  return stableId(replacement === 0 ? `${root}:${number}` : `${root}:${number}:${replacement}`);
+}
+
+export function matchesLibrarySlot(existing: ReadonlySet<string>, root: string, number: number, templateId: string | null) {
+  for (let replacement = 0; ; replacement++) {
+    const id = librarySlotId(root, number, replacement);
+    if (id === templateId) return true;
+    if (!existing.has(id)) return false;
+  }
+}
