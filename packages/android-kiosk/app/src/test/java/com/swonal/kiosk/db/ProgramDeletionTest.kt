@@ -257,7 +257,9 @@ class ProgramDeletionTest {
         val at = deleted.createdAtMs
         fun elsewhere(name: String, start: Long, end: Long? = null): TrainingProgram {
             val id = UUID.randomUUID().toString()
-            val run = ProgramRun(id, start).let { if (end == null) it else it.close(end, "paused") }
+            val run = ProgramRun(id, start).let {
+                if (end == null) it else it.copy(revision = end, status = "paused", windows = listOf(listOf(start, end)))
+            }
             return deleted.copy(id = id, name = name, createdAtMs = start, run = run)
         }
         // Stored active, but paused by the run after it, which stays.
