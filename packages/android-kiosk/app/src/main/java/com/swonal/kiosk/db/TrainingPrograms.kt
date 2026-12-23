@@ -40,6 +40,7 @@ data class TrainingProgram(
 }
 
 internal fun ensureProgramTables(c: SQLiteConnection) {
+    ensureProgramDeletionTable(c)
     c.execSQL("""CREATE TABLE IF NOT EXISTS program_shelves (
         user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         data TEXT NOT NULL, updated_at_ms INTEGER NOT NULL, dirty_sync INTEGER NOT NULL DEFAULT 0)""")
@@ -108,6 +109,10 @@ internal fun requireProgramTemplateOwners(c: SQLiteConnection, plan: TrainingPro
 
 internal fun insertProgram(c: SQLiteConnection, plan: TrainingProgram, dirty: Boolean, activate: Boolean = dirty) {
     plan.validate()
+    if (programDeletedUnlocked(c, plan.id, plan.userId)) {
+        resendProgramDeletion(c, plan.id, plan.userId)
+        return
+    }
     require(UUID.fromString(plan.id).toString() == plan.id && plan.createdAtMs > 0)
     var storedPrior = emptyList<List<Long>>()
     val storedRevision = c.prepare("SELECT user_id, run_revision, run_json FROM training_programs WHERE id=?").useStmt { stmt ->
@@ -278,13 +283,10 @@ internal fun listProgramsUnlocked(c: SQLiteConnection, userId: String): List<Tra
                     val slot = history[i].size
                     val owner = s.getText(7)
                     val run = runs[i]
-                    // Work In uses the session owner's deterministic library slot ID.
-                    val expected = if (owner == userId) days[i].getOrNull(slot)
-                        else if (slot < days[i].size && run.libraryId != null && slot !in run.overrides) {
-                            val root = libraryPlanId(owner,run.libraryId)
-                            UUID.nameUUIDFromBytes("$root:${slot+1}".toByteArray()).toString()
-                        } else null
-                    index == i && expected == s.getText(0)
+                    // Work In recognizes the owner's original and replacement library slot IDs.
+                    index == i && if (owner == userId) days[i].getOrNull(slot) == s.getText(0)
+                        else slot < days[i].size && run.libraryId != null && slot !in run.overrides &&
+                            s.getText(0) in librarySlotIds(c, libraryPlanId(owner,run.libraryId), slot + 1)
                 }
             }
             names.add(s.getText(4))

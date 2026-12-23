@@ -463,6 +463,7 @@ class CloudSyncManager(
         send(bundle.friends, { it.wireBytes() }) { envelope.copy(friends = it) }
         send(bundle.programShelves, { it.wireBytes() }) { envelope.copy(programShelves = it) }
         send(bundle.programs, { it.wireBytes() }) { envelope.copy(programs = it) }
+        send(bundle.programDeletions, { it.wireBytes() }) { envelope.copy(programDeletions = it) }
         return checkNotNull(last)
     }
 
@@ -515,7 +516,9 @@ class CloudSyncManager(
             sessions = pushBundle.sessions.filterNot { it.templateId in rejected },
             programs = if ("programs" in pushResp.acceptedCounts || pushResp.rejectedPrograms.isNotEmpty())
                 pushBundle.programs.filterNot { it.id in pushResp.rejectedPrograms || it.referencesAny(rejected) } else emptyList(),
-            programShelves = if ("programShelves" in pushResp.acceptedCounts) pushBundle.programShelves else emptyList()
+            programShelves = if ("programShelves" in pushResp.acceptedCounts) pushBundle.programShelves else emptyList(),
+            // A server that predates deletions leaves this out: keep them queued until it is updated.
+            programDeletions = if ("programDeletions" in pushResp.acceptedCounts) pushBundle.programDeletions else emptyList()
         )
         // Requeue before acknowledging the parent. If interrupted, either the
         // parent remains dirty or the session is already queued for repair.
@@ -567,6 +570,7 @@ class CloudSyncManager(
                     exercises = bundle.exercises,
                     programShelves = bundle.programShelves,
                     programs = bundle.programs,
+                    programDeletions = bundle.programDeletions,
                     templates = bundle.templates.filterNot { it.id in protectedIds },
                     sessions = bundle.sessions,
                     setLogs = bundle.setLogs,
