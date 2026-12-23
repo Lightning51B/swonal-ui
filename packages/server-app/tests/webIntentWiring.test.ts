@@ -86,7 +86,7 @@ describe('the web client asks for step loads and never turns the weight off to m
     const step = callback('stepRoutine');
     expect(step.match(/sendStepIntent\(/g)).toHaveLength(2);
     expect(step.match(/activeUser\?\.id\s*\)/g)).toHaveLength(2);
-    expect(callback('switchUser')).toMatch(/sendStepIntent\([\s\S]*?,\s*userId,\s*lifterSeq\s*\)/);
+    expect(callback('switchUser')).toMatch(/sendStepIntent\([\s\S]*?,\s*userId,\s*lifterSeq,\s*undefined,\s*records\s*\)/);
     expect(callback('selectFreeExercise')).toMatch(/sendStepIntent\([\s\S]*?,\s*activeUser\?\.id\s*\)/);
     expect(callback('completeWorkout')).toMatch(/const lifterId = activeUser\?\.id;[\s\S]*sendStepIntent\([^)]*,\s*lifterId, undefined, null\)/);
   });

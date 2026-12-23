@@ -62,7 +62,7 @@ describe('a lifter switch during a routine', () => {
     expect(body).toMatch(/if \(currentStep\) \{\s*load = routineStepLoad\(currentStep\);\s*\} else \{/);
     // The best is read only in a free lift (the else branch).
     expect(body.indexOf('/api/prs/')).toBeGreaterThan(body.indexOf('load = routineStepLoad(currentStep);'));
-    expect(body).toMatch(/sendStepIntent\(null, load, userId, lifterSeq\)/);
+    expect(body).toMatch(/sendStepIntent\(null, load, userId, lifterSeq, undefined, records\)/);
     // The switch's step load joins the step's earlier loads, counted at the step's own count.
     expect(body).toMatch(
       /stepLoadsForStepRef\.current = stepLoadsWithSwitchLoad\(\s*stepLoadsForStepRef\.current,\s*sameStepLoads,\s*appLoadSeqAtStepChangeRef\.current\s*\);/
@@ -219,7 +219,7 @@ describe('a lifter switch during a routine', () => {
     const condition = body.slice(sendIf, body.indexOf('const sameStepLoads', sendIf));
     expect(condition).toContain('switchWeightStillDue(userId, activeAtSwitch, reportedLifterRef.current)');
     expect(body.indexOf('if (!asked) showMotorNotice(LOAD_NOT_SENT);')).toBeGreaterThan(
-      body.indexOf('const asked = sendStepIntent(null, load, userId);')
+      body.indexOf('const asked = sendStepIntent(null, load, userId, lifterSeq, undefined, records);')
     );
   });
 

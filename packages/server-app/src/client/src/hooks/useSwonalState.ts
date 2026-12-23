@@ -1194,7 +1194,8 @@ export function useSwonalState() {
       load: WeightLoad | null,
       userId?: string,
       lifterSeq?: number,
-      sessionId?: string | null
+      sessionId?: string | null,
+      records = recordsRef.current
     ): boolean => {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) return false;
@@ -1242,7 +1243,7 @@ export function useSwonalState() {
       const pct = sentLoad?.auto?.programLoadPct;
       if (lifter && sentLoad?.auto && pct != null) {
         const { exerciseId, targetReps } = sentLoad.auto;
-        const pr = recordsRef.current.find(r => r.userId === lifter && r.exerciseId === exerciseId);
+        const pr = records.find(r => r.userId === lifter && r.exerciseId === exerciseId);
         sentLoad.weightLb = programWeight(pct, targetReps, pr?.maxWeightLb, pr?.oneRepMaxEst);
       }
       owedLoadEmptied(owedStepLoad.sent(accessory, sentLoad, workoutStartSeqRef.current, performance.now()));
@@ -1372,8 +1373,10 @@ export function useSwonalState() {
       fetch(`/api/prs/${encodeURIComponent(userId)}`),
       fetch(`/api/sessions?userId=${encodeURIComponent(userId)}`),
     ]);
-    if (prsResp.ok) setPersonalRecords(await prsResp.json());
+    const records = prsResp.ok ? (await prsResp.json()) as PersonalRecord[] : undefined;
+    if (records) setPersonalRecords(records);
     if (sessResp.ok) setSessions(await sessResp.json());
+    return records;
   }, []);
 
   const refreshMusic = useCallback(async (userId: string, providerId: string) => {
@@ -2129,7 +2132,8 @@ export function useSwonalState() {
       // A workout another client starts or ends meanwhile (the shared session changes) is newer too.
       const sessionChangesAtSwitch = sharedSessionChangesRef.current;
       // A records read that fails doesn't stop the switch's weight: a routine step's load needs none of it.
-      await refreshUserHistory(userId).catch(() => undefined);
+      // A legacy host computes AUTO here, before React necessarily renders the new records.
+      const records = await refreshUserHistory(userId).catch(() => undefined);
       const target = users.find((u) => u.id === userId);
       // Never substitute a Free Lift suggestion while the installed routine is hidden.
       if (installedSession.current && (!currentStep || installedSession.current !== sharedSessionIdRef.current)) return;
@@ -2174,7 +2178,7 @@ export function useSwonalState() {
         ) {
           const sameStepLoads = stepLoadsForStepRef.current;
           // For this lifter only: a kiosk drops it if another lifter is active by the time it arrives.
-          const asked = sendStepIntent(null, load, userId, lifterSeq);
+          const asked = sendStepIntent(null, load, userId, lifterSeq, undefined, records);
           // The same step: a refusal of a load it followed still speaks for this step, and so does one of the switch's
           // own (an AUTO step's, for this lifter), counted as the step's loads are so it clears with the next step
           // change. Only when a step load went out (it started the list again): a flagged load or a Sync Hub's no-op
