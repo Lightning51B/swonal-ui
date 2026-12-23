@@ -86,7 +86,7 @@ export function CompanionLibrary({
   programs: Reference[];
   filtersValue: Filters;
   update: (values: Filters) => void;
-  offline: boolean;
+  offline: string | null;
   order: string;
   setOrder: (order: string) => void;
   onExit: (target: 'mine' | 'close' | 'workouts' | 'create') => void;
@@ -183,7 +183,7 @@ export function CompanionLibrary({
         back();
       }}
     >
-      {offline && <p role="status">Program preferences haven’t synced. Retrying…</p>}
+      {offline && <p role="status">{offline}</p>}
       {selected && (
         <div className="pl-detail">
           <div className="pl-line">

@@ -769,7 +769,7 @@ export function TrainingPrograms({
           ))}
         </div>}
       </>}
-      {offline && !browsing && <p role="status">Program preferences haven’t synced. Retrying…</p>}
+      {offline && !browsing && <p role="status">{offline}</p>}
       {companion === 'available' && browsing && (
         <CompanionLibrary
           filtersValue={saved.filters} update={update} offline={offline} library={library} programs={visibleLibrary} order={order} setOrder={setOrder}

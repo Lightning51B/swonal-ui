@@ -107,7 +107,12 @@ async function withShelfWriter(user: string, write: () => Promise<void>) {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(name, 1);
     request.onupgradeneeded = () => request.result.createObjectStore('writer');
-    request.onsuccess = () => resolve(request.result);
+    let blocked = false;
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error('Shelf writer blocked'));
+    };
+    request.onsuccess = () => blocked ? request.result.close() : resolve(request.result);
     request.onerror = () => reject(request.error);
   });
   try {
@@ -130,11 +135,13 @@ async function withShelfWriter(user: string, write: () => Promise<void>) {
   }
 }
 
+const retryMessage = 'Program preferences haven’t synced. Retrying…';
+
 // TrainingPrograms is keyed by profile. Serialize changes so rapid taps cannot arrive out of order.
 export function useProgramShelf(user: string, watching: boolean) {
   const [outbox] = useState(() => getProgramShelfOutbox(user));
   const [saved, setSaved] = useState(() => outbox.saved);
-  const [offline, setOffline] = useState(() => outbox.edits.length > 0);
+  const [offline, setOffline] = useState(() => outbox.edits.length ? retryMessage : null);
   const mounted = useRef(false);
   const url = '/api/program-library/shelf?userId=' + encodeURIComponent(user);
   const refresh = useCallback(async () => {
@@ -199,28 +206,36 @@ export function useProgramShelf(user: string, watching: boolean) {
                     : data.filters,
                 },
           );
-          if (mounted.current) setOffline(false);
+          if (mounted.current) setOffline(null);
         }
       } finally {
         clearTimeout(timeout);
       }
     };
+    let waitingForWriter = false;
     try {
       do {
-        const pending = nextEdit();
-        if (!pending?.persisted) {
-          // Reads and memory-only edits don't need shared storage.
-          await sendOne(pending);
+        if (!nextEdit()) {
+          await sendOne();
         } else {
+          // Even memory-only edits compete with other tabs at the server.
+          waitingForWriter = true;
+          let needsRead = false;
           await withShelfWriter(user, async () => {
-            // A different tab may have committed this edit while we waited.
+            waitingForWriter = false;
             const current = nextEdit();
-            if (!current || !isAcknowledged(current)) await sendOne(current);
+            if (current && !isAcknowledged(current)) await sendOne(current);
+            else needsRead = true;
           });
+          if (needsRead) await sendOne();
         }
       } while (outbox.edits.length);
     } catch {
-      if (mounted.current) setOffline(true);
+      if (mounted.current) {
+        setOffline(waitingForWriter
+          ? 'Program preferences can’t sync across tabs. Keep this tab open, allow site storage and close other Swonal tabs. Retrying…'
+          : retryMessage);
+      }
     } finally {
       outbox.busy = false;
     }
