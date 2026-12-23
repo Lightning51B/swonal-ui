@@ -714,7 +714,9 @@ export async function applySyncBundle(
             where: { id_userId: { id: plan.id, userId: plan.userId } },
             data: { receivedAt: new Date() },
           });
-          acceptedCounts.programs++;
+          rejectedPrograms.push(plan.id);
+          conflictingPrograms.push(plan.id);
+          if (!plan.run || plan.run.status === 'active') blockedClosures.add(plan.userId);
           programsChanged = true;
           continue;
         }
@@ -723,6 +725,17 @@ export async function applySyncBundle(
           rejectedPrograms.push(plan.id);
           if (activation) blockedClosures.add(plan.userId);
         };
+        const dependency = plan.run?.activationDependency;
+        if (!activation && dependency) {
+          const replacement = await tx.trainingProgram.findFirst({ where: { id: dependency.id, userId: plan.userId } });
+          const run = replacement?.runJson ? runSchema.parse(JSON.parse(replacement.runJson)) : null;
+          if (!replacement || await isProgramDeleted(tx, dependency.id, plan.userId) || !run ||
+              run.revision < dependency.revision || (run.status !== 'active' && !run.windows.length)) {
+            conflictingPrograms.push(plan.id);
+            reject();
+            continue;
+          }
+        }
         if (!activation && (staleEpoch || blockedClosures.has(plan.userId))) {
           reject();
           continue;
@@ -746,7 +759,7 @@ export async function applySyncBundle(
               : newRun(plan.id, row.createdAt.getTime());
             if (stored.revision > plan.run.revision || !isDeepStrictEqual(
               { ...stored, libraryId: stored.libraryId ?? null },
-              { ...plan.run, prior: retainPrior(stored.prior, plan.run.prior), libraryId: plan.run.libraryId ?? null },
+              { ...plan.run, prior: retainPrior(stored.prior, plan.run.prior), priorExclusions: retainPrior(stored.priorExclusions, plan.run.priorExclusions), libraryId: plan.run.libraryId ?? null },
             )) {
               conflictingPrograms.push(plan.id);
               reject();

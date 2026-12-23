@@ -860,7 +860,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
       mcpServers: {
         'swonal-ui': {
           url: mcpHttpUrl,
-          ...(authEnabled
+          ...((authEnabled || apiToken)
             ? {
                 headers: {
                   Authorization: `Bearer ${apiToken || '<YOUR_SWONAL_API_TOKEN>'}`,
@@ -2014,7 +2014,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                   </div>
                 </div>
                 <p className="font-mono text-xs break-all">{mcpHttpUrl}</p>
-                {authEnabled && (
+                {(authEnabled || apiToken) && (
                   <p className="text-[11px] opacity-70">
                     Pass your API token via the <span className="font-mono">Authorization: Bearer &lt;token&gt;</span> HTTP header (included in the JSON config below).
                   </p>
@@ -2517,7 +2517,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
             </span>
           </label>
 
-          {authEnabled && apiToken && (
+          {apiToken && (
             <div className="elevated-pill rounded-2xl p-4 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold uppercase opacity-70">MCP / API Bearer Token</span>
@@ -2530,7 +2530,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                     {copiedKey === 'api-token' ? <Check size={12} /> : <Copy size={12} />}
                     <span>{copiedKey === 'api-token' ? 'Copied' : 'Copy Token'}</span>
                   </button>
-                  <button
+                  {authEnabled && <button
                     type="button"
                     onClick={async () => {
                       await fetch('/api/auth/logout', { method: 'POST' });
@@ -2539,7 +2539,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                     className="surface-card px-2.5 py-1 rounded-lg font-bold text-amber-300"
                   >
                     Lock Now
-                  </button>
+                  </button>}
                 </div>
               </div>
               <p className="font-mono text-[11px] opacity-80 break-all">{apiToken}</p>

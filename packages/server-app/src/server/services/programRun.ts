@@ -13,6 +13,8 @@ export const runSchema = z.object({
   windows: z.array(z.array(ms).length(2).refine(([start, end]) => start <= end)).default([]),
   // [start, end, closing revision] for history arriving after a clock rollback.
   prior: z.array(z.array(ms).length(3).refine(([start, end]) => start < end)).default([]),
+  priorExclusions: z.array(z.array(ms).length(3).refine(([start, end]) => start < end)).default([]),
+  activationDependency: z.object({ id: z.string().uuid(), revision: ms }).nullish().transform(value => value ?? null),
   since: ms,
   weekdays: weekdays.default([]),
   moves: z.record(index, day).default({}),
@@ -23,7 +25,8 @@ export const runSchema = z.object({
   libraryId: id.nullish(),
   favorite: z.boolean().default(false),
   remind: z.boolean().default(false),
-}).refine(run => run.prior.every(([, , closed]) => closed <= run.revision));
+}).refine(run => [...run.prior, ...run.priorExclusions].every(([, , closed]) => closed <= run.revision) &&
+  (!run.activationDependency || run.activationDependency.revision <= run.revision));
 export type Run = z.infer<typeof runSchema>;
 export function newRun(root: string, now: number, days: number[] = []) {
   return runSchema.parse({ root, revision: now, since: now, weekdays: days });

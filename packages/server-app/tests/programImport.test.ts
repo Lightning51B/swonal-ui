@@ -161,6 +161,12 @@ it('imports only program workouts and their missing movements, without overwriti
     const template = await prepare();
     expect(template.blocks[0].items[0].exerciseId).toBe(id);
     expect((await prepare()).id).toBe(template.id);
+    await prisma.workoutTemplate.update({ where: { id: template.id }, data: { deletedAt: new Date() } });
+    const preparedAgain = await prepare();
+    expect(preparedAgain.id).not.toBe(template.id);
+    expect((await prepare()).id).toBe(preparedAgain.id);
+    expect((await prisma.workoutTemplate.findUniqueOrThrow({ where: { id: template.id } })).deletedAt).not.toBeNull();
+
     expect(await prisma.trainingProgram.count({ where: { userId } })).toBe(0);
     const plan = await fetch(url.replace('/program-library', '/programs'), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

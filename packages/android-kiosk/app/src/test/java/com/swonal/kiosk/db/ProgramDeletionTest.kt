@@ -251,6 +251,28 @@ class ProgramDeletionTest {
     }
 
     @Test
+    fun `deleted activation excludes legacy ownership from surviving prior history on later replay`() = withDb { db ->
+        val user = db.createUser("Legacy owner")
+        val routine = db.routine(user.id)
+        val a = UUID.randomUUID().toString()
+        val b = UUID.randomUUID().toString()
+        val active = TrainingProgram(user.id, "Deleted", listOf(listOf(routine.id)), id = a, createdAtMs = 100,
+            run = ProgramRun(a, 220, since = 220))
+        val survivor = TrainingProgram(user.id, "Survivor", listOf(listOf(routine.id)), id = b, createdAtMs = 100,
+            run = ProgramRun(b, 301, since = 100, status = "paused", windows = listOf(listOf(100, 200)),
+                prior = listOf(listOf(200, 301, 301))))
+        db.applyPulledSync(SyncPullResponse(programs = listOf(active, survivor)))
+        db.applyPulledSync(SyncPullResponse(programDeletions = listOf(ProgramDeletion(a, user.id, 400))))
+        db.applyPulledSync(SyncPullResponse(programs = listOf(survivor.copy(run = survivor.state.copy(revision = 500)))))
+        val remaining = db.listPrograms(user.id)
+        assertEquals(listOf(b), remaining.map { it.id })
+        val runs = resolveRunWindows(remaining)
+        assertEquals(0, sessionProgramIndex(remaining, runs, 210, null))
+        assertEquals(-1, sessionProgramIndex(remaining, runs, 250, null))
+        assertEquals(-1, sessionProgramIndex(remaining, runs, 260, null))
+    }
+
+    @Test
     fun `a run the deletion does not touch keeps its revision`() = withDb { db ->
         val user = db.createUser("Lifter")
         val deleted = db.program(user.id, "Deleted", db.routine(user.id))

@@ -8,6 +8,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
 @Serializable
+data class ProgramActivationDependency(val id: String, val revision: Long)
+
+@Serializable
 data class ProgramRun(
     val root: String, val revision: Long, val since: Long = revision,
     val status: String = "active", val windows: List<List<Long>> = emptyList(),
@@ -16,7 +19,9 @@ data class ProgramRun(
     val extras: Map<Int, Long> = emptyMap(), val extraTemplates: Map<Int, String> = emptyMap(),
     val libraryId: String? = null,
     val favorite: Boolean = false, val remind: Boolean = false,
-    val prior: List<List<Long>> = emptyList()
+    val prior: List<List<Long>> = emptyList(),
+    val priorExclusions: List<List<Long>> = emptyList(),
+    val activationDependency: ProgramActivationDependency? = null
 ) {
     fun activeAt(ms: Long) = (status == "active" && ms >= since) || windows.any { ms >= it[0] && ms < it[1] }
     fun nextRevision(now: Long): Long {
@@ -34,7 +39,8 @@ data class ProgramRun(
     fun validate() {
         require(status in listOf("active","paused","left") && revision in 1L until 8640000000000000L && since in 1L..revision)
         require(windows.all { it.size == 2 && it.first() <= it.last() })
-        require(prior.all { it.size == 3 && it[0] > 0 && it[0] < it[1] && it[1] <= 8640000000000000L && it[2] in 1..revision })
+        require((prior + priorExclusions).all { it.size == 3 && it[0] > 0 && it[0] < it[1] && it[1] <= 8640000000000000L && it[2] in 1..revision })
+        require(activationDependency == null || (UUID.fromString(activationDependency.id).toString() == activationDependency.id && activationDependency.revision in 1..revision))
         require(weekdays.size <= 7 && weekdays.all { it in 0..6 })
         require((moves.keys + skips.keys + overrides.keys + extras.keys).all { it in 0..363 })
         require(extras.keys == extraTemplates.keys && (moves.values + extras.values).all { it in 0L..365000L })
@@ -155,12 +161,13 @@ internal fun transitionProgram(c: SQLiteConnection, original: TrainingProgram, a
             val stop = if (status != "active" && current.status == "active" && current.since <= at)
                 run.nextRevision(at) else boundary
             val closed = run.copy(prior = prior, status = if (run.status == "active") "paused" else run.status,
-                revision = revision, windows = current.closedWindows(stop, starts))
+                revision = revision, windows = current.closedWindows(stop, starts),
+                activationDependency = if (status == "active" && plan.id != original.id) ProgramActivationDependency(original.id, revision) else null)
             if (plan.id == original.id) target = closed else saveRun(c, plan, closed, true)
             reserved.addAll(closed.windows)
         } else reserved.addAll(run.windows)
     }
-    if (status != "active") return target.copy(status = status, revision = revision)
+    if (status != "active") return target.copy(status = status, revision = revision, activationDependency = null)
     var since = boundary
     val windows = target.windows.toMutableList()
     for ((start, end) in reserved.sortedBy { it[0] }) {
@@ -168,7 +175,7 @@ internal fun transitionProgram(c: SQLiteConnection, original: TrainingProgram, a
         if (since < start) windows.add(listOf(since, start))
         since = maxOf(since, end)
     }
-    return target.copy(status = status, windows = windows, since = since, revision = maxOf(revision, since))
+    return target.copy(status = status, windows = windows, since = since, revision = maxOf(revision, since), activationDependency = null)
 }
 
 internal fun Exercise.compatibleWith(other: Exercise) = id != other.id && accessory == other.accessory &&
@@ -280,7 +287,8 @@ internal fun sessionProgramIndex(
     var owner = -1
     for ((i, run) in runs.withIndex()) {
         for ((start, end, closed) in run.prior) {
-            if (started in start until end && closed < first) {
+            if (started in start until end && closed < first &&
+                run.priorExclusions.none { started in it[0] until it[1] && it[2] == closed }) {
                 first = closed
                 owner = i
             }

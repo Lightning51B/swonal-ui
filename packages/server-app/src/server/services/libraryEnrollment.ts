@@ -352,13 +352,17 @@ export async function standaloneWorkout(input: unknown) {
   });
   const blocks = libraryBlocks(await readProgramLibrary(undefined, workoutId),
     new Map(exercises.map((e) => [e.id, e.accessory])));
-  const tpl = await prisma.workoutTemplate.upsert({
-    where: { id }, update: {},
-    create: {
-      id, userId, name: String(workout.title).slice(0, 120), description: String(workout.programs).slice(0, 2000),
-      archivedAt: new Date(), blocksJson: JSON.stringify(blocks), scheduleDays: '[]',
-    },
+  const tpl = await prisma.$transaction(async tx => {
+    for (let replacement = 0; ; replacement++) {
+      const slotId = replacement === 0 ? id : stableId(`${id}:${replacement}`);
+      const saved = await tx.workoutTemplate.findUnique({ where: { id: slotId } });
+      if (saved && (saved.userId !== userId || saved.deletedAt)) continue;
+      if (saved) return saved;
+      return tx.workoutTemplate.create({ data: {
+        id: slotId, userId, name: String(workout.title).slice(0, 120), description: String(workout.programs).slice(0, 2000),
+        archivedAt: new Date(), blocksJson: JSON.stringify(blocks), scheduleDays: '[]',
+      } });
+    }
   });
-  if (tpl.userId !== userId || tpl.deletedAt) throw new InvalidProgram('Workout unavailable.');
   return { ...tpl, blocks: JSON.parse(tpl.blocksJson), scheduleDays: JSON.parse(tpl.scheduleDays || '[]') };
 }

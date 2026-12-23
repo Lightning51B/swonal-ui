@@ -115,11 +115,16 @@ internal fun insertProgram(c: SQLiteConnection, plan: TrainingProgram, dirty: Bo
     }
     require(UUID.fromString(plan.id).toString() == plan.id && plan.createdAtMs > 0)
     var storedPrior = emptyList<List<Long>>()
+    var storedExclusions = emptyList<List<Long>>()
     val storedRevision = c.prepare("SELECT user_id, run_revision, run_json FROM training_programs WHERE id=?").useStmt { stmt ->
         stmt.bindText(1, plan.id)
         if (stmt.step()) {
             require(stmt.getText(0) == plan.userId) { "Program owner does not match." }
-            if (!stmt.isNull(2)) storedPrior = SwonalJson.decodeFromString<ProgramRun>(stmt.getText(2)).prior
+            if (!stmt.isNull(2)) {
+                val stored = SwonalJson.decodeFromString<ProgramRun>(stmt.getText(2))
+                storedPrior = stored.prior
+                storedExclusions = stored.priorExclusions
+            }
             stmt.getLong(1)
         } else null
     }
@@ -140,7 +145,7 @@ internal fun insertProgram(c: SQLiteConnection, plan: TrainingProgram, dirty: Bo
         if (!s.step()) {
             if (!dirty && plan.run != null) {
                 val prior = (storedPrior + plan.run.prior).distinct()
-                saveRun(c, plan, plan.run.copy(prior = prior), false)
+                saveRun(c, plan, plan.run.copy(prior = prior, priorExclusions = (storedExclusions + plan.run.priorExclusions).distinct()), false)
             }
             return
         }

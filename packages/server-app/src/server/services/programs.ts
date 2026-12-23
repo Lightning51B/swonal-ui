@@ -64,12 +64,22 @@ export async function applyProgramDeletions(tx: Prisma.TransactionClient, deleti
 }
 
 async function removeDeletedProgram(tx: Prisma.TransactionClient, { id, userId, deletedAtMs }: ProgramDeletion) {
-  const rows = await tx.trainingProgram.findMany({ where: { userId } });
+  const rows = await tx.trainingProgram.findMany({ where: { userId }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }] });
   // Preserve the other runs' effective windows, including separately started and tied runs.
   // Removing a later activation must never wake an earlier one or steal workout credit.
   const plans = rows.map(row => ({ id: row.id, createdAtMs: row.createdAt.getTime(), run: unpackRun(row) }));
   const effective = resolveRunWindows(plans);
-  const remaining = plans.map((plan, i) => ({ plan, effective: effective[i] })).filter(({ plan }) => plan.id !== id);
+  const deletedIndex = plans.findIndex(plan => plan.id === id);
+  const deleted = effective[deletedIndex];
+  const windows = [...deleted.windows, ...(deleted.status === 'active' ? [[deleted.since, 8640000000000000]] : [])];
+  const remaining = plans.flatMap((plan, i) => {
+    if (plan.id === id) return [];
+    const run = effective[i];
+    const exclusions = run.prior.flatMap(([start, end, closed]) =>
+      [...windows, ...deleted.prior.filter(([, , priority]) => priority < closed || (priority === closed && deletedIndex < i))]
+        .map(([a, b]) => [Math.max(start, a), Math.min(end, b), closed]).filter(([a, b]) => a < b));
+    return [{ plan, effective: { ...run, priorExclusions: retainPrior(run.priorExclusions, exclusions) } }];
+  });
   for (let i = 0; i < remaining.length; i++) {
     const withoutDeleted = resolveRunWindows(remaining.map(({ plan }) => plan));
     let changed = false;
@@ -148,6 +158,7 @@ export async function insertProgram(tx: Prisma.TransactionClient, record: Progra
   if (count !== ids.length) throw new InvalidProgram('Choose saved workouts belonging to this lifter.');
   if (existing) {
     run.prior = retainPrior(unpackRun(existing).prior, run.prior);
+    run.priorExclusions = retainPrior(unpackRun(existing).priorExclusions, run.priorExclusions);
     await saveRun(tx, id, run);
     return true;
   }
@@ -255,7 +266,8 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
     let first = Infinity;
     runs.forEach((run, i) => {
       for (const [start, end, closed] of run.prior) {
-        if (started >= start && started < end && closed < first) {
+        if (started >= start && started < end && closed < first &&
+          !run.priorExclusions.some(([a, b, revision]) => started >= a && started < b && revision === closed)) {
           first = closed;
           owner = i;
         }
@@ -396,7 +408,8 @@ async function transition(tx: Prisma.TransactionClient, userId: string, id: stri
       const end = run.revision + 1;
       if (!resume && current.status === 'active' && end > Math.max(run.since, at))
         prior.push([Math.max(run.since, at), end, revision]);
-      const closed: Run = { ...run, windows, prior, status: run.status === 'active' ? 'paused' : run.status, revision };
+      const closed: Run = { ...run, windows, prior, status: run.status === 'active' ? 'paused' : run.status, revision,
+        activationDependency: status === 'active' && plan.id !== id ? { id, revision } : null };
       if (plan.id === id) target = closed;
       else await saveRun(tx, plan.id, closed);
       for (const window of windows) reserved.push(window);
@@ -404,7 +417,7 @@ async function transition(tx: Prisma.TransactionClient, userId: string, id: stri
       for (const window of run.windows) reserved.push(window);
     }
   }
-  return status === 'active' ? openRun(target, boundary, revision, reserved) : { ...target, status, revision };
+  return status === 'active' ? openRun({ ...target, activationDependency: null }, boundary, revision, reserved) : { ...target, status, revision, activationDependency: null };
 }
 
 export async function changeProgram(input: unknown) {

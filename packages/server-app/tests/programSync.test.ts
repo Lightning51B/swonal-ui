@@ -366,8 +366,8 @@ it('durably acknowledges owner-scoped program deletions, preserves history and d
   expect(await prisma.trainingProgram.findUnique({ where: { id: newer.id } })).not.toBeNull();
   const cursor = (await pull()).serverTimeMs;
   const response = await push({ programDeletions: [deletion, beforeArrival], programs: [newer, unseen] });
-  expect(response.acceptedCounts).toMatchObject({ programDeletions: 2, programs: 2 });
-  expect(response.rejectedPrograms).toEqual([]);
+  expect(response.acceptedCounts.programDeletions).toBe(2);
+  expect(response.rejectedPrograms).toEqual([newer.id, unseen.id]);
   expect(await prisma.trainingProgram.count({ where: { id: { in: [newer.id, unseen.id] } } })).toBe(0);
   const after = await listPrograms(user.id);
   expect(after.map(p => p.id)).toEqual([older.id]);
@@ -383,7 +383,44 @@ it('durably acknowledges owner-scoped program deletions, preserves history and d
   expect(poke).not.toHaveBeenCalled();
   expect((await prisma.programDeletion.findUniqueOrThrow({ where: { id_userId: { id: newer.id, userId: user.id } } })).receivedAt).toEqual(mark.receivedAt);
   const staleCursor = (await pull()).serverTimeMs;
-  expect((await push({ programs: [{ ...newer, run: { ...newer.run, revision: Date.now() + 1000 } }] })).acceptedCounts.programs).toBe(1);
+  expect((await push({ programs: [{ ...newer, run: { ...newer.run, revision: Date.now() + 1000 } }] })).rejectedPrograms).toEqual([newer.id]);
   expect((await pull(staleCursor)).programDeletions).toContainEqual(deletion);
   expect(await prisma.trainingProgram.findUnique({ where: { id: newer.id } })).toBeNull();
+});
+
+
+it('keeps the previous run active when a discarded activation and its dependent closure arrive separately', async () => {
+  const user = await prisma.user.create({ data: { name: 'Uninstalled switch' } });
+  const routine = await prisma.workoutTemplate.create({ data: { userId: user.id, name: 'Slot', blocksJson: '[]' } });
+  const make = (since: number) => { const id = randomUUID(); return { id, userId: user.id, name: 'Plan', weeks: [[routine.id]], createdAtMs: since, run: { root: id, since, revision: since } }; };
+  const previous = make(100);
+  const replacement = make(200);
+  await push({ programs: [previous], programDeletions: [{ id: replacement.id, userId: user.id, deletedAtMs: 300 }] });
+  expect((await push({ programs: [replacement] })).rejectedPrograms).toEqual([replacement.id]);
+  const closure = { ...previous, run: { ...previous.run, revision: 200, status: 'paused', windows: [[100, 200]], activationDependency: { id: replacement.id, revision: 200 } } };
+  expect((await push({ programs: [closure] })).rejectedPrograms).toEqual([previous.id]);
+  expect((await listPrograms(user.id))[0].run.status).toBe('active');
+  const valid = make(400);
+  await push({ programs: [valid] });
+  expect((await push({ programs: [{ ...closure, run: { ...closure.run, revision: 400, activationDependency: { id: valid.id, revision: 400 } } }] })).rejectedPrograms).toEqual([]);
+  expect((await listPrograms(user.id)).find(p => p.id === previous.id)?.run.status).toBe('paused');
+});
+
+it('preserves legacy session ownership from a deleted active run across later history and stale run edits', async () => {
+  const user = await prisma.user.create({ data: { name: 'Legacy owner' } });
+  const routine = await prisma.workoutTemplate.create({ data: { userId: user.id, name: 'Slot', blocksJson: '[]' } });
+  const exercise = await prisma.exercise.findFirstOrThrow({ where: { deletedAt: null } });
+  const a = randomUUID(), b = randomUUID();
+  const plan = { userId: user.id, name: 'Plan', weeks: [[routine.id, routine.id]], createdAtMs: 100 };
+  const survivor = { ...plan, id: b, run: { root: b, since: 100, revision: 301, status: 'paused', windows: [[100, 200]], prior: [[200,301,301]] } };
+  await push({ programs: [{ ...plan, id: a, run: { root: a, since: 220, revision: 220 } }, survivor] });
+  const finish = async (at: number) => prisma.workoutSession.create({data:{ userId: user.id,templateId:routine.id,startedAt:new Date(at),completedAt:new Date(at+1),setLogs:{create:{exerciseId:exercise.id,setNumber:1,weightLb:10,repsCompleted:5,volumeLb:50}} }});
+  await finish(210);
+  await finish(250);
+  expect((await listPrograms(user.id)).find(p=>p.id===b)?.completed).toBe(1);
+  await push({programDeletions:[{id:a,userId:user.id,deletedAtMs:400}]});
+  await finish(260);
+  expect((await listPrograms(user.id)).find(p=>p.id===b)?.completed).toBe(1);
+  await push({programs:[{...survivor,run:{...survivor.run,revision:500,favorite:true}}]});
+  expect((await listPrograms(user.id)).find(p=>p.id===b)?.completed).toBe(1);
 });
