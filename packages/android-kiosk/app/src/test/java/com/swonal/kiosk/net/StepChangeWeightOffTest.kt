@@ -5775,6 +5775,53 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `SAFETY a step load owed on a Smart Bar move is sent and held for per cable, never as the bar total or half`() =
+        withRepo {
+            startRepo()
+            repo.heldWeightLandMsForTest = 60_000L // the test's own pauses never start a resend
+            startRoutine()
+            // On to the squat, a Smart Bar move: its 30 per cable goes out as it is (the dial shows 60 total).
+            repo.stepRoutine(1)
+            assertOnStep(1, "Front Squat")
+            assertTrue(repo.uiStateFlow.value.activeBarMove)
+            whileDaemonStreams(weightOn = false, accessory = "BAR", targetLb = 30.0) {
+                withTimeout(5_000) { while (commands("set_weight").isEmpty()) delay(20) }
+            }
+            assertEquals(listOf("set_weight:30.0!"), motorLog().filter { it.startsWith("set_weight") })
+            assertEquals(30.0, repo.telemetryFlow.value.targetWeightLb)
+            withEmbeddedServer { port ->
+                val (ws, received) = companion(port)
+                // Reps counted on the bar set shown.
+                listOf(0, 1, 2, 3).forEach {
+                    repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = true, accessory = "BAR", repCount = it))
+                }
+                whileDaemonStreams(weightOn = false, accessory = "BAR", targetLb = 30.0) { delay(300) }
+                assertEquals(3, repo.setRepCountFlow.value)
+                clearCommands()
+                // The Companion's next bar step: 45 per cable (90 on the bar), owed until the set shown is logged, and
+                // the button held meanwhile (#376).
+                ws.send(stepLoad("s1", "BAR", 45.0))
+                received.awaitStepLoad("s1", "owed")
+                awaitButtonHolds(true)
+                // The set's reps reset, as a log does: the owed weight goes out at the next weight-off frame, per cable.
+                SwonalRepository::class.java.getDeclaredMethod("resetSetReps").apply { isAccessible = true }.invoke(repo)
+                whileDaemonStreams(weightOn = false, accessory = "BAR", targetLb = 30.0) {
+                    withTimeout(5_000) { while (commands("set_weight").isEmpty()) delay(20) }
+                }
+                assertEquals(listOf("set_weight:45.0!"), motorLog().filter { it.startsWith("set_weight") })
+                // Frames at the bar total (90) or at half the weight (22.5) are not the owed weight on the motor: held.
+                whileDaemonStreams(weightOn = false, accessory = "BAR", targetLb = 90.0) { delay(300) }
+                whileDaemonStreams(weightOn = false, accessory = "BAR", targetLb = 22.5) { delay(300) }
+                awaitKioskSocketFlushed()
+                assertEquals(listOf<Boolean?>(true), buttonHolds(), "released at a load other than the 45 per cable owed")
+                // At 45 per cable it is on the motor: released, and nothing else went out.
+                whileDaemonStreams(weightOn = false, accessory = "BAR", targetLb = 45.0) { awaitButtonHolds(true, false) }
+                assertEquals(listOf("set_weight:45.0!"), motorLog().filter { it.startsWith("set_weight") })
+                ws.close(1000, null)
+            }
+        }
+
+    @Test
     fun `a newer step load carries on a hold whose step weight the motor isn't known to have yet`() = withRepo {
         startRepo()
         repo.heldWeightLandMsForTest = 60_000L // the test's own pauses never end the hold it checks
@@ -9693,6 +9740,38 @@ class StepChangeWeightOffTest {
             withTimeoutOrNull(5_000) { while (weightsSent().size < 2) delay(20) }
             assertEquals(listOf("120.0/chains/25", "60.0/standard/0"), weightsSent(), "${motorLog()}")
             assertTrue(commands("set_weight").all { it.requiresDisengaged() }, "${motorLog()}")
+        }
+
+    @Test
+    fun `a failed next-step lookup before an off-Tonal step holds the logged Tonal step, and Next loads the lowest weight`() =
+        withRepo(seed = workInSeed()) {
+            // As above, with the row done off the Tonal: the bench's load stays with the bench, never under the row
+            val row = repo.uiStateFlow.value.exercises.first { it.name == "Seated Row" }.id
+            repo.localEngine.updateExercise(row, place = "off-tonal")
+            repo.refreshAppState()
+            workInBenchLifted(benchMode = "chains", benchPct = 25)
+            repo.localEngine.partnerNextStepWeightForTest = {
+                repo.localEngine.partnerNextStepWeightForTest = null
+                error("step weight unavailable")
+            }
+            val logFinished = CountDownLatch(1)
+            repo.beforeLogSetFinishForTest = { logFinished.countDown() }
+            repo.logCompletedSet(8)
+            assertTrue(logFinished.await(15, TimeUnit.SECONDS), "the log finished")
+            val held = setLoggedPartnerNextStepUnknown("Bea")
+            withTimeout(5_000) { while (held !in messages) delay(20) }
+            assertOnStep(0, "Bench Press")
+            delay(300) // room for a late send
+            assertEquals(listOf("120.0/chains/25"), weightsSent(), "${motorLog()}")
+            fun holds() = commands("off_tonal_step").map { it["held"]?.jsonPrimitive?.booleanOrNull }
+            assertTrue(true !in holds(), "no off-Tonal hold while the bench shows: ${holds()}")
+            // Next shows the row: only the lowest weight, and handle presses held
+            repo.stepRoutine(1)
+            withTimeout(5_000) { while (repo.uiStateFlow.value.currentStepIdx != 1) delay(20) }
+            assertOnStep(1, "Seated Row")
+            withTimeoutOrNull(5_000) { while (weightsSent().size < 2) delay(20) }
+            assertEquals(listOf("120.0/chains/25", "5.0/standard/0"), weightsSent(), "${motorLog()}")
+            withTimeout(5_000) { while (holds().lastOrNull() != true) delay(20) }
         }
 
     @Test

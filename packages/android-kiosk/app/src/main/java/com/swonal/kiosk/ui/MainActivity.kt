@@ -51,6 +51,9 @@ import com.swonal.kiosk.audio.VolumeKeyAdoption
 import com.swonal.kiosk.databinding.ActivityKioskBinding
 import com.swonal.kiosk.model.AccessoryCatalog
 import com.swonal.kiosk.model.ArmAlignmentHelper
+import com.swonal.kiosk.model.BarTotalNotice
+import com.swonal.kiosk.model.BarWeight
+import com.swonal.kiosk.db.history.BarHistoryQueries
 import com.swonal.kiosk.model.ArmPositionSets
 import com.swonal.kiosk.model.AssistedRepTracker
 import com.swonal.kiosk.model.AutoCompleteSetTimer
@@ -58,6 +61,7 @@ import com.swonal.kiosk.model.ArmAlignmentStatus
 import com.swonal.kiosk.model.ArmPositions
 import com.swonal.kiosk.model.ArmSetupDiagram
 import com.swonal.kiosk.model.ArmSetupDiagramState
+import com.swonal.kiosk.model.OffTonal
 import com.swonal.kiosk.model.CoachSuggestedAction
 import com.swonal.kiosk.model.ColorMath
 import com.swonal.kiosk.model.ModeCombos
@@ -130,6 +134,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var app: SwonalApp
 
     private var currentPalette: SwonalPalette = SwonalThemeTokens.resolve("dark", "#00F0FF")
+
+    /** The one-time Smart Bar note over the exercise heading ([BarTotalNotice]); made in [observeStateFlows]. */
+    private var barTotalNoticeCard: BarTotalNoticeCard? = null
     private var prCelebration: PrCelebrationOverlay? = null
     /** Hides [prCelebration] and stops its sound when the lifter starts lifting. */
     private val celebrationGuard = CelebrationGuard()
@@ -1050,7 +1057,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnStartQueued.setOnClickListener { repo.startQueuedWorkout() }
         binding.btnAckSafety.setOnClickListener {
             val frame = repo.telemetryFlow.value
-            val inFault = frame.motorState == "FAULT" || frame.linkLost
+            // Not a refused handle press's FAULT the daemon is still confirming (TelemetryFrame.faultShown).
+            val inFault = frame.faultShown || frame.linkLost
             if (inFault) {
                 repo.clearMotorFault()
             } else {
@@ -1596,6 +1604,43 @@ class MainActivity : AppCompatActivity() {
                     app.deviceVolume.state.collect { renderDeviceVolume(it) }
                 }
 
+                // 0b. One-time Smart Bar note: once per lifter with bar sets from before, on a bar move. Read on IO;
+                // a newer lifter, move or lock state cancels an older read. Never modal (BarTotalNoticeCard).
+                launch {
+                    val notice = BarTotalNotice(
+                        isSeen = { app.prefs.isBarTotalNoticeSeen(it) },
+                        markSeen = { app.prefs.setBarTotalNoticeSeen(it) },
+                        loggedExerciseIds = { BarHistoryQueries.loggedExerciseIds(repo.localDb, it) }
+                    )
+                    val card = barTotalNoticeCard ?: BarTotalNoticeCard(
+                        binding.rootContainer, binding.exerciseHeaderCard, binding.mediaStageOverlay
+                    ).also { barTotalNoticeCard = it }
+                    repo.uiStateFlow
+                        .map { ui -> BarNoticeKey(ui.activeUser?.id, ui.activeExercise?.id, ui.activeBarMove, ui.authRequired, ui.activeUnit) }
+                        .distinctUntilChanged()
+                        .collectLatest { key ->
+                            // Another lifter, a move that isn't a bar move, or the lock: the note goes (not "seen").
+                            if ((card.lifter != null && card.lifter != key.userId) || !key.bar || key.locked) card.hide()
+                            if (!key.bar || key.locked || key.userId == null) return@collectLatest
+                            // Already up for this lifter: keep it, in the unit now set (a kg/lb switch).
+                            if (card.lifter == key.userId) {
+                                card.updateText(BarTotalNotice.text(key.unit))
+                                return@collectLatest
+                            }
+                            val ui = repo.uiStateFlow.value
+                            val who = try {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    notice.lifterToNotify(key.userId, ui.activeExercise, ui.exercises, key.locked)
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null // A failed read shows nothing; it never gets in the way of lifting.
+                            } ?: return@collectLatest
+                            card.show(who, BarTotalNotice.text(key.unit), currentPalette) { notice.dismiss(who) }
+                        }
+                }
+
                 // 0b. Native ExoPlayer Media Stage state
                 launch {
                     app.mediaStageController.stateFlow.collect { snap ->
@@ -1750,7 +1795,8 @@ class MainActivity : AppCompatActivity() {
                             frame.modifierPct,
                             frame.targetWeightLb,
                             ui.activeUnit,
-                            ui.experimentalModesEnabled
+                            ui.experimentalModesEnabled,
+                            ui.activeBarMove
                         )
                         if (lastObservedAuthRequired && !ui.authRequired) {
                             if (!app.prefs.hasAcceptedSafetyDisclaimer) {
@@ -1794,7 +1840,7 @@ class MainActivity : AppCompatActivity() {
                                     repo.closeRepPrompt(effect.promptId)
                                 } else {
                                     showDialogOnce("rep_count") {
-                                        RepCountDialog.newInstance(effect.suggestedReps, effect.promptId)
+                                        RepCountDialog.newInstance(effect.suggestedReps, effect.promptId, effect.offTonal)
                                     }
                                 }
                             }
@@ -1914,7 +1960,8 @@ class MainActivity : AppCompatActivity() {
     /** The hardware status pill and its pulsing dot; redraws only when what it shows changed. */
     private fun renderSafetyAndFaultBanner(ui: KioskUiState, frame: TelemetryFrame) {
         val safety = ui.safetyEvent
-        val inFault = frame.motorState == "FAULT"
+        // A refused handle press's provisional FAULT isn't shown: its own safety_event follows (TelemetryFrame.faultShown).
+        val inFault = frame.faultShown
         val linkLost = frame.linkLost
         when {
             linkLost -> {
@@ -2060,7 +2107,7 @@ class MainActivity : AppCompatActivity() {
         renderRepAdjust(frame.weightEnabled)
         val faultBannerMode = when {
             frame.linkLost -> 2
-            frame.motorState == "FAULT" -> 1
+            frame.faultShown -> 1
             else -> 0
         }
         if (faultBannerMode != lastMotorFaultBannerMode) {
@@ -2069,21 +2116,27 @@ class MainActivity : AppCompatActivity() {
         }
         renderStartPointNotice(frame)
         val unit = ui.activeUnit
+        val bar = ui.activeBarMove
         binding.loadDialView.updateTelemetry(
             enabled = frame.weightEnabled,
             targetLb = frame.targetWeightLb,
             appliedLb = frame.appliedResistanceLb,
             unit = unit,
-            maxLb = ui.weightLimits.maxLb
+            // The arc's top: on a bar move the bar's per-cable top (100 lb, 200 shown), as its range label says.
+            maxLb = BarWeight.perArmLimits(ui.weightLimits, bar).maxLb,
+            barTotal = bar
         )
         binding.leftCableBar.updateCable(frame.leftCable, unit)
         binding.rightCableBar.updateCable(frame.rightCable, unit)
 
         val pr1Rm = ui.activeExercisePr?.oneRepMaxEst
         val centerInfo = when {
+            // Off the Tonal the dial itself says so ([LoadDialView.setOffTonalTarget]); a % of 1RM of the motor's
+            // lowest weight would mean nothing there, so the line under it is the dial's range.
+            OffTonal.isOffTonal(ui.activeExercise) -> ui.weightLimits.rangeLabel(unit)
             pr1Rm != null && pr1Rm > 0 -> "${((frame.targetWeightLb / pr1Rm) * 100.0).roundToInt()}% 1RM"
             frame.modifierPct > 0 -> ModeWording.dialBadge(frame.profileMode, frame.modifierPct)
-            else -> ui.weightLimits.rangeLabel(unit)
+            else -> if (bar) ui.weightLimits.barTotalDialLabel(unit) else ui.weightLimits.rangeLabel(unit)
         }
         if (centerInfo != lastWeightCenterInfo) {
             lastWeightCenterInfo = centerInfo
@@ -2113,7 +2166,8 @@ class MainActivity : AppCompatActivity() {
             frame.modifierPct,
             frame.targetWeightLb,
             unit,
-            ui.experimentalModesEnabled
+            ui.experimentalModesEnabled,
+            bar
         )
         renderAutoCompleteCountdown(ui)
         renderOverloadPillVisibility(ui, frame)
@@ -2439,9 +2493,12 @@ class MainActivity : AppCompatActivity() {
         // 11. PR 1RM, PR Celebration & Progressive Overload Badges
         val pr = ui.activeExercisePr
         if (pr != null && pr.oneRepMaxEst > 0) {
-            val est = Units.formatCompactWeight(pr.oneRepMaxEst, ui.activeUnit)
-            val maxW = Units.formatCompactWeight(pr.maxWeightLb, ui.activeUnit)
-            binding.tvPrBadge.text = "PR 1RM: $est ${ui.activeUnit} (Max $maxW ${ui.activeUnit})"
+            // Records are per arm; a bar move shows them as bar totals, like its dial.
+            val bar = ui.activeBarMove
+            val est = BarWeight.compact(pr.oneRepMaxEst, ui.activeUnit, bar)
+            val maxW = BarWeight.compact(pr.maxWeightLb, ui.activeUnit, bar)
+            val u = BarWeight.unitLabel(ui.activeUnit, bar)
+            binding.tvPrBadge.text = "PR 1RM: $est $u (Max $maxW $u)"
             binding.tvPrBadge.setTextColor(p.accentInk)
             binding.ivPrTrophy.setColorFilter(p.accentInk)
         } else {
@@ -2459,8 +2516,9 @@ class MainActivity : AppCompatActivity() {
 
         val overload = ui.overloadSuggestion
         if (overload != null && overload.ready) {
-            val bump = Units.formatCompactWeight(overload.recommendedBumpLb, ui.activeUnit)
-            binding.tvOverloadReady.text = "+$bump ${ui.activeUnit} Ready"
+            val bar = ui.activeBarMove
+            val bump = BarWeight.compact(overload.recommendedBumpLb, ui.activeUnit, bar)
+            binding.tvOverloadReady.text = "+$bump ${BarWeight.unitLabel(ui.activeUnit, bar)} Ready"
         }
         // Its visibility follows the dial: renderTelemetryHotPath (also re-run below)
 
@@ -2527,7 +2585,18 @@ class MainActivity : AppCompatActivity() {
         // 13. Music Dock
         renderMusicDock(ui)
 
-        // 14. Re-sync telemetry & VBT-coupled highlights (cheap due to diff caches)
+        // 14. Off the Tonal: the dial shows the move's target and an OFF THE TONAL badge while the weight is off
+        // (diffed in the view). Its attachment comes from the card's own resolver, so a lifter's pick (HANDLES on a
+        // Bodyweight move) changes both the same way. Then re-sync telemetry & VBT-coupled highlights (cheap due to diff caches)
+        binding.loadDialView.setOffTonalTarget(
+            OffTonal.dialTarget(
+                ui.activeExercise,
+                ui.currentStep,
+                ui.activeExercise?.let { app.repository.shownAttachmentFor(it, ui) },
+                ui.activeUnit,
+                ui.activeAutoAdjustSetting
+            )
+        )
         renderTelemetryHotPath(telemetry, ui)
         renderVbtHotPath(app.repository.vbtFlow.value, ui)
     }
@@ -2741,7 +2810,8 @@ class MainActivity : AppCompatActivity() {
         // No exercise (e.g. a routine step whose exercise is missing): the diagram drops the previous
         // movement's target and shows the live arms in neutral colours.
         // Judge the attachment against the routine item's / lifter's pick, not just the catalog default.
-        val ex = ui.activeExercise?.let { it.copy(accessory = ui.accessoryFor(it, ui.currentStep)) }
+        // A move done off the Tonal has no arm target: treated as none (no badge colour, no chime).
+        val ex = ui.activeExercise?.takeUnless { OffTonal.isOffTonal(it) }?.let { it.copy(accessory = ui.accessoryFor(it, ui.currentStep)) }
         val alignment = ex?.let { ArmAlignmentHelper.evaluate(frame, it) }
         val arms = frame.armPositions
 
@@ -2854,11 +2924,12 @@ class MainActivity : AppCompatActivity() {
         modifierPct: Int,
         targetWeightLb: Double,
         unit: String,
-        experimentalEnabled: Boolean
+        experimentalEnabled: Boolean,
+        barTotal: Boolean
     ) {
         val norm = activeMode.lowercase(Locale.US)
         val effPct = Units.effectiveModifierPct(norm, modifierPct)
-        val key = "$norm|$effPct|$targetWeightLb|$unit|$experimentalEnabled"
+        val key = "$norm|$effPct|$targetWeightLb|$unit|$experimentalEnabled|$barTotal"
         if (key == lastModeKey) return
         lastModeKey = key
 
@@ -2915,9 +2986,10 @@ class MainActivity : AppCompatActivity() {
         if (showModifierRow) {
             // The load the modifier % adds (or, for Eccentric Reduction, takes off the lowering phase).
             val modifierLb = Units.calculateDynamicAddedWeightLb(targetWeightLb, norm, effPct)
-            val modifierDisp = Units.formatCompactWeight(modifierLb, unit)
+            // On a bar move the added load is shown on the bar too: twice the per-arm amount, "LB TOTAL".
+            val modifierDisp = BarWeight.compact(modifierLb, unit, barTotal)
             binding.tvModifierModeLabel.text = ModeWording.modifierLabel(norm)
-            binding.tvModifierValue.text = ModeWording.modifierValue(norm, effPct, modifierDisp, unit)
+            binding.tvModifierValue.text = ModeWording.modifierValue(norm, effPct, modifierDisp, BarWeight.unitLabel(unit, barTotal))
         }
         binding.tvModeDescription.text = ModeWording.description(norm, effPct)
     }
@@ -3989,3 +4061,12 @@ class MainActivity : AppCompatActivity() {
         const val AUTO_COMPLETE_REFRESH_MS = 100L
     }
 }
+
+/** What the one-time Smart Bar note depends on (MainActivity's 0b collector). */
+private data class BarNoticeKey(
+    val userId: String?,
+    val exerciseId: String?,
+    val bar: Boolean,
+    val locked: Boolean,
+    val unit: String
+)
