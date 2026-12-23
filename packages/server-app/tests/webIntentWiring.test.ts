@@ -228,8 +228,8 @@ describe('a workout start or finish changes this client only once the server sai
     expect(read, 'the queued workout is read before the start awaits anything').toBeGreaterThanOrEqual(0);
     expect(read).toBeLessThan(body.indexOf('await '));
     const clear = body.indexOf("{ type: 'clear_queued_workout', queuedAt: queuedWhenTapped.queuedAt }");
-    expect(clear).toBeGreaterThan(body.indexOf('if (queuedWhenTapped) {'));
-    expect(body.indexOf('if (queuedWhenTapped) {')).toBeGreaterThan(body.indexOf('if (!resp.ok) {'));
+    expect(clear).toBeGreaterThan(body.indexOf('if (queuedWhenTapped && !replaceQueueOnHub) {'));
+    expect(body.indexOf('if (queuedWhenTapped && !replaceQueueOnHub) {')).toBeGreaterThan(body.indexOf('if (!resp.ok) {'));
     // No clear that would dismiss whatever is queued by the time it arrives.
     expect(body).not.toContain("sendWs({ type: 'clear_queued_workout' });");
   });

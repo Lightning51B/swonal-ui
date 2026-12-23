@@ -19,12 +19,20 @@ describe("the Companion's Start of a workout", () => {
     expect(hook).toContain("export type WorkoutStartOutcome = 'started' | 'failed' | 'superseded';");
   });
 
+  it('leaves replacement to the Home Server queue request for both picker and program starts', () => {
+    const view = src('components/CompanionView.tsx');
+    expect(view.split('startWorkoutTemplate(tpl, isSyncHub)').length - 1).toBe(2);
+    const hook = src('hooks/useSwonalState.ts');
+    expect(hook).toContain('replaceQueueOnHub = false');
+    expect(hook).toContain('if (queuedWhenTapped && !replaceQueueOnHub) {');
+  });
+
   it('queues the workout to the kiosk only after the start was answered', () => {
     const view = src('components/CompanionView.tsx');
-    const at = view.indexOf('startWorkoutTemplate(tpl)');
+    const at = view.indexOf('startWorkoutTemplate(tpl, isSyncHub)');
     expect(at).toBeGreaterThanOrEqual(0);
     const handler = view.slice(view.lastIndexOf('onClick={', at), view.indexOf('</button>', at));
-    expect(handler).toContain('void startWorkoutTemplate(tpl).then(result => {');
+    expect(handler).toContain('void startWorkoutTemplate(tpl, isSyncHub).then(result => {');
     expect(handler).toContain("if (current() && shouldQueueAfterStart(result, requiresProgramTargets(tpl.blocks)))");
     // Nowhere else in that handler.
     expect(handler.split('queueTemplateToTonal(').length - 1).toBe(1);

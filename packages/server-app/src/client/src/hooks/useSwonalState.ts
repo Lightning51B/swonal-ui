@@ -2292,7 +2292,10 @@ export function useSwonalState() {
   );
 
   const startWorkoutTemplate = useCallback(
-    async (template: Pick<WorkoutTemplate, 'id' | 'name' | 'blocks'> & { userId?: string }): Promise<WorkoutStartOutcome> => {
+    async (
+      template: Pick<WorkoutTemplate, 'id' | 'name' | 'blocks'> & { userId?: string },
+      replaceQueueOnHub = false
+    ): Promise<WorkoutStartOutcome> => {
       if (requiresProgramTargets(template.blocks) && !programsAvailable) {
         showMotorNotice('Connect to a trainer or server with program support to start this workout.');
         return 'failed';
@@ -2393,7 +2396,9 @@ export function useSwonalState() {
       // Sets logged on the new routine read the seq when they start, so they still advance.
       workoutStartSeqRef.current += 1;
 
-      if (queuedWhenTapped) {
+      // The Home Server replaces the queue when it accepts the Companion's separate
+      // queue request. Clearing it here loses the old workout if that request fails.
+      if (queuedWhenTapped && !replaceQueueOnHub) {
         sendWs(
           queuedWhenTapped.queuedAt
             ? { type: 'clear_queued_workout', queuedAt: queuedWhenTapped.queuedAt }

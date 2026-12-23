@@ -2610,7 +2610,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                               return;
                             }
                             const current = beginSelection(tpl.userId, true);
-                            void startWorkoutTemplate(tpl).then(result => {
+                            void startWorkoutTemplate(tpl, isSyncHub).then(result => {
                               if (current() && shouldQueueAfterStart(result, requiresProgramTargets(tpl.blocks))) {
                                 return queueTemplateToTonal(tpl.id, tpl.name, tpl.userId);
                               }
@@ -2677,7 +2677,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
             {activeUser && swonal.programsAvailable && <TrainingPrograms beginSelection={beginSelection} sessions={swonal.sessions} companion={!isSyncHub && telemetry.weight_enabled ? 'locked' : 'available'} server={isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
               busy={swonal.busy !== null} onStart={tpl => {
                 const current = beginSelection();
-                void startWorkoutTemplate(tpl).then(result => {
+                void startWorkoutTemplate(tpl, isSyncHub).then(result => {
                   if (result !== 'started' || !current()) return;
                   if (!isSyncHub) selectTab('remote');
                   return queueTemplateToTonal(tpl.id, tpl.name);
