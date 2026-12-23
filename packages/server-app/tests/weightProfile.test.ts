@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createSwonalServer, SwonalServerHandle } from '../src/server/index';
@@ -91,12 +92,10 @@ describe('set_weight profile from the companion', () => {
 
   it('relays an older daemon command-less combined-profile refusal so the Companion shows it', async () => {
     const daemonWss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-    await new Promise<void>(resolve => daemonWss.once('listening', resolve));
+    await once(daemonWss, 'listening');
     const daemonPort = (daemonWss.address() as { port: number }).port;
-    const daemonSockets = new Set<WebSocket>();
-    const connected = new Promise<WebSocket>(resolve => daemonWss.once('connection', resolve));
+    const connected = once(daemonWss, 'connection');
     daemonWss.on('connection', (sock) => {
-      daemonSockets.add(sock);
       sock.on('message', (raw) => {
         const cmd = JSON.parse(raw.toString()) as Record<string, unknown>;
         if (cmd.type === 'set_weight' && cmd.profile === 'chains+burnout') {
@@ -113,47 +112,37 @@ describe('set_weight profile from the companion', () => {
     });
     const client = new WebSocket(`ws://127.0.0.1:${wiredSrv.port}/ws`);
     try {
-      const ready = new Promise<void>(resolve => {
-        client.on('message', raw => {
-          const msg = JSON.parse(raw.toString());
-          if (msg.type === 'telemetry' && msg.source === 'daemon') resolve();
+      // The initial snapshot does not prove the daemon is ready. Publish a live
+      // frame only once the browser is listening, regardless of connection order.
+      const [[daemon]] = await Promise.all([connected, once(client, 'open')]);
+      const err = await new Promise<Record<string, unknown>>((resolve, reject) => {
+        let sent = false;
+        const timer = setTimeout(() => reject(new Error(sent ? 'No daemon refusal' : 'No live telemetry')), 4000);
+        client.on('message', (raw) => {
+          const msg = JSON.parse(raw.toString()) as Record<string, unknown>;
+          if (!sent && msg.type === 'telemetry' && msg.source === 'daemon' && msg.snapshot !== true) {
+            sent = true;
+            client.send(JSON.stringify({
+              type: 'set_weight', weight_lb: 50, profile: 'chains+burnout',
+              modifier_pct: 40, require_disengaged: true,
+            }));
+          }
+          if (sent && msg.type === 'error') {
+            clearTimeout(timer);
+            resolve(msg);
+          }
         });
+        daemon.send(JSON.stringify({
+          type: 'telemetry', weight_enabled: false, target_weight_lb: 45,
+          applied_resistance_lb: 0, profile_mode: 'standard', modifier_pct: 0,
+          rep_count: 0, accessory: 'HANDLES', link_lost: false,
+        }));
       });
-      const errorReply = new Promise<Record<string, unknown>>(resolve => {
-        client.on('message', raw => {
-          const msg = JSON.parse(raw.toString());
-          if (msg.type === 'error') resolve(msg);
-        });
-      });
-      await new Promise<void>(resolve => client.on('open', () => resolve()));
-      // Send a live frame after the browser has subscribed. A frame sent at the daemon's
-      // initial connection may already be cached and replayed only as a snapshot.
-      (await connected).send(JSON.stringify({
-        type: 'telemetry', weight_enabled: false, target_weight_lb: 45,
-        applied_resistance_lb: 0, profile_mode: 'standard', modifier_pct: 0,
-        rep_count: 0, accessory: 'HANDLES', link_lost: false,
-      }));
-      await ready;
-      client.send(
-        JSON.stringify({
-          type: 'set_weight',
-          weight_lb: 50,
-          profile: 'chains+burnout',
-          modifier_pct: 40,
-          require_disengaged: true,
-        })
-      );
-      const err = await Promise.race([
-        errorReply,
-        new Promise<never>((_, reject) => {
-          setTimeout(() => reject(new Error('Timed out waiting for daemon refusal')), 2500).unref();
-        }),
-      ]);
       expect(refusalNotice(err, true)).toBe('Unsupported resistance profile: chains+burnout');
     } finally {
       client.close();
       await wiredSrv.close();
-      for (const s of daemonSockets) s.close();
+      for (const s of daemonWss.clients) s.close();
       await new Promise<void>((resolve) => daemonWss.close(() => resolve()));
     }
   });
