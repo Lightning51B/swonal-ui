@@ -10939,6 +10939,8 @@ class SwonalRepository(
                 val settings = freeLiftSettingsLocked(now.activeUser?.id, exercise, suggested)
                 sendAttachmentAndWeight(now.accessoryFor(exercise)) { sendFreeLiftLoad(settings) }
             },
+            // Only a committed native selection supersedes the pending Companion classification.
+            onApplied = { reducedProgramSet = null },
             afterChange = {
                 resetReps()
                 ui.activeUser?.id?.let { uid ->
@@ -11002,6 +11004,7 @@ class SwonalRepository(
         stillCurrent: (KioskUiState) -> Boolean = { true },
         change: (KioskUiState) -> KioskUiState,
         send: () -> MotorSend,
+        onApplied: () -> Unit = {},
         afterChange: () -> Unit
     ) {
         val request = exerciseChangeSeq.incrementAndGet()
@@ -11010,14 +11013,14 @@ class SwonalRepository(
             sendResult = send()
             sendResult == MotorSend.SENT
         }
-        if (applyExerciseChange(request, stillCurrent, sendAndNote, change)) {
+        if (applyExerciseChange(request, stillCurrent, sendAndNote, change, onApplied = onApplied)) {
             afterChange()
             return
         }
         scope.launch {
             disableWeightForChange()
             sendResult = MotorSend.SENT
-            if (applyExerciseChange(request, stillCurrent, sendAndNote, change)) {
+            if (applyExerciseChange(request, stillCurrent, sendAndNote, change, onApplied = onApplied)) {
                 afterChange()
             } else if (exerciseChangeSeq.get() == request && stillCurrent(_uiStateFlow.value) &&
                 !_uiStateFlow.value.authRequired

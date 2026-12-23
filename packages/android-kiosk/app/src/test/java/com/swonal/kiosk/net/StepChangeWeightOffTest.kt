@@ -6712,8 +6712,8 @@ class StepChangeWeightOffTest {
             assertEquals(80.0, repo.localEngine.getExercisePref(user, exercise, ExercisePref.SCOPE_FREE_LIFT)?.weightLb)
             ws.close(1000, null)
         }
-        repo.localEngine.createSession(user, null)
-        repo.refreshAppState()
+        showFreeLift("Bench Press")
+        assertEquals(session.id, repo.localEngine.getSessionState().activeSessionId)
         lift(55.0)
         repo.awaitRememberedSavesForTest()
         assertEquals(55.0, repo.localEngine.getExercisePref(user, exercise, ExercisePref.SCOPE_FREE_LIFT)?.weightLb)
