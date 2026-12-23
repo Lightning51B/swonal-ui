@@ -92,19 +92,93 @@ previous=$(cat "$recovery/previous-image")
 docker image inspect "$previous" >/dev/null
 volume=$(cat "$recovery/data-volume")
 docker volume inspect "$volume" >/dev/null
+# Stop before allocating another volume if recovery was interrupted.
+if docker container inspect swonal-recovery >/dev/null 2>&1 || [ -e "$recovery/recovery-volume" ]; then
+    echo "Recovery already attempted; follow the resume instructions below." >&2
+    exit 1
+fi
 docker compose -f docker-compose.server.yml stop server-app
 snapshot=$(mktemp "$recovery/after.XXXXXXXX")
 docker run --rm --network none --mount "type=volume,src=$volume,dst=/data,readonly" alpine:3.24.2 tar -C /data -cf - . > "$snapshot"
 tar -tf "$snapshot" | grep -Fx './swonal.db'
 rollback=$(docker volume create)
+echo "$rollback" > "$recovery/recovery-volume"
 echo "Recovery volume: $rollback"
 docker run --rm -i --network none -v "$rollback:/data" alpine:3.24.2 tar -C /data -xpf - < "$recovery/before.tar"
 docker run -d --name swonal-recovery --network none -v "$rollback:/data" "$previous"
-# After startup, check health from inside the isolated container.
-docker exec swonal-recovery node -e "fetch('http://127.0.0.1:3000/api/health').then(r => { if (!r.ok) process.exit(1); return r.text() }).then(console.log)"
 ```
 
-For inspection of **post-upgrade** workouts with the immediately preceding image, restore `"$snapshot"` instead of `"$recovery/before.tar"` into another fresh volume. On that disposable copy only, use `docker run -d --name swonal-inspect --network none -v "$rollback:/data" "$previous" node dist/server/index.js` to start Node directly, leaving the additive tables and nullable column in place. Never connect this copy to trainers or promote it to primary storage.
+If recovery was interrupted, read `"$recovery/recovery-volume"` and identify the volume attached to any existing recovery container:
+
+```bash
+docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' swonal-recovery
+```
+
+If the container owns the expected, fully restored volume, start it with `docker start swonal-recovery` if stopped and continue with the checks below. If restoration was incomplete or the volume is uncertain, stop and remove only the recovery container, retain its volume and the recorded volume name, and rename `recovery-volume` in the recovery directory before attempting a fresh restore. Keep both copies until verification is complete. If the container is absent, inspect the recorded volume before deciding whether to retain it and start a fresh recovery. Never use the original upgraded volume for this procedure.
+
+Wait up to 60 seconds for the server's health endpoint from inside the isolated container. A timeout exits with a failure status. Inspect the container logs before retrying this check.
+
+```bash
+docker exec swonal-recovery node -e '
+const timeout = setTimeout(() => {
+  console.error("Recovery server health check timed out");
+  process.exit(1);
+}, 60000);
+(async () => {
+  for (;;) {
+    try {
+      const response = await fetch("http://127.0.0.1:3000/api/health", {
+        signal: AbortSignal.timeout(2000)
+      });
+      if (response.ok) {
+        console.log(await response.text());
+        clearTimeout(timeout);
+        return;
+      }
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+})();'
+```
+
+Inspect recovered workout records directly using the previous image's Prisma client inside the container. These queries only read the database and require no published ports or network access. Compare the counts, lifter names, dates, exercises, reps and weights with your expected pre-upgrade history.
+
+```bash
+docker exec swonal-recovery node -e '
+const { PrismaClient } = require("@prisma/client");
+const db = new PrismaClient();
+(async () => {
+  console.log("Sessions:", await db.workoutSession.count());
+  console.log("Sets:", await db.setLog.count());
+  const sessions = await db.workoutSession.findMany({
+    orderBy: { startedAt: "desc" },
+    take: 20,
+    select: {
+      id: true, startedAt: true, completedAt: true,
+      user: { select: { name: true } },
+      setLogs: { select: {
+        setNumber: true, repsCompleted: true, weightLb: true,
+        exercise: { select: { name: true } }
+      } }
+    }
+  });
+  console.log(JSON.stringify(sessions, null, 2));
+})().catch(error => { console.error(error); process.exitCode = 1; })
+  .finally(() => db.$disconnect());'
+```
+
+The query displays the latest 20 sessions. Replace `take: 20` with a larger limit or filter by `id` to verify additional records. Treat the output as private workout data.
+
+For inspection of **post-upgrade** workouts with the immediately preceding image, restore `"$snapshot"` into another fresh volume. On that disposable copy only, start Node directly, leaving the additive tables and nullable column in place:
+
+```bash
+inspect_volume=$(docker volume create)
+echo "Inspection volume: $inspect_volume"
+docker run --rm -i --network none -v "$inspect_volume:/data" alpine:3.24.2 tar -C /data -xpf - < "$snapshot"
+docker run -d --name swonal-inspect --network none -v "$inspect_volume:/data" "$previous" node dist/server/index.js
+```
+
+Repeat the health and record checks with `swonal-inspect` as the container name. Never connect this copy to trainers or promote it to primary storage.
 
 Verify the old records locally. Use recovery mode for inspection only. The previous version cannot display new programs. It operates on a separate timeline and writes will not merge automatically. To regain the post-upgrade records, stop `swonal-recovery`, start a compatible fixed image with the original Compose volume and verify the plans, preferences and session history before resuming sync. If there is no pre-upgrade snapshot, keep the upgraded data and recover with a compatible version.
 
