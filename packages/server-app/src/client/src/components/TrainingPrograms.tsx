@@ -571,7 +571,6 @@ export function TrainingPrograms({
       if (!controller.signal.aborted && current()) onStart(verified);
     } catch {
       if (!controller.signal.aborted && current()) {
-        setPlans([]);
         setError('Could not verify this workout. Refresh the calendar and try again.');
       }
     } finally {
