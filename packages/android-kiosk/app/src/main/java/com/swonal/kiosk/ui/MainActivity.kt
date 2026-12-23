@@ -52,6 +52,7 @@ import com.swonal.kiosk.databinding.ActivityKioskBinding
 import com.swonal.kiosk.model.AccessoryCatalog
 import com.swonal.kiosk.model.ArmAlignmentHelper
 import com.swonal.kiosk.model.ArmPositionSets
+import com.swonal.kiosk.model.AssistedRepTracker
 import com.swonal.kiosk.model.AutoCompleteSetTimer
 import com.swonal.kiosk.model.ArmAlignmentStatus
 import com.swonal.kiosk.model.ArmPositions
@@ -152,6 +153,8 @@ class MainActivity : AppCompatActivity() {
     private var seekingDeviceVolume: Boolean = false
     /** The speaker icon's last drawn state (null = not drawn yet), so a render only swaps the image on change. */
     private var deviceVolumeIconSilent: Boolean? = null
+    /** Whether the DEVICE row last drew Silent Mode's lock (null = not drawn yet). */
+    private var deviceVolumeHeldShown: Boolean? = null
     /** The speaker icon's current 48dp touch area in [deviceMuteTouchHost] coordinates, so a layout pass only rebuilds it on change. */
     private var deviceMuteTouchBounds: HitBounds? = null
     /** The view holding the speaker icon's widened touch area: musicDock, or the speaker-button popup while the row is in it. */
@@ -389,8 +392,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         applyImmersiveFullscreen()
         com.swonal.kiosk.util.ScreenBrightnessControl.applyToWindow(window, app.prefs.screenBrightnessPct)
-        // Put the lifter's DEVICE volume (and mute) back: something outside Swonal (stock Tonal, the
-        // system) may have changed it while the kiosk was away.
+        // Put the lifter's DEVICE volume (and mute, or Silent Mode's 0) back: something outside Swonal
+        // (stock Tonal, the system) may have changed it while the kiosk was away.
         app.deviceVolume.restore()
         renderBootMotorNotice()
         // If the user returned after cancelling or dismissing the fallback system installer,
@@ -464,6 +467,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val volumeKey = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (volumeKey && app.deviceVolume.state.value.silentHold) {
+            // Silent Mode: the key never reaches the system, so the stream doesn't rise even for a moment.
+            // Still counts as activity, as super.dispatchKeyEvent would have (screen-sleep idle timer).
+            onUserInteraction()
+            // A press that began before the hold mustn't keep its old level and later adopt the hold's 0.
+            volumeKeys.cancelPress()
+            SilentModeNotice.showForKey(this, event)
+            return true
+        }
         if (volumeKey) volumeKeys.beforeKey(pressStart = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
         val handled = super.dispatchKeyEvent(event)
         if (volumeKey) {
@@ -881,6 +893,7 @@ class MainActivity : AppCompatActivity() {
         listOf(
             binding.tvCompletedReps,
             binding.tvTargetReps,
+            binding.tvLighterReps,
             binding.btnRepMinus,
             binding.btnRepPlus,
             binding.tvRestCountdown,
@@ -1277,6 +1290,10 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnDeviceMute.setOnClickListener {
             if (repo.uiStateFlow.value.authRequired) return@setOnClickListener
+            if (app.deviceVolume.state.value.silentHold) {
+                SilentModeNotice.show(this)
+                return@setOnClickListener
+            }
             app.deviceVolume.toggleMute()
         }
         // The DEVICE volume bar goes through the controller, which saves the level and unmutes. A drag is
@@ -1387,22 +1404,45 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    /** Draws the DEVICE volume bar, percent and speaker icon from the controller's state. */
+    /**
+     * Draws the DEVICE volume bar, percent and speaker icon from the controller's state. While Silent Mode
+     * holds the Tonal silent, the label reads SILENT and the bar is locked (dimmed, not draggable).
+     */
     private fun renderDeviceVolume(state: DeviceVolumeState) {
+        if (state.silentHold && seekingDeviceVolume) {
+            // A locked bar never reports the finger lifting: end the drag here (the controller kept its level).
+            seekingDeviceVolume = false
+            binding.deviceVolumeSeek.isPressed = false
+        }
         if (!seekingDeviceVolume) {
             val pct = state.effectivePercent
             binding.deviceVolumeSeek.progress = pct
             binding.tvDeviceVolumePct.text = "$pct%"
         }
-        renderDeviceVolumeIcon(state.isSilent, currentPalette)
+        if (deviceVolumeHeldShown != state.silentHold) {
+            deviceVolumeHeldShown = state.silentHold
+            binding.tvDeviceVolLabel.text = if (state.silentHold) "SILENT" else "DEVICE"
+            binding.deviceVolumeSeek.isEnabled = !state.silentHold
+            binding.deviceVolumeSeek.alpha = if (state.silentHold) SilentModeNotice.LOCKED_CONTROL_ALPHA else 1f
+            // The icon's description changes with the hold too, so redraw it.
+            deviceVolumeIconSilent = null
+        }
+        renderDeviceVolumeIcon(state.isSilent, state.silentHold, currentPalette)
     }
 
-    /** Crossed-out, muted-colour speaker while the Tonal is silent; the accent speaker otherwise. */
-    private fun renderDeviceVolumeIcon(silent: Boolean, p: SwonalPalette) {
+    /**
+     * Crossed-out, muted-colour speaker while the Tonal is silent; the accent speaker otherwise. [held]:
+     * Silent Mode holds it silent (the tap then explains where to turn it off).
+     */
+    private fun renderDeviceVolumeIcon(silent: Boolean, held: Boolean, p: SwonalPalette) {
         if (deviceVolumeIconSilent != silent) {
             deviceVolumeIconSilent = silent
             binding.ivDeviceVolume.setImageResource(if (silent) R.drawable.ic_volume_x else R.drawable.ic_volume)
-            binding.btnDeviceMute.contentDescription = if (silent) "Unmute" else "Mute"
+            binding.btnDeviceMute.contentDescription = when {
+                held -> "Silent Mode is on"
+                silent -> "Unmute"
+                else -> "Mute"
+            }
         }
         binding.ivDeviceVolume.setColorFilter(if (silent) p.textMuted else p.accentInk)
     }
@@ -1608,15 +1648,18 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // 1b. COMPLETED REPS: the held set count (kept after weight off, when the V1 board zeroes
+                // 1b. −1 / +1 follow the held set count (kept after weight off, when the V1 board zeroes
                 // its counter). A StateFlow, so this only runs when the count changes.
+                launch { repo.setRepCountFlow.collect { renderRepAdjust() } }
+
+                // 1b*. COMPLETED REPS: the count's full reps, and beside them the reps an assist made lighter
+                // ("+3 Burnout"). The repository publishes the correction first, so the label never names
+                // one the count shown no longer has.
                 launch {
-                    repo.setRepCountFlow.collect { reps ->
-                        renderCompletedReps(reps)
-                        // With the count: the repository publishes both together, so the label
-                        // never names a correction the count shown no longer has.
+                    repo.lighterRepsFlow.collect { shown ->
                         binding.tvRepsLabel.text = RepAdjustPolicy.label(repo.setRepAdjustmentFlow.value)
-                        renderRepAdjust()
+                        renderCompletedReps(shown.fullReps)
+                        renderLighterReps(shown)
                     }
                 }
 
@@ -1947,10 +1990,22 @@ class MainActivity : AppCompatActivity() {
         lastPartnerKey = ""
     }
 
-    private fun renderCompletedReps(reps: Int) {
-        if (reps != lastRepCount) {
-            lastRepCount = reps
-            binding.tvCompletedReps.text = reps.toString()
+    /** The set's full-weight reps; the lighter ones show beside them ([renderLighterReps]). */
+    private fun renderCompletedReps(full: Int) {
+        if (full != lastRepCount) {
+            lastRepCount = full
+            binding.tvCompletedReps.text = full.toString()
+        }
+    }
+
+    /** "+3 Burnout" beside COMPLETED REPS: a fixed-width slot, kept while the mode has an assist or weight is engaged, so the deck never moves. */
+    private fun renderLighterReps(shown: AssistedRepTracker.Shown) {
+        val label = binding.tvLighterReps
+        label.text = shown.text()
+        label.visibility = when {
+            shown.lighterReps > 0 -> View.VISIBLE
+            shown.slot || app.repository.isWeightCurrentlyEngaged() -> View.INVISIBLE
+            else -> View.GONE
         }
     }
 
@@ -2219,12 +2274,12 @@ class MainActivity : AppCompatActivity() {
             showDialogOnce("auth_lock") { AuthLockDialog() }
         }
 
-        // 2. Theme & Accent Palette (honors "dark" | "light" | "system")
+        // 2. Theme, Accent & Theme Pack Palette (honors "dark" | "light" | "system")
         val sysNight = SwonalThemeTokens.isSystemNight(this)
-        val paletteKey = "${ui.activeThemeMode}|${ui.activeAccentHex}|$sysNight"
+        val paletteKey = "${ui.activeThemeMode}|${ui.activeAccentHex}|$sysNight|${ui.activeThemePackId}"
         if (paletteKey != lastPaletteKey) {
             lastPaletteKey = paletteKey
-            currentPalette = SwonalThemeTokens.resolve(ui.activeThemeMode, ui.activeAccentHex, sysNight)
+            currentPalette = ui.palette(sysNight)
             resetHotPathCaches()
             applyPaletteToAllViews(currentPalette)
         }
@@ -3152,6 +3207,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvRepsLabel.setTextColor(p.textMuted)
         binding.tvCompletedReps.setTextColor(p.textPrimary)
         binding.tvTargetReps.setTextColor(p.textMuted)
+        binding.tvLighterReps.setTextColor(p.textMuted)
         binding.btnRepMinus.background = p.elevatedPillDrawable(d, 12f)
         binding.btnRepPlus.background = p.elevatedPillDrawable(d, 12f)
         lastRepAdjustButtons = null
@@ -3231,7 +3287,8 @@ class MainActivity : AppCompatActivity() {
         binding.tvSpeakerChevron.setTextColor(p.accentInk)
 
         binding.deviceVolumePill.background = p.elevatedPillDrawable(d, 10f, interactive = false)
-        renderDeviceVolumeIcon(app.deviceVolume.state.value.isSilent, p)
+        val volumeState = app.deviceVolume.state.value
+        renderDeviceVolumeIcon(volumeState.isSilent, volumeState.silentHold, p)
         binding.tvDeviceVolLabel.setTextColor(p.textMuted)
         binding.tvDeviceVolumePct.setTextColor(p.textPrimary)
 

@@ -2,6 +2,44 @@
 
 Short, human-readable release notes for Swonal UI. Each version section below is automatically published to GitHub Releases and displayed inside the Android Kiosk **App Update** dialog.
 
+## [2.47.0](https://github.com/brombomb/swonal-ui/compare/v2.46.0...v2.47.0) (2026-12-22)
+
+
+### New Features
+
+* **server-app:** add JSON and SQLite backup restore endpoints ([#392](https://github.com/brombomb/swonal-ui/issues/392)) ([f349525](https://github.com/brombomb/swonal-ui/commit/f3495255b1f6ebc0e2ad91c82a687e6f91c8bfc0))
+
+## [2.46.0](https://github.com/brombomb/swonal-ui/compare/v2.45.0...v2.46.0) (2026-12-21)
+
+
+### New Features
+
+* **kiosk:** count only full-weight reps toward the rep goal ([#312](https://github.com/brombomb/swonal-ui/issues/312)) ([4c28d9b](https://github.com/brombomb/swonal-ui/commit/4c28d9b05d5811917ea7f258387ef339dface71a))
+
+## [2.45.0](https://github.com/brombomb/swonal-ui/compare/v2.44.0...v2.45.0) (2026-12-21)
+
+
+### New Features
+
+* **kiosk:** per-profile theme packs (colors) with built-ins and a contrast check ([#366](https://github.com/brombomb/swonal-ui/issues/366)) ([c674463](https://github.com/brombomb/swonal-ui/commit/c674463f9874ccfb5e922a5df3fb2c5e07a11aae))
+* **kiosk:** show the record each PR beat and the change since last time on the workout summary ([#334](https://github.com/brombomb/swonal-ui/issues/334)) ([fc0cad6](https://github.com/brombomb/swonal-ui/commit/fc0cad619231935810d63fa4aa7a60816893d48b))
+
+## [2.44.0](https://github.com/brombomb/swonal-ui/compare/v2.43.2...v2.44.0) (2026-12-21)
+
+
+### New Features
+
+* **kiosk:** show lighter reps in History and count them in rep totals ([#310](https://github.com/brombomb/swonal-ui/issues/310)) ([70c8685](https://github.com/brombomb/swonal-ui/commit/70c86854a36a368169635a45442a9cb53710367d))
+* **kiosk:** Silent Mode, a per-lifter setting that keeps the Tonal silent ([#292](https://github.com/brombomb/swonal-ui/issues/292)) ([6170ef0](https://github.com/brombomb/swonal-ui/commit/6170ef0dccd283da4e4326be087eff839b92d8b3))
+
+## [2.43.2](https://github.com/brombomb/swonal-ui/compare/v2.43.1...v2.43.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **kiosk,ci:** gate update prompt on swonal-kiosk-checksums.json ([#406](https://github.com/brombomb/swonal-ui/issues/406)) ([b6a4693](https://github.com/brombomb/swonal-ui/commit/b6a469315b4f62b9ffaf31ad5952057df3ed3a2e))
+* **kiosk:** replace GeckoView readiness dashboard with native Kotlin view ([#402](https://github.com/brombomb/swonal-ui/issues/402)) ([e0ce6ef](https://github.com/brombomb/swonal-ui/commit/e0ce6ef5f17efdcb090e584239b6f32557023489))
+
 ## [2.43.1](https://github.com/brombomb/swonal-ui/compare/v2.43.0...v2.43.1) (2026-12-21)
 
 
