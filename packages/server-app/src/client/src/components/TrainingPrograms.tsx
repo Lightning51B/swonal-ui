@@ -58,6 +58,25 @@ function Weekdays({ value, onChange }: { value: number[]; onChange: (days: numbe
     </fieldset>
   );
 }
+function ConfirmProgramAction({ label, question, onConfirm }: {
+  label: string;
+  question: string;
+  onConfirm: () => void;
+}) {
+  const [pending, setPending] = useState(false);
+  if (!pending) return <button className={control} type="button" onClick={() => setPending(true)}>{label}</button>;
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2">
+      <span role="status">{question}</span>
+      <button className={control} type="button" onClick={() => setPending(false)}>Cancel</button>
+      <button className={control} type="button" onClick={() => {
+        setPending(false);
+        onConfirm();
+      }}>Confirm {label}</button>
+    </div>
+  );
+}
+
 function RunControls({
   plan,
   plans,
@@ -162,26 +181,18 @@ function RunControls({
             <button className={control} type="button" onClick={() => change(active ? 'pause' : 'resume')}>
               {active ? 'Pause' : 'Resume program'}
             </button>
-            <button
-              className={control}
-              type="button"
-              onClick={() => {
-                if (confirm('Leave this program and keep its history?')) change('leave');
-              }}
-            >
-              Leave
-            </button>
+            <ConfirmProgramAction
+              label="Leave"
+              question="Leave this program and keep its history?"
+              onConfirm={() => change('leave')}
+            />
           </>
         )}
-        <button
-          className={control}
-          type="button"
-          onClick={() => {
-            if (confirm('Start a fresh run and keep previous progress?')) change('repeat');
-          }}
-        >
-          {finished ? 'Repeat' : 'Restart'}
-        </button>
+        <ConfirmProgramAction
+          label={finished ? 'Repeat' : 'Restart'}
+          question="Start a fresh run and keep previous progress?"
+          onConfirm={() => change('repeat')}
+        />
       </div>
       {active && (
         <details className="space-y-2">
@@ -232,15 +243,11 @@ function RunControls({
               Move workout
             </button>
             {slot === plan.completed && (
-              <button
-                className={control}
-                type="button"
-                onClick={() => {
-                  if (confirm('Skip this workout without logging it?')) change('skip', { index: slot });
-                }}
-              >
-                Skip next
-              </button>
+              <ConfirmProgramAction key={slot}
+                label="Skip next"
+                question="Skip this workout without logging it?"
+                onConfirm={() => change('skip', { index: slot })}
+              />
             )}
           </div>
           <select
