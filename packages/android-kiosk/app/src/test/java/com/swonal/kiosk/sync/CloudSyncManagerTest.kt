@@ -3,7 +3,7 @@ package com.swonal.kiosk.sync
 import com.swonal.kiosk.net.useLegacyWeightRangeForTest
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.sqlite.execSQL
+import com.swonal.kiosk.db.useStmt
 import com.swonal.kiosk.db.SyncPushRequest
 import com.swonal.kiosk.db.TrainingProgram
 import com.swonal.kiosk.db.ProgramChange
@@ -531,7 +531,7 @@ class CloudSyncManagerTest {
                     session.parseBody(files)
                     pushed.set(SwonalJson.decodeFromString(SyncPushRequest.serializer(), files["postData"].orEmpty()))
                     receivedDeletions.addAndGet(pushed.get().programDeletions.size)
-                    val stored = if (storesDeletions.get()) ",\"programDeletions\":1" else ""
+                    val stored = if (storesDeletions.get()) ",\"programDeletions\":${pushed.get().programDeletions.size}" else ""
                     json("""{"ok":true,"serverTimeMs":3000000,"acceptedCounts":{"programs":1$stored}}""")
                 }
                 "/api/sync/pull" -> json(SwonalJson.encodeToString(SyncPullResponse.serializer(),
@@ -575,11 +575,15 @@ class CloudSyncManagerTest {
                 // A large deletion history must also travel through the split-upload path.
                 val deletionCount = 20_000
                 db.withTx { connection ->
-                    connection.execSQL("""
-                        WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM ids WHERE n < $deletionCount)
+                    connection.prepare("""
+                        WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM ids WHERE n < ?)
                         INSERT INTO program_deletions(id, user_id, deleted_at_ms, dirty_sync)
-                        SELECT printf('00000000-0000-4000-8000-%012d', n), '${user.id}', 1, 1 FROM ids
-                    """.trimIndent())
+                        SELECT printf('00000000-0000-4000-8000-%012d', n), ?, 1, 1 FROM ids
+                    """.trimIndent()).useStmt { statement ->
+                        statement.bindInt(1, deletionCount)
+                        statement.bindText(2, user.id)
+                        statement.step()
+                    }
                 }
                 storesDeletions.set(false)
                 receivedDeletions.set(0)
