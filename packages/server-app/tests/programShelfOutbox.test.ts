@@ -34,3 +34,19 @@ it('preserves independent edits from two tabs and acknowledges only the sent edi
   reopened.acknowledgeProgramShelfEdit(pending, pending.edits[0]);
   expect(reopened.loadPendingEdits('u1')).toEqual([]);
 });
+
+it('keeps the older edit first if its durable acknowledgement fails, then recovers on retry', async () => {
+  const removeItem = vi.fn().mockImplementationOnce(() => { throw new Error('storage unavailable'); });
+  vi.stubGlobal('localStorage', { length: 0, getItem: () => null, setItem: vi.fn(), removeItem });
+  const shelf = await import('../src/client/src/components/useProgramShelf');
+  const box = shelf.getProgramShelfOutbox('retry');
+  for (const enabled of [true, false]) {
+    shelf.enqueueProgramShelfEdit('retry', box, { action: 'favorite', id: 'p', enabled },
+      { stars: enabled ? ['p'] : [], recent: [], filters: {} });
+  }
+  const first = box.edits[0];
+  expect(() => shelf.acknowledgeProgramShelfEdit(box, first)).toThrow('storage unavailable');
+  expect(box.edits[0]).toBe(first);
+  shelf.acknowledgeProgramShelfEdit(box, first);
+  expect(box.edits.map(item => item.edit)).toEqual([{ action: 'favorite', id: 'p', enabled: false }]);
+});

@@ -72,8 +72,9 @@ function isAcknowledged(pending: PendingEdit) {
 }
 
 export function acknowledgeProgramShelfEdit(outbox: Outbox, pending: PendingEdit) {
+  // If removal fails, do not advance to newer edits ahead of a durable replay.
+  if (pending.persisted) localStorage.removeItem(pending.key);
   outbox.edits = outbox.edits.filter(item => item.key !== pending.key);
-  try { localStorage.removeItem(pending.key); } catch { /* retry remains safe */ }
 }
 
 export function getProgramShelfOutbox(user: string): Outbox {
@@ -96,6 +97,39 @@ export function getProgramShelfOutbox(user: string): Outbox {
   return result;
 }
 
+// Older browsers and HTTP LAN clients can lack Web Locks. An IndexedDB
+// read/write transaction is exclusive across tabs and released on tab close.
+// Queue reads only during an outstanding write so the transaction cannot
+// auto-commit between sending the request and acknowledging its storage key.
+async function withShelfWriter(user: string, write: () => Promise<void>) {
+  const name = outboxKey(user);
+  if (navigator.locks) return navigator.locks.request(name, write);
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('writer');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('writer', 'readwrite');
+      const store = tx.objectStore('writer');
+      let running = true;
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => resolve();
+      function keepOpen() {
+        if (running) store.get(0).onsuccess = keepOpen;
+      }
+      store.get(0).onsuccess = () => {
+        keepOpen();
+        write().catch(reject).finally(() => { running = false; });
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
 // TrainingPrograms is keyed by profile. Serialize changes so rapid taps cannot arrive out of order.
 export function useProgramShelf(user: string, watching: boolean) {
   const [outbox] = useState(() => getProgramShelfOutbox(user));
@@ -106,7 +140,7 @@ export function useProgramShelf(user: string, watching: boolean) {
   const refresh = useCallback(async () => {
     if (outbox.busy) return;
     outbox.busy = true;
-    const drain = async () => {
+    const nextEdit = (): PendingEdit | undefined => {
       const stored = loadPendingEdits(user);
       // In-memory edits may exist when storage is unavailable. Keep those, but
       // discard entries another tab has acknowledged.
@@ -114,71 +148,77 @@ export function useProgramShelf(user: string, watching: boolean) {
       outbox.edits = [...stored, ...outbox.edits.filter(item => {
         return !pendingKeys.has(item.key) && !isAcknowledged(item);
       })].sort((a, b) => a.key.localeCompare(b.key));
-      do {
-        let pending: PendingEdit | undefined = outbox.edits[0];
-        if (pending && isAcknowledged(pending)) {
-          outbox.edits.shift();
-          if (outbox.edits.length) continue;
-          pending = undefined;
-        }
-        const edit = pending?.edit;
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 10000);
-        try {
-          const response = await fetch(url, {
-            signal: controller.signal,
-            cache: 'no-store',
-            ...(edit
-              ? {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(edit),
-                  keepalive: edit.action !== 'merge',
-                }
-              : {}),
-          });
-          if (!response.ok) throw Error();
-          const data = await response.json();
-          if (
-            data?.userId !== user ||
-            !Array.isArray(data.stars) ||
-            !Array.isArray(data.recent) ||
-            !data.filters
-          )
-            throw Error();
-          if (pending) {
-            acknowledgeProgramShelfEdit(outbox, pending);
-            if (pending.edit.action === 'merge') {
-              try {
-                localStorage.removeItem('programShelf:' + user);
-                localStorage.removeItem('swonal:programFilters:' + user);
-              } catch {
-                /* storage disabled */
+      return outbox.edits[0];
+    };
+    const sendOne = async (pending?: PendingEdit) => {
+      const edit = pending?.edit;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      try {
+        const response = await fetch(url, {
+          signal: controller.signal,
+          cache: 'no-store',
+          ...(edit
+            ? {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(edit),
+                keepalive: edit.action !== 'merge',
               }
+            : {}),
+        });
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (
+          data?.userId !== user ||
+          !Array.isArray(data.stars) ||
+          !Array.isArray(data.recent) ||
+          !data.filters
+        )
+          throw Error();
+        if (pending) {
+          acknowledgeProgramShelfEdit(outbox, pending);
+          if (pending.edit.action === 'merge') {
+            try {
+              localStorage.removeItem('programShelf:' + user);
+              localStorage.removeItem('swonal:programFilters:' + user);
+            } catch {
+              /* storage disabled */
             }
           }
-          if (!outbox.edits.length) {
-            outbox.saved = data;
-            if (mounted.current) setSaved((old) =>
-              old.updatedAtMs === data.updatedAtMs
-                ? old
-                : {
-                    ...data,
-                    filters: filters.every((k) => old.filters[k] === data.filters[k])
-                      ? old.filters
-                      : data.filters,
-                  },
-            );
-            if (mounted.current) setOffline(false);
-          }
-        } finally {
-          clearTimeout(timeout);
         }
-      } while (outbox.edits.length);
+        if (!outbox.edits.length) {
+          outbox.saved = data;
+          if (mounted.current) setSaved((old) =>
+            old.updatedAtMs === data.updatedAtMs
+              ? old
+              : {
+                  ...data,
+                  filters: filters.every((k) => old.filters[k] === data.filters[k])
+                    ? old.filters
+                    : data.filters,
+                },
+          );
+          if (mounted.current) setOffline(false);
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
     };
     try {
-      if (navigator.locks) await navigator.locks.request(outboxKey(user), drain);
-      else await drain();
+      do {
+        const pending = nextEdit();
+        if (!pending?.persisted) {
+          // Reads and memory-only edits don't need shared storage.
+          await sendOne(pending);
+        } else {
+          await withShelfWriter(user, async () => {
+            // A different tab may have committed this edit while we waited.
+            const current = nextEdit();
+            if (!current || !isAcknowledged(current)) await sendOne(current);
+          });
+        }
+      } while (outbox.edits.length);
     } catch {
       if (mounted.current) setOffline(true);
     } finally {
