@@ -77,7 +77,7 @@ import { endOfSetCueDelayMs, type LoggedSetMark, repCueFor, repCueTarget } from 
 import { applyCompletedSession } from '../utils/routineList';
 import { canCombineModes, coachModePick, freeLiftMode, type ModePick, pillModePick } from '../utils/modePicks';
 import { parseRoutineModes } from '../utils/routineModes';
-import { autoStepFieldForLog, nextStepFieldForLog, restFieldForStep, setPlanForStep } from '../utils/setPlan';
+import { autoStepFieldForLog, nextStepFieldForLog, restFieldForStep, isTimedOnly, setPlanForStep } from '../utils/setPlan';
 import {
   finishFailedNotice,
   FINISH_UNREACHABLE,
@@ -793,7 +793,7 @@ export function useSwonalState() {
   // The target the rep cues count toward (repCues.ts): the routine step's, as for the weight-off
   // auto-log; none in Free Lift.
   const repCueTargetRef = useRef<number | null>(null);
-  repCueTargetRef.current = activeTemplateName && currentStep && !(currentStep.targetSeconds && currentStep.targetReps === 1) ? currentStep.targetReps : null;
+  repCueTargetRef.current = activeTemplateName && currentStep && !isTimedOnly(currentStep) ? currentStep.targetReps : null;
   // The set a log just used up (this client's, or a matching `set_logged`): until the step advances,
   // reps counted on it get no countdown cues (repCueTarget).
   const loggedSetMarkRef = useRef<LoggedSetMark | null>(null);
@@ -2594,7 +2594,7 @@ export function useSwonalState() {
 
       // The held set count, not telemetry.rep_count: the V1 board zeroes that when the weight turns off.
       const countedReps = setRepTrackerRef.current.setReps;
-      const decision = decideRepsToLog(repsOverride, countedReps, currentStep?.targetReps);
+      const decision = decideRepsToLog(repsOverride, countedReps, currentStep?.targetReps, isTimedOnly(currentStep));
       if (decision.kind === 'confirm') {
         // Nothing counted and no explicit count: never log a guessed rep count; ask instead. The
         // weight stays as it is: the prompt has its own Weight Off button, since it is a modal
@@ -3076,7 +3076,7 @@ export function useSwonalState() {
 
   useEffect(() => {
     autoLogCallbackRef.current = (setReps: number) => {
-      if (!activeTemplateName || !currentStep || (currentStep.targetSeconds && currentStep.targetReps === 1)) return;
+      if (!activeTemplateName || !currentStep || isTimedOnly(currentStep)) return;
       const reps = autoLogReps(setReps, currentStep.targetReps);
       if (reps != null) void logSetOnce(() => logCompletedSet(reps));
     };
