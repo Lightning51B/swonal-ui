@@ -61,7 +61,7 @@ Multi-architecture images (`linux/amd64` and `linux/arm64` for x86 servers, Rasp
 
 ### Updating the Container
 
-Before upgrading, configure credentials as above and pair clients. Set a fresh `SWONAL_API_TOKEN` and `SWONAL_SESSION_SECRET`. Previously generated runtime tokens are no longer accepted because they could have been obtained while the server was unlocked. Re-pair kiosks and MCP clients with the new environment token, or sign in and obtain a new token from Settings if no environment token is configured. Without an explicit session secret, web users sign in again after a restart. Keep the previous image ID and a cold copy of the entire volume, including any separate media or catalog mounts. Stop other writers first. These commands assume the default container name and a single data volume. Keep the recovery directory private and outside the volume.
+Before upgrading, configure credentials as above and pair clients. Set a fresh `SWONAL_API_TOKEN` and `SWONAL_SESSION_SECRET`. Previously generated runtime tokens are no longer accepted because they could have been obtained while the server was unlocked. Re-pair kiosks and MCP clients with the new environment token, or sign in and obtain a new token from Settings if no environment token is configured. Without an explicit session secret, web users sign in again after a restart. Keep the previous image ID and a cold copy of the entire volume, including any separate media or catalog mounts. Stop other writers first. These commands assume the default container name and a single named volume mounted at `/data`. Keep the recovery directory private and outside the volume.
 
 ```bash
 set -eu
@@ -69,8 +69,11 @@ umask 077
 recovery=$(mktemp -d "$HOME/swonal-recovery.XXXXXXXX")
 echo "Save this directory: $recovery"
 docker inspect --format '{{.Image}}' swonal-server > "$recovery/previous-image"
+volume=$(docker inspect --format '{{range .Mounts}}{{if and (eq .Destination "/data") (eq .Type "volume")}}{{.Name}}{{end}}{{end}}' swonal-server)
+docker volume inspect "$volume" >/dev/null
+echo "$volume" > "$recovery/data-volume"
 docker compose -f docker-compose.server.yml stop server-app
-docker run --rm --network none --volumes-from swonal-server:ro alpine:3.24.2 tar -C /data -cf - . > "$recovery/before.tar"
+docker run --rm --network none --mount "type=volume,src=$volume,dst=/data,readonly" alpine:3.24.2 tar -C /data -cf - . > "$recovery/before.tar"
 tar -tf "$recovery/before.tar" | grep -Fx './swonal.db'
 docker compose -f docker-compose.server.yml pull
 docker compose -f docker-compose.server.yml up -d
@@ -80,14 +83,18 @@ docker compose -f docker-compose.server.yml up -d
 
 The preceding image runs `prisma db push` at startup. Its schema omits the program tables and `WorkoutSession.programClocks`. **Never start its default command on the upgraded volume or force a destructive schema push.** To recover service with the previous version, use the pre-upgrade snapshot on a separate volume. Preserve the upgraded state, including server-only writes, before switching. Keep trainers offline and pause integrations during recovery. In a new shell set `recovery` to the saved directory first.
 
+The saved volume name lets you take the second snapshot even if container replacement removed `swonal-server`. If the volume check fails, stop and verify the Docker context and original volume name. Do not create a replacement volume under that name.
+
 ```bash
 set -eu
 umask 077
 previous=$(cat "$recovery/previous-image")
 docker image inspect "$previous" >/dev/null
+volume=$(cat "$recovery/data-volume")
+docker volume inspect "$volume" >/dev/null
 docker compose -f docker-compose.server.yml stop server-app
 snapshot=$(mktemp "$recovery/after.XXXXXXXX")
-docker run --rm --network none --volumes-from swonal-server:ro alpine:3.24.2 tar -C /data -cf - . > "$snapshot"
+docker run --rm --network none --mount "type=volume,src=$volume,dst=/data,readonly" alpine:3.24.2 tar -C /data -cf - . > "$snapshot"
 tar -tf "$snapshot" | grep -Fx './swonal.db'
 rollback=$(docker volume create)
 echo "Recovery volume: $rollback"
