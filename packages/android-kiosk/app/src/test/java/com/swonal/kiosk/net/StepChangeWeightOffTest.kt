@@ -5101,6 +5101,77 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `a session-bound owed step is dropped when the same lifter starts Free Lift`() = withRepo {
+        startRepo()
+        startRoutine()
+        val user = userId("Alex")
+        val session = repo.localEngine.getSessionState().activeSessionId!!
+        withEmbeddedServer { port ->
+            val (ws, received) = companion(port)
+            daemonReports(weightOn = true)
+            clearCommands()
+            ws.send(stepLoad("old", "ROPE", 45.0, user).dropLast(1) + ""","sessionId":"$session"}""")
+            received.awaitStepLoad("old", "owed")
+            assertEquals(45.0, repo.owedWeightForTest())
+            assertEquals(201, postSession(port, """{"userId":"$user"}""").first)
+            assertEquals("SESSION_CHANGED", received.awaitStepLoad("old", "dropped").str("reason"))
+            assertNull(repo.owedWeightForTest())
+            val next = repo.localEngine.getSessionState().activeSessionId!!
+            assertTrue(next != session)
+            ws.send(stepLoad("new", "BAR", 50.0, user).dropLast(1) + ""","sessionId":"$next"}""")
+            received.awaitStepLoad("new", "owed")
+            whileDaemonStreams(weightOn = false) { received.awaitStepLoad("new", "sent") }
+            assertEquals(listOf("owed", "dropped"), received.stepLoadStates("old"))
+            assertEquals(listOf("set_accessory:BAR!", "set_weight:50.0!"),
+                motorLog().filter { "ROPE" in it || "45.0" in it || "BAR" in it || "50.0" in it })
+            ws.close(1000, null)
+        }
+    }
+
+    @Test
+    fun `a session-bound weight is rechecked on delivery after a local session replacement`() = withRepo {
+        startRepo()
+        startRoutine()
+        val user = userId("Alex")
+        val session = repo.localEngine.getSessionState().activeSessionId!!
+        withEmbeddedServer { port ->
+            val (ws, received) = companion(port)
+            daemonReports(weightOn = true)
+            clearCommands()
+            ws.send(stepLoad("old", "ROPE", 45.0, user).dropLast(1) + ""","sessionId":"$session"}""")
+            received.awaitStepLoad("old", "owed")
+            repo.localEngine.createSession(user, null)
+            whileDaemonStreams(weightOn = false) {
+                assertEquals("SESSION_CHANGED", received.awaitStepLoad("old", "dropped").str("reason"))
+                delay(300)
+            }
+            assertNull(repo.owedWeightForTest())
+            assertTrue(motorLog().none { "ROPE" in it || "45.0" in it })
+            ws.close(1000, null)
+        }
+    }
+
+    @Test
+    fun `a deferred no-session attachment cannot replace the new Free Lift attachment`() = withRepo {
+        startRepo()
+        showFreeLift("Bench Press")
+        val user = userId("Alex")
+        assertNull(repo.localEngine.getSessionState().activeSessionId)
+        withEmbeddedServer { port ->
+            val (ws, received) = companion(port)
+            daemonReports(weightOn = true)
+            clearCommands()
+            ws.send("""{"type":"step_load","id":"restore","accessory":"ROPE","userId":"$user","requireNoSession":true}""")
+            received.awaitStepLoad("restore", "owed")
+            assertEquals(201, postSession(port, """{"userId":"$user"}""").first)
+            assertEquals("SESSION_CHANGED", received.awaitStepLoad("restore", "dropped").str("reason"))
+            whileDaemonStreams(weightOn = false) { delay(500) }
+            assertTrue(motorLog().none { "ROPE" in it })
+            ws.close(1000, null)
+        }
+    }
+
+    @Test
     fun `a Companion's step load under load is owed, cuts nothing, and goes out once the weight is off`() = withRepo {
         startRepo()
         startRoutine()
