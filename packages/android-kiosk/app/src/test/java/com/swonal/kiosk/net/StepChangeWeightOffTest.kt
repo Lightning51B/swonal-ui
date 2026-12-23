@@ -5101,6 +5101,89 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `a session change holds the button for the sent weight without resending the previous session load`() = withRepo {
+        startRepo()
+        startRoutine()
+        val user = userId("Alex")
+        val session = repo.localEngine.getSessionState().activeSessionId!!
+        withEmbeddedServer { port ->
+            val (ws, received) = companion(port)
+            repsCountedWeightOff()
+            clearCommands()
+            ws.send(stepLoad("old", "ROPE", 45.0, user).dropLast(1) + ""","sessionId":"$session"}""")
+            received.awaitStepLoad("old", "owed")
+            awaitButtonHolds(true)
+            repo.resetReps()
+            whileDaemonStreams(weightOn = false) { received.awaitStepLoad("old", "sent") }
+            awaitKioskSocketFlushed()
+            clearCommands()
+            assertEquals(201, postSession(port, """{"userId":"$user"}""").first)
+            repo.heldWeightLandMsForTest = 0L
+            framesAtOldLoad()
+            awaitKioskSocketFlushed()
+            assertTrue(buttonHolds().isEmpty(), "released before the motor showed the sent load")
+            assertTrue(commands("set_weight").isEmpty(), "retried a previous session's weight")
+            whileDaemonStreams(weightOn = false, accessory = "ROPE", targetLb = 45.0) { awaitButtonHolds(false) }
+            ws.close(1000, null)
+        }
+    }
+
+    @Test
+    fun `a kiosk first set drops a no-session attachment queued during preparation`() = withRepo {
+        startRepo()
+        showFreeLift("Bench Press")
+        val user = userId("Alex")
+        withEmbeddedServer { port ->
+            val (ws, received) = companion(port)
+            repsCountedWeightOff()
+            clearCommands()
+            val preparing = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            repo.localEngine.beforePrepareSessionForTest = {
+                preparing.complete(Unit)
+                resume.await()
+            }
+            try {
+                repo.logCompletedSet(3)
+                withTimeout(5_000) { preparing.await() }
+                ws.send("""{"type":"step_load","id":"restore","accessory":"ROPE","userId":"$user","requireNoSession":true}""")
+                received.awaitStepLoad("restore", "owed")
+            } finally {
+                repo.localEngine.beforePrepareSessionForTest = null
+                resume.complete(Unit)
+            }
+            assertEquals("SESSION_CHANGED", received.awaitStepLoad("restore", "dropped").str("reason"))
+            whileDaemonStreams(weightOn = false) {
+                withTimeout(5_000) { while (setsLogged() != 1) delay(20) }
+            }
+            awaitKioskSocketFlushed()
+            assertTrue(motorLog().none { "ROPE" in it })
+            ws.close(1000, null)
+        }
+    }
+
+    @Test
+    fun `a kiosk first set cannot replace a session started during preparation`() = withRepo {
+        startRepo()
+        showFreeLift("Bench Press")
+        val user = userId("Alex")
+        withEmbeddedServer { port ->
+            var replacement: String? = null
+            repo.localEngine.beforePrepareSessionForTest = {
+                repo.localEngine.beforePrepareSessionForTest = null
+                assertEquals(201, postSession(port, """{"userId":"$user"}""").first)
+                replacement = repo.localEngine.getSessionState().activeSessionId
+            }
+            val messages = messagesFrom(1) { repo.logCompletedSet(3) }
+            assertEquals(listOf("The workout changed. Nothing was logged."), messages)
+            assertTrue(replacement != null)
+            assertEquals(replacement, repo.localEngine.getSessionState().activeSessionId)
+            assertEquals(listOf(replacement), repo.localEngine.listSessions(user).map { it.id })
+            assertEquals(0, setsLogged())
+        }
+    }
+
+    @Test
     fun `a session-bound owed step is dropped when the same lifter starts Free Lift`() = withRepo {
         startRepo()
         startRoutine()
@@ -5121,6 +5204,7 @@ class StepChangeWeightOffTest {
             ws.send(stepLoad("new", "BAR", 50.0, user).dropLast(1) + ""","sessionId":"$next"}""")
             received.awaitStepLoad("new", "owed")
             whileDaemonStreams(weightOn = false) { received.awaitStepLoad("new", "sent") }
+            awaitKioskSocketFlushed()
             assertEquals(listOf("owed", "dropped"), received.stepLoadStates("old"))
             assertEquals(listOf("set_accessory:BAR!", "set_weight:50.0!"),
                 motorLog().filter { "ROPE" in it || "45.0" in it || "BAR" in it || "50.0" in it })
