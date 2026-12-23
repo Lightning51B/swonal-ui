@@ -86,7 +86,7 @@ The preceding image runs `prisma db push` at startup. Its schema omits the progr
 The saved volume name lets you take the second snapshot even if container replacement removed `swonal-server`. If the volume check fails, stop and verify the Docker context and original volume name. Do not create a replacement volume under that name.
 
 ```bash
-set -eu
+set -euo pipefail
 umask 077
 previous=$(cat "$recovery/previous-image")
 docker image inspect "$previous" >/dev/null
@@ -101,6 +101,7 @@ docker compose -f docker-compose.server.yml stop server-app
 snapshot=$(mktemp "$recovery/after.XXXXXXXX")
 docker run --rm --network none --mount "type=volume,src=$volume,dst=/data,readonly" alpine:3.24.2 tar -C /data -cf - . > "$snapshot"
 tar -tf "$snapshot" | grep -Fx './swonal.db'
+echo "$snapshot" > "$recovery/after-snapshot"
 rollback=$(docker volume create)
 echo "$rollback" > "$recovery/recovery-volume"
 echo "Recovery volume: $rollback"
@@ -108,13 +109,25 @@ docker run --rm -i --network none -v "$rollback:/data" alpine:3.24.2 tar -C /dat
 docker run -d --name swonal-recovery --network none -v "$rollback:/data" "$previous"
 ```
 
-If recovery was interrupted, read `"$recovery/recovery-volume"` and identify the volume attached to any existing recovery container:
+If recovery was interrupted, identify the recorded volume and compare it with the container mount, if the container exists:
 
 ```bash
-docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' swonal-recovery
+if [ -f "$recovery/recovery-volume" ]; then
+    docker volume inspect "$(cat "$recovery/recovery-volume")"
+fi
+if docker container inspect swonal-recovery >/dev/null 2>&1; then
+    docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' swonal-recovery
+fi
 ```
 
-If the container owns the expected, fully restored volume, start it with `docker start swonal-recovery` if stopped and continue with the checks below. If restoration was incomplete or the volume is uncertain, stop and remove only the recovery container, retain its volume and the recorded volume name, and rename `recovery-volume` in the recovery directory before attempting a fresh restore. Keep both copies until verification is complete. If the container is absent, inspect the recorded volume before deciding whether to retain it and start a fresh recovery. Never use the original upgraded volume for this procedure.
+- If the container owns the expected, fully restored volume, start it with `docker start swonal-recovery` if stopped, then continue with the checks below.
+- Otherwise, retain the recovery volumes. Stop and remove only `swonal-recovery` if it exists. If the marker exists, archive it under a unique name before rerunning the rollback block (including when container creation failed):
+
+  ```bash
+  mv "$recovery/recovery-volume" "$(mktemp "$recovery/recovery-volume.retained.XXXXXXXX")"
+  ```
+
+Keep both copies until verification is complete. Never use the original upgraded volume for this procedure.
 
 Wait up to 60 seconds for the server's health endpoint from inside the isolated container. A timeout exits with a failure status. Inspect the container logs before retrying this check.
 
@@ -147,16 +160,19 @@ Inspect recovered workout records directly using the previous image's Prisma cli
 docker exec swonal-recovery node -e '
 const { PrismaClient } = require("@prisma/client");
 const db = new PrismaClient();
+const liveSession = { deletedAtMs: null };
+const liveSet = { deletedAtMs: null, session: liveSession };
 (async () => {
-  console.log("Sessions:", await db.workoutSession.count());
-  console.log("Sets:", await db.setLog.count());
+  console.log("Sessions:", await db.workoutSession.count({ where: liveSession }));
+  console.log("Sets:", await db.setLog.count({ where: liveSet }));
   const sessions = await db.workoutSession.findMany({
+    where: liveSession,
     orderBy: { startedAt: "desc" },
     take: 20,
     select: {
       id: true, startedAt: true, completedAt: true,
       user: { select: { name: true } },
-      setLogs: { select: {
+      setLogs: { where: { deletedAtMs: null }, select: {
         setNumber: true, repsCompleted: true, weightLb: true,
         exercise: { select: { name: true } }
       } }
@@ -167,11 +183,24 @@ const db = new PrismaClient();
   .finally(() => db.$disconnect());'
 ```
 
-The query displays the latest 20 sessions. Replace `take: 20` with a larger limit or filter by `id` to verify additional records. Treat the output as private workout data.
+The query displays the latest 20 live sessions and excludes deleted sets, matching the history view. Replace `take: 20` with a larger limit or add an `id` condition alongside `deletedAtMs: null` to verify additional records. Treat the output as private workout data.
 
-For inspection of **post-upgrade** workouts with the immediately preceding image, restore `"$snapshot"` into another fresh volume. On that disposable copy only, start Node directly, leaving the additive tables and nullable column in place:
+For inspection of **post-upgrade** workouts with the immediately preceding image, restore the verified post-upgrade archive into another fresh volume. The saved paths also work when resuming from a new shell. For snapshots created before the `after-snapshot` marker was introduced, set `snapshot` manually to the complete, verified `after.*` archive. On that disposable copy only, start Node directly, leaving the additive tables and nullable column in place:
 
 ```bash
+set -euo pipefail
+previous=$(cat "$recovery/previous-image")
+if [ -f "$recovery/after-snapshot" ]; then
+    snapshot=$(cat "$recovery/after-snapshot")
+else
+    : "${snapshot:?Set snapshot to the verified post-upgrade archive}"
+fi
+if docker container inspect swonal-inspect >/dev/null 2>&1; then
+    echo "Inspection container already exists; verify it before creating another." >&2
+    exit 1
+fi
+docker image inspect "$previous" >/dev/null
+tar -tf "$snapshot" | grep -Fx './swonal.db'
 inspect_volume=$(docker volume create)
 echo "Inspection volume: $inspect_volume"
 docker run --rm -i --network none -v "$inspect_volume:/data" alpine:3.24.2 tar -C /data -xpf - < "$snapshot"
