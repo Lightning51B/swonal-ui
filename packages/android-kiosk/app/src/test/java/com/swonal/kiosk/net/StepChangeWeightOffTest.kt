@@ -5161,6 +5161,59 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `a detached hold recovers at the actual Free Lift weight when the earlier send never lands`() =
+        checkDetachedHoldRecovery(reconnect = false)
+
+    @Test
+    fun `a detached hold needs fresh confirmation on the replacement daemon socket`() =
+        checkDetachedHoldRecovery(reconnect = true)
+
+    private fun checkDetachedHoldRecovery(reconnect: Boolean) = withRepo {
+        startRepo()
+        showFreeLift("Bench Press")
+        val user = userId("Alex")
+        repo.heldWeightLandMsForTest = 60_000L
+        withEmbeddedServer { port ->
+            val (ws, received) = companion(port)
+            repsCountedWeightOff()
+            ws.send(stepLoad("old", "ROPE", 45.0, user))
+            received.awaitStepLoad("old", "owed")
+            awaitButtonHolds(true)
+            repo.resetReps()
+            whileDaemonStreams(weightOn = false) {
+                received.awaitStepLoad("old", "sent")
+                ws.send("""{"type":"step_load","id":"restore","accessory":"BAR","userId":"$user","requireNoSession":true}""")
+                received.awaitStepLoad("restore", "sent")
+            }
+            awaitKioskSocketFlushed()
+            clearCommands()
+            assertEquals(201, postSession(port, """{"userId":"$user"}""").first)
+            if (reconnect) {
+                val original = repo.localDaemon.currentSocket()!!
+                repo.localDaemon.reconnectNow()
+                withTimeout(15_000) {
+                    while (repo.localDaemon.currentSocket().let { it == null || it === original }) delay(20)
+                }
+                awaitButtonHolds(true)
+                clearCommands()
+            }
+            repo.heldWeightLandMsForTest = 0L
+            holdPongs()
+            try {
+                whileDaemonStreams(weightOn = false, accessory = "BAR", targetLb = 25.0) { delay(400) }
+                awaitKioskSocketFlushed()
+                assertTrue(buttonHolds().isEmpty(), "a frame alone released the hold")
+            } finally {
+                answerHeldPings()
+            }
+            whileDaemonStreams(weightOn = false, accessory = "BAR", targetLb = 25.0) { awaitButtonHolds(false) }
+            awaitKioskSocketFlushed()
+            assertTrue(commands("set_weight").isEmpty(), "replayed the previous session load")
+            ws.close(1000, null)
+        }
+    }
+
+    @Test
     fun `a kiosk first set drops a no-session attachment queued during preparation`() = withRepo {
         startRepo()
         showFreeLift("Bench Press")

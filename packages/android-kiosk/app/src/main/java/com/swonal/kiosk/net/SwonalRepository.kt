@@ -5323,6 +5323,7 @@ class SwonalRepository(
          * daemon ran the send. Only that send's: one for an earlier send, or another step load's, never counts.
          */
         var weightAck: LocalDaemonFailSafeClient.WeightAck? = null
+        var successorCheck: SuccessorCheck? = null
         /** The intent [weightAck] is for, or -1 for none. */
         var weightAckSeq = -1L
         /** Whether the motor had its [weight] as it came in, with nothing sent or on its way since ([motorHasLoad]). */
@@ -6050,6 +6051,36 @@ class SwonalRepository(
         step.weightAckSeq = sent.seq
     }
 
+    private class SuccessorCheck(
+        val sessionId: String,
+        val startedAtMs: Long,
+        val ack: LocalDaemonFailSafeClient.WeightAck
+    )
+
+    /**
+     * A session change leaves only the button hold, never permission to replay the old command.
+     * After the normal landing interval, confirm the load now displayed by the direct daemon.
+     * A pong and matching weight-off telemetry must belong to this socket and session.
+     */
+    private fun confirmSuccessorLoadLocked(step: RemoteStepLoad, ws: WebSocket, frame: TelemetryFrame, now: Long) {
+        if (activeTelemetrySource != TelemetrySource.LOCAL || setRepTracker.setReps > 0) return
+        val session = localEngine.getSessionState().activeSessionId ?: return
+        val load = weightCommandFor(frame.targetWeightLb, frame.profileMode, frame.modifierPct)
+        if (!deliverableCommand(load).isShownBy(frame)) return
+        val check = step.successorCheck
+        if (check != null && check.sessionId == session && check.ack.ws === ws && check.ack.shows(frame)) {
+            if (check.ack.confirmed && localDaemon.currentSocket() === ws) {
+                step.weightShown = true
+                step.successorCheck = null
+                updateButtonEngageHoldLocked()
+                return
+            }
+            if (now - check.startedAtMs < HELD_WEIGHT_LAND_MS) return
+        }
+        val ack = localDaemon.pingAfter(ws) { !it.weightEnabled && load.isShownBy(it) } ?: return
+        step.successorCheck = SuccessorCheck(session, now, ack)
+    }
+
     /**
      * Called by [handleTelemetryFrame], under [telemetryLock], for a live [frame] after [settleRemoteStepLoad]: the
      * weight a held Companion step load waits for, still not settled [HELD_WEIGHT_LAND_MS] after it went out (a slow or
@@ -6088,6 +6119,11 @@ class SwonalRepository(
         if (isWeightCurrentlyEngaged() || motorBoardLinkLost() || loadBlockedNow()) return
         // Its lifter's only (a switch drops it at the next settle).
         if (step.userId != activeLifterKey() || step.sessionChanged()) return
+        // Probing and publishing a button hold take daemon locks, outside weightSendLock.
+        if (step.seq == detachedWeightSeq) {
+            if (followRemoteStepLoad(step)) confirmSuccessorLoadLocked(step, ws, frame, now)
+            return
+        }
         // Within the daemon's range as it is now, as an owed weight goes out ([carryOwedWeight]), and in standard if
         // experimental modes were turned off since ([setWeight] sends none then): the hold waits for that.
         val c = deliverableCommand(held)
