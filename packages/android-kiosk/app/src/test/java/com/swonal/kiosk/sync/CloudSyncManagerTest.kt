@@ -21,6 +21,7 @@ import com.swonal.kiosk.db.exportRestoreBundle
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.SyncPullResponse
 import com.swonal.kiosk.db.SyncPushResponse
+import com.swonal.kiosk.db.ProgramActivationDependency
 import com.swonal.kiosk.db.ProgramRun
 import com.swonal.kiosk.db.applyPulledSync
 import com.swonal.kiosk.db.countDirtySyncRows
@@ -84,8 +85,9 @@ class CloudSyncManagerTest {
     @Test
     fun programSwitchWaitsForReplacementAcrossBatchesAndRetries() = runBlocking {
         val active = TrainingProgram("first", "Next", listOf(listOf("missing")), id = "new", run = ProgramRun("new", 2))
-        val closure = active.copy(id = "old", weeks = listOf(listOf("ok")), run = ProgramRun("old", 2, status = "paused"))
-        val other = closure.copy(userId = "second", id = "other")
+        val closure = active.copy(id = "old", weeks = listOf(listOf("ok")), run =
+            ProgramRun("old", 2, status = "paused", activationDependency = ProgramActivationDependency(active.id, 2)))
+        val other = closure.copy(id = "other", run = ProgramRun("other", 1, status = "paused"))
         val rows = listOf(closure, other, active)
         assertEquals(listOf(other), rows.readyPrograms { it.id != active.id })
         for (response in listOf(SyncPushResponse(), SyncPushResponse(rejectedPrograms = listOf(active.id)))) {
@@ -581,6 +583,7 @@ class CloudSyncManagerTest {
         val prefs = SwonalPreferences(ctx)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val storesDeletions = AtomicBoolean(false)
+        val conflict = AtomicBoolean(false)
         val receivedDeletions = java.util.concurrent.atomic.AtomicInteger()
         val pushed = java.util.concurrent.atomic.AtomicReference(SyncPushRequest())
         val remote = java.util.concurrent.atomic.AtomicReference<TrainingProgram?>(null)
@@ -592,12 +595,18 @@ class CloudSyncManagerTest {
                     val files = HashMap<String, String>()
                     session.parseBody(files)
                     pushed.set(SwonalJson.decodeFromString(SyncPushRequest.serializer(), files["postData"].orEmpty()))
-                    receivedDeletions.addAndGet(pushed.get().programDeletions.size)
-                    val stored = if (storesDeletions.get()) ",\"programDeletions\":${pushed.get().programDeletions.size}" else ""
-                    json("""{"ok":true,"serverTimeMs":3000000,"acceptedCounts":{"programs":1$stored}}""")
+                    if (conflict.get()) {
+                        val id = pushed.get().programs.single().id
+                        json("""{"ok":true,"serverTimeMs":3000000,"rejectedPrograms":["$id"],"conflictingPrograms":["$id"]}""")
+                    } else {
+                        receivedDeletions.addAndGet(pushed.get().programDeletions.size)
+                        val stored = if (storesDeletions.get()) ",\"programDeletions\":${pushed.get().programDeletions.size}" else ""
+                        json("""{"ok":true,"serverTimeMs":3000000,"acceptedCounts":{"programs":1$stored}}""")
+                    }
                 }
                 "/api/sync/pull" -> json(SwonalJson.encodeToString(SyncPullResponse.serializer(),
-                    SyncPullResponse(serverTimeMs = 3000500, programs = listOfNotNull(remote.get()))))
+                    SyncPullResponse(serverTimeMs = 3000500, programs = if (conflict.get() && session.parms["since"] != "0")
+                        emptyList() else listOfNotNull(remote.get()))))
                 else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "application/json", "{}")
             }
         }
@@ -611,9 +620,16 @@ class CloudSyncManagerTest {
             runBlocking {
                 val user = db.createUser("Rob")
                 val routine = db.createTemplate(user.id, "Upper", null, emptyList())
-                val plan = db.createProgram(TrainingProgram(user.id, "Build", listOf(listOf(routine.id))))
                 sync()
-                val reply = plan.copy(run = plan.run!!.copy(revision = plan.run!!.revision + 1_000_000))
+                val plan = db.createProgram(TrainingProgram(user.id, "Build", listOf(listOf(routine.id))))
+                val reply = plan.copy(run = plan.run!!.copy(revision = plan.run!!.revision + 1_000_000, favorite = true))
+                conflict.set(true)
+                remote.set(reply)
+                sync()
+                assertTrue(db.listPrograms(user.id).single().run!!.favorite)
+                assertTrue(db.collectSyncPushRequest().programs.isEmpty())
+                conflict.set(false)
+                remote.set(null)
                 db.deleteProgram(ProgramChange(user.id, plan.id, "delete"))
                 // Ignored, with nothing sent back: only the missing count keeps it queued.
                 repeat(2) {

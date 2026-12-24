@@ -943,6 +943,7 @@ suspend fun SwonalDatabase.applyPulledSync(
     authorized: () -> Boolean = { true },
     /** The rows come from a backup file, not from the server: program deletions are queued for the server. */
     fromBackup: Boolean = false,
+    conflictingRevisions: Map<String, Long> = emptyMap(),
     /**
      * The workouts in progress (read inside the transaction): the active one and any being finished.
      * A pull never edits or deletes them.
@@ -1206,9 +1207,11 @@ suspend fun SwonalDatabase.applyPulledSync(
     // Recheck in this transaction, including edits made after the push snapshot.
     // Explicit restore still uses the normal newer-revision rule.
     for (plan in pull.programs) {
-        if (preservePendingPrograms && c.prepare("SELECT dirty_sync FROM training_programs WHERE id=?").useStmt {
+        // Only a strictly newer server run can replace the exact rejected revision.
+        // insertProgram checks revision ordering and ownership in this transaction.
+        if (preservePendingPrograms && c.prepare("SELECT dirty_sync, run_revision FROM training_programs WHERE id=?").useStmt {
                 it.bindText(1, plan.id)
-                it.step() && it.getInt(0) != 0
+                it.step() && it.getInt(0) != 0 && it.getLong(1) != conflictingRevisions[plan.id]
             }) continue
         insertProgram(c, plan, false)
     }

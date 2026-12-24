@@ -251,6 +251,25 @@ class ProgramDeletionTest {
     }
 
     @Test
+    fun `deleting a replacement releases only the switch that depends on it`() = withDb { db ->
+        val user = db.createUser("Switch")
+        val routine = db.routine(user.id)
+        val first = db.program(user.id, "First", routine)
+        val second = db.program(user.id, "Second", routine)
+        val third = db.program(user.id, "Third", routine)
+        val before = db.collectSyncPushRequest()
+        val original = before.programs.single { it.id == first.id }
+        assertEquals(second.id, original.state.activationDependency?.id)
+        db.markPushedClean(before)
+        db.delete(third)
+        val released = db.collectSyncPushRequest().programs.single()
+        assertEquals(second.id, released.id)
+        assertEquals("paused", released.state.status)
+        assertEquals(null, released.state.activationDependency)
+        assertEquals(original.state, db.listPrograms(user.id).single { it.id == first.id }.state)
+    }
+
+    @Test
     fun `deleted activation excludes legacy ownership from surviving prior history on later replay`() = withDb { db ->
         val user = db.createUser("Legacy owner")
         val routine = db.routine(user.id)

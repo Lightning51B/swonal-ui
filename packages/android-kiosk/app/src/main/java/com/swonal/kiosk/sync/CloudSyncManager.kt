@@ -262,19 +262,20 @@ class CloudSyncManager(
 
             // 1. Push dirty local rows idempotently. The first push a server answers as edit-aware
             // (PR 14b) marks the history edits and deletions an older server dropped, and pushes them.
-            val pushResp = pushDirtyRows(peer, programTargets)
+            val conflicts = mutableMapOf<String, Long>()
+            val pushResp = pushDirtyRows(peer, programTargets, conflicts)
             // Program targets predate attribution. Only trust an explicit push acknowledgement.
             val clockPeer = pushResp.programClocksEpoch?.let { "$base\n$it" } ?: base
             val replayClocks = pushResp.programClocksSync && db.getSetting("program_clocks_sync_base") != clockPeer &&
                 db.queueProgramClockReplay(clockPeer)
             val replayHistory = pushResp.historyEditSync && db.noteServerHistoryEditSync(true) > 0
             if (replayHistory || replayClocks) {
-                pushDirtyRows(peer, programTargets)
+                pushDirtyRows(peer, programTargets, conflicts)
             }
 
             // 2. Pull from server (full pull on initial sync, delta cursor thereafter)
             val fullProgramPull = programTargets && db.getSetting("program_targets_sync_base") != base
-            val cursor = if (isInitialSync || fullProgramPull) {
+            val cursor = if (isInitialSync || fullProgramPull || conflicts.isNotEmpty()) {
                 0L
             } else {
                 db.getSetting(LocalWorkoutEngine.SETTING_SYNC_CURSOR_MS)?.toLongOrNull() ?: 0L
@@ -284,7 +285,7 @@ class CloudSyncManager(
             val pull = pulled.copy(templates = pulled.templates.filterNot { it.id in protectedIds })
             // Stopping the scheduler alone does not invalidate a full pull already
             // received for this peer. URL, mode or credential changes still do.
-            db.applyPulledSync(pull, preservePendingPrograms = true,
+            db.applyPulledSync(pull, preservePendingPrograms = true, conflictingRevisions = conflicts,
                 authorized = peer::sameConfiguration, inProgress = ::inProgressSessionIds)
             check(peer.sameConfiguration()) { "Sync settings changed" }
             db.setSetting(LocalWorkoutEngine.SETTING_SYNC_CURSOR_MS, pull.serverTimeMs.toString())
@@ -331,7 +332,9 @@ class CloudSyncManager(
     }
 
     /** Pushes dirty rows, retaining native templates until the peer can preserve their targets. */
-    private suspend fun pushDirtyRows(peer: Peer, programTargets: Boolean): com.swonal.kiosk.db.SyncPushResponse {
+    private suspend fun pushDirtyRows(
+        peer: Peer, programTargets: Boolean, conflicts: MutableMap<String, Long>
+    ): SyncPushResponse {
         val base = peer.base
         if (!programTargets) {
             // A legacy pull may skip native template updates while advancing its ordinary cursor.
@@ -345,7 +348,12 @@ class CloudSyncManager(
             peer.verify()
             val result = pushBatch(peer, rows)
             if (result.conflictingPrograms.isNotEmpty()) {
-                warnings.add("Program edits conflict with Home Server. Compare schedules and save the intended changes again.")
+                // A conflict can arrive in any batch, after the cursor passed the server edit.
+                val rejected = result.conflictingPrograms.toSet()
+                for (plan in rows.programs) {
+                    if (plan.id in rejected) conflicts[plan.id] = plan.run?.revision ?: 0L
+                }
+                warnings.add("Program edits conflict with Home Server. Check the synced schedule before editing again.")
             }
             if (result.rejectedTemplates.isNotEmpty() ||
                 result.rejectedPrograms.any { it !in result.conflictingPrograms }) {
@@ -812,8 +820,8 @@ private fun List<TrainingProgram>.switchOwners(): Set<String> {
 // Apply the same dependency rule to legacy targets, deferred templates and oversized rows.
 internal fun List<TrainingProgram>.readyPrograms(ready: (TrainingProgram) -> Boolean): List<TrainingProgram> {
     val (send, held) = partition(ready)
-    val blocked = held.filter { it.activating }.mapTo(mutableSetOf()) { it.userId }
-    return send.filterNot { !it.activating && it.userId in blocked }
+    val blocked = held.mapTo(mutableSetOf()) { it.id }
+    return send.filterNot { it.run?.activationDependency?.id in blocked }
 }
 
 internal suspend fun List<TrainingProgram>.activateBeforeClosing(
@@ -825,9 +833,9 @@ internal suspend fun List<TrainingProgram>.activateBeforeClosing(
     for (rows in opening.batches(available) { it.wireBytes() }) {
         val result = send(rows)
         val supported = "programs" in result.acceptedCounts || result.rejectedPrograms.isNotEmpty()
-        rows.filter { !supported || it.id in result.rejectedPrograms }.mapTo(blocked) { it.userId }
+        rows.filter { !supported || it.id in result.rejectedPrograms }.mapTo(blocked) { it.id }
     }
-    return rest.filterNot { it.userId in blocked }
+    return rest.filterNot { it.run?.activationDependency?.id in blocked }
 }
 
 private const val PUSH_LIMIT = 2 * 1024 * 1024

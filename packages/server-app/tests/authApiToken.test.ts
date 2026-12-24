@@ -182,6 +182,8 @@ describe('logging in does not lock out kiosks paired with SWONAL_API_TOKEN', () 
     delete process.env.SWONAL_API_TOKEN;
     try {
       updateRuntimeSettings({ authTrustLocalhost: true });
+      const local = await fetch(baseUrl + '/api/auth/token');
+      expect(await local.json()).toMatchObject({ environmentToken: false, apiToken: expect.any(String) });
       const untrust = () => fetch(baseUrl + '/api/auth/configure', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ trustLocalhost: false }),
@@ -199,6 +201,8 @@ describe('logging in does not lock out kiosks paired with SWONAL_API_TOKEN', () 
       expect(isRequestAuthenticated(lanRequest({ authorization: 'Bearer ' + token }))).toBe(true);
       process.env.SWONAL_API_TOKEN = ENV_TOKEN;
       expect((await disable(ENV_TOKEN)).status).toBe(200);
+      const remote = await fetch(baseUrl + '/api/auth/token', { headers: { Authorization: 'Bearer ' + ENV_TOKEN } });
+      expect(await remote.json()).toMatchObject({ environmentToken: true, apiToken: ENV_TOKEN });
       expect(isRequestAuthenticated(lanRequest({ authorization: 'Bearer ' + ENV_TOKEN }))).toBe(true);
     } finally {
       fs.writeFileSync(settingsFile, JSON.stringify({ authTrustLocalhost: false }), 'utf8');

@@ -230,7 +230,7 @@ export async function createSwonalServer(
   app.use('/media', (req, res, next) => {
     // Match the decoded filename served by express.static, including escaped names and range requests.
     let name: string;
-    try { name = path.basename(decodeURIComponent(req.path)); }
+    try { name = path.basename(path.posix.normalize(decodeURIComponent(req.path))); }
     catch { res.status(400).end(); return; }
     if (/^program-.*\.mp4$/i.test(name)) {
       res.set('Cache-Control', 'private, no-store');

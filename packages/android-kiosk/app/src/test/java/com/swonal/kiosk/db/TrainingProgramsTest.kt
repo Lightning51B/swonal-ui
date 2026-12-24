@@ -203,6 +203,12 @@ class TrainingProgramsTest {
             val remote = plan.state.copy(revision = plan.state.revision + 1, moves = mapOf(0 to 42L))
             val pull = SyncPullResponse(programs = listOf(plan.copy(run = remote)))
             repeat(2) { db.applyPulledSync(pull, preservePendingPrograms = true) }
+            // A rejection for an earlier snapshot cannot release a newer local edit.
+            db.applyPulledSync(pull, preservePendingPrograms = true,
+                conflictingRevisions = mapOf(plan.id to plan.state.revision - 1))
+            val tied = plan.copy(run = remote.copy(revision = plan.state.revision))
+            db.applyPulledSync(SyncPullResponse(programs = listOf(tied)), preservePendingPrograms = true,
+                conflictingRevisions = mapOf(plan.id to plan.state.revision))
             assertEquals(plan, db.collectSyncPushRequest().programs.single())
             db.markPushedClean(pending)
             db.applyPulledSync(pull, preservePendingPrograms = true)

@@ -404,6 +404,9 @@ it('keeps the previous run active when a discarded activation and its dependent 
   await push({ programs: [valid] });
   expect((await push({ programs: [{ ...closure, run: { ...closure.run, revision: 400, activationDependency: { id: valid.id, revision: 400 } } }] })).rejectedPrograms).toEqual([]);
   expect((await listPrograms(user.id)).find(p => p.id === previous.id)?.run.status).toBe('paused');
+  await push({ programDeletions: [{ id: valid.id, userId: user.id, deletedAtMs: 500 }] });
+  const survivor = (await listPrograms(user.id)).find(p => p.id === previous.id)!;
+  expect(survivor.run).toMatchObject({ status: 'paused', activationDependency: null, revision: 500 });
 });
 
 it('preserves legacy session ownership from a deleted active run across later history and stale run edits', async () => {

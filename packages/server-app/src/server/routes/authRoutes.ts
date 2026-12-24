@@ -79,7 +79,7 @@ export function createAuthRouter(): Router {
       return;
     }
     const apiToken = ensureApiToken();
-    res.json({ apiToken });
+    res.json({ apiToken, environmentToken: Boolean(process.env.SWONAL_API_TOKEN?.trim()) });
   });
 
   router.post('/configure', (req, res, next) => {

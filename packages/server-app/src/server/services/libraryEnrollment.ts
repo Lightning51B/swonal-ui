@@ -353,6 +353,8 @@ export async function standaloneWorkout(input: unknown) {
   const blocks = libraryBlocks(await readProgramLibrary(undefined, workoutId),
     new Map(exercises.map((e) => [e.id, e.accessory])));
   const tpl = await prisma.$transaction(async tx => {
+    if (!(await tx.user.findFirst({ where: { id: userId, deletedAt: null } })))
+      throw new InvalidProgram('Unknown lifter.');
     for (let replacement = 0; ; replacement++) {
       const slotId = replacement === 0 ? id : stableId(`${id}:${replacement}`);
       const saved = await tx.workoutTemplate.findUnique({ where: { id: slotId } });

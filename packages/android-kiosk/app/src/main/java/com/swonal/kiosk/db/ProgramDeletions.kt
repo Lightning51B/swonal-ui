@@ -109,7 +109,10 @@ private fun keepRunsAsShown(c: SQLiteConnection, deletion: ProgramDeletion) {
             (windows + deleted.prior.filter { it[2] < closed || (it[2] == closed && deletedIndex < i) })
                 .map { listOf(maxOf(start, it[0]), minOf(end, it[1]), closed) }.filter { it[0] < it[1] }
         }
-        plan to run.copy(priorExclusions = (run.priorExclusions + exclusions).distinct())
+        plan to run.copy(
+            activationDependency = run.activationDependency?.takeUnless { it.id == deletion.id },
+            priorExclusions = (run.priorExclusions + exclusions).distinct()
+        )
     }
     // Storing one run as paused takes away the activation that kept another paused, so look again until
     // nothing changes. Runs the deletion doesn't touch keep their revision: raising it would beat an edit

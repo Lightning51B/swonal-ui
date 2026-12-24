@@ -161,7 +161,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
   const [trustLocalhost, setTrustLocalhost] = useState(true);
   const [envLocked, setEnvLocked] = useState(false);
   const [passcodeDraft, setPasscodeDraft] = useState('');
-  const [apiToken, setApiToken] = useState<string | null>(null);
+  const [storedToken, setApiToken] = useState<string | null>(null);
+  const [environmentToken, setEnvironmentToken] = useState(false);
+  const apiToken = authEnabled || environmentToken ? storedToken : null;
   const [authMsg, setAuthMsg] = useState<string | null>(null);
 
   // Network & Base URL Override
@@ -311,8 +313,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
 
     void fetch('/api/auth/token')
       .then((r) => (r.ok ? r.json() : null))
-      .then((tk: { apiToken?: string } | null) => {
-        if (tk?.apiToken) setApiToken(tk.apiToken);
+      .then((tk: { apiToken?: string; environmentToken?: boolean } | null) => {
+        if (tk?.apiToken) {
+          setEnvironmentToken(Boolean(tk.environmentToken));
+          setApiToken(tk.apiToken);
+        }
       })
       .catch(() => {});
 
@@ -2014,6 +2019,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                   </div>
                 </div>
                 <p className="font-mono text-xs break-all">{mcpHttpUrl}</p>
+                {!(authEnabled || apiToken) && (
+                  <p className="text-[11px] opacity-70">Set a passcode or configure SWONAL_API_TOKEN to enable remote MCP access.</p>
+                )}
                 {(authEnabled || apiToken) && (
                   <p className="text-[11px] opacity-70">
                     Pass your API token via the <span className="font-mono">Authorization: Bearer &lt;token&gt;</span> HTTP header (included in the JSON config below).

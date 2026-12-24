@@ -78,7 +78,11 @@ async function removeDeletedProgram(tx: Prisma.TransactionClient, { id, userId, 
     const exclusions = run.prior.flatMap(([start, end, closed]) =>
       [...windows, ...deleted.prior.filter(([, , priority]) => priority < closed || (priority === closed && deletedIndex < i))]
         .map(([a, b]) => [Math.max(start, a), Math.min(end, b), closed]).filter(([a, b]) => a < b));
-    return [{ plan, effective: { ...run, priorExclusions: retainPrior(run.priorExclusions, exclusions) } }];
+    return [{ plan, effective: {
+      ...run,
+      activationDependency: run.activationDependency?.id === id ? null : run.activationDependency,
+      priorExclusions: retainPrior(run.priorExclusions, exclusions),
+    } }];
   });
   for (let i = 0; i < remaining.length; i++) {
     const withoutDeleted = resolveRunWindows(remaining.map(({ plan }) => plan));

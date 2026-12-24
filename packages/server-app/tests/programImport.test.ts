@@ -158,6 +158,13 @@ it('imports only program workouts and their missing movements, without overwriti
     const { id: userId } = await prisma.user.create({ data: { name: 'Test' } });
     const prepare = () => fetch(url + '/workouts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId, workoutId: 'w' }) }).then(r => r.json());
+    const deleted = await prisma.user.create({ data: { name: 'Deleted', deletedAt: new Date() } });
+    for (const invalid of ['missing', deleted.id]) {
+      const response = await fetch(url + '/workouts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: invalid, workoutId: 'w' }) });
+      expect(response.status).toBe(400);
+      expect(await prisma.workoutTemplate.count({ where: { userId: invalid } })).toBe(0);
+    }
     const template = await prepare();
     expect(template.blocks[0].items[0].exerciseId).toBe(id);
     expect((await prepare()).id).toBe(template.id);
@@ -353,7 +360,8 @@ it('creates new movements once and rejects a mismatched V1 setup before publicat
     const clip = await fetch(clipUrl);
     expect(clip.status).toBe(200);
     expect(clip.headers.get('cache-control')).toContain('no-store');
-    for (const url of [clipUrl, clipUrl.replace('program-', '%70rogram-')]) {
+    expect((await fetch(clipUrl + '%ZZ')).status).toBe(400);
+    for (const url of [clipUrl, clipUrl.replace('program-', '%70rogram-'), clipUrl + '%2Funused%2F..']) {
       expect((await fetch(url, { headers: { 'X-Forwarded-For': '192.0.2.1', Range: 'bytes=0-8' } })).status).toBe(401);
     }
     expect((await (await upload('neutral-curl', 2)).json()).movementsAdded).toBe(0);
