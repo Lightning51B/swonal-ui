@@ -3,7 +3,7 @@
 `swonal-ui` runs **100% standalone** on your rooted Tonal V1 tablet by default. Deploying `server-app` on an always-on home server, NAS, Raspberry Pi, or VPS is **optional**, and gives you:
 
 - **24/7 MCP Agent Endpoints** (`/mcp/sse` and `/mcp`) so AI assistants (Claude Desktop, Cursor, etc.) can inspect your strength history and queue workouts even while the Tonal is asleep.
-- **Bidirectional Kiosk Sync** (`/api/sync/*` and `/ws/sync`) for multi-device web access (`http://<SERVER_IP>:3000`) and live telemetry relay.
+- **Bidirectional Kiosk Sync** (`/api/sync/*` and `/ws/sync`) for multi-device web access (`https://<YOUR_SWONAL_DOMAIN>`) and live telemetry relay.
 - **Persistent SQLite Storage + Automatic Rotating Backups** in `/data/backups`.
 - **Centralized Home Assistant MQTT Auto-Discovery** and webhooks.
 
@@ -263,15 +263,14 @@ docker compose -f docker-compose.server.yml up -d --build
 
 ## 2. Pair the Tonal Kiosk
 
-Once `http://<SERVER_IP>:3000` is reachable on your network:
+Use HTTPS or an encrypted tunnel for kiosk pairing and MCP, including on a private LAN. The examples assume an HTTPS reverse proxy that also forwards WebSocket connections.
 
 1. On the Tonal wall display, open **Application Settings → Cloud & Home Server Sync** *(also accessible via **Menu → Standalone & Home Server Sync**)*.
 2. Switch the mode from **Standalone (Offline-First)** to **Home / Cloud Server Sync**.
 3. Enter your server URL:
    ```text
-   http://<SERVER_IP>:3000
+   https://<YOUR_SWONAL_DOMAIN>
    ```
-   *(Or your HTTPS reverse-proxy URL if exposing remotely.)*
 4. Enter the matching `SWONAL_API_TOKEN` from `.env` as the **API Token** in the Kiosk sync settings.
 5. Save and trigger a sync. Your Kiosk will now sync lifters, routines, completed sessions, PRs, and queued MCP workouts over `/api/sync/*` and `/ws/sync` — and seamlessly continue offline if the server is temporarily unavailable.
 
@@ -281,22 +280,12 @@ Once `http://<SERVER_IP>:3000` is reachable on your network:
 
 `server-app` exposes two built-in HTTP MCP endpoints:
 
-- **Streamable HTTP endpoint (2025-03-26 spec, recommended):** `http://<SERVER_IP>:3000/mcp`
-- **Legacy SSE endpoint (2024-11-05 spec):** `http://<SERVER_IP>:3000/mcp/sse`
+- **Streamable HTTP endpoint (2025-03-26 spec, recommended):** `https://<YOUR_SWONAL_DOMAIN>/mcp`
+- **Legacy SSE endpoint (2024-11-05 spec):** `https://<YOUR_SWONAL_DOMAIN>/mcp/sse`
 
 Workouts queued via `queue_workout_for_session` while your Tonal is asleep are stored on the server and automatically pushed to the Kiosk the next time it wakes.
 
 ### Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
-
-```json
-{
-  "mcpServers": {
-    "swonal": {
-      "url": "http://<SERVER_IP>:3000/mcp"
-    }
-  }
-}
-```
 
 For network access, pass the token in an HTTP header:
 
@@ -304,7 +293,7 @@ For network access, pass the token in an HTTP header:
 {
   "mcpServers": {
     "swonal": {
-      "url": "http://<SERVER_IP>:3000/mcp",
+      "url": "https://<YOUR_SWONAL_DOMAIN>/mcp",
       "headers": {
         "Authorization": "Bearer <YOUR_SWONAL_API_TOKEN>"
       }
@@ -315,7 +304,7 @@ For network access, pass the token in an HTTP header:
 
 ### Claude Desktop (`claude_desktop_config.json`)
 
-Use `mcp-remote` (via `npx`) to bridge Claude Desktop to the server's MCP endpoint (pass `--allow-http` only when connecting over plain `http://` on a trusted private LAN; omit it for `https://` or `localhost`):
+Use `mcp-remote` via `npx` to pass the bearer header over HTTPS.
 
 ```json
 {
@@ -325,26 +314,7 @@ Use `mcp-remote` (via `npx`) to bridge Claude Desktop to the server's MCP endpoi
       "args": [
         "-y",
         "mcp-remote",
-        "http://<SERVER_IP>:3000/mcp",
-        "--allow-http"
-      ]
-    }
-  }
-}
-```
-
-For network access, pass the bearer header via `mcp-remote` (use `https://` when connecting remotely, or `--allow-http` only on a trusted private LAN / encrypted tunnel):
-
-```json
-{
-  "mcpServers": {
-    "swonal": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "mcp-remote",
-        "http://<SERVER_IP>:3000/mcp",
-        "--allow-http",
+        "https://<YOUR_SWONAL_DOMAIN>/mcp",
         "--header",
         "Authorization: Bearer <YOUR_SWONAL_API_TOKEN>"
       ]
