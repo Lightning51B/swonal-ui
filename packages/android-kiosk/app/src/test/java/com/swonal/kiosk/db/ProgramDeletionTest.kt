@@ -324,12 +324,16 @@ class ProgramDeletionTest {
         val user = db.createUser("Lifter")
         val first = db.program(user.id, "First", db.routine(user.id))
         val second = db.program(user.id, "Second", db.routine(user.id, "Lower"))
-        // Two programs made in the same millisecond overlap, so the kept run may get a new revision.
-        suspend fun shown() = db.listPrograms(user.id).single { it.id == first.id }.let { it.copy(run = it.state.copy(revision = 1)) }
+        suspend fun shown() = db.listPrograms(user.id).single { it.id == first.id }
         val before = shown()
         assertEquals("paused", before.state.status)
+        assertEquals(second.id, before.state.activationDependency?.id)
         db.delete(second)
-        assertEquals(before, shown())
+        val after = shown()
+        assertTrue(after.state.revision > before.state.revision)
+        assertEquals(before.copy(run = before.state.copy(
+            revision = after.state.revision, activationDependency = null
+        )), after)
         assertEquals(1, db.listPrograms(user.id).size)
     }
 

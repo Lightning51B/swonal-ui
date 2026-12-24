@@ -1209,10 +1209,13 @@ suspend fun SwonalDatabase.applyPulledSync(
     for (plan in pull.programs) {
         // Only a strictly newer server run can replace the exact rejected revision.
         // insertProgram checks revision ordering and ownership in this transaction.
-        if (preservePendingPrograms && c.prepare("SELECT dirty_sync, run_revision FROM training_programs WHERE id=?").useStmt {
+        if (preservePendingPrograms) {
+            val pending = c.prepare("SELECT run_revision FROM training_programs WHERE id=? AND dirty_sync=1").useStmt {
                 it.bindText(1, plan.id)
-                it.step() && it.getInt(0) != 0 && it.getLong(1) != conflictingRevisions[plan.id]
-            }) continue
+                it.step() && it.getLong(0) != conflictingRevisions[plan.id]
+            }
+            if (pending) continue
+        }
         insertProgram(c, plan, false)
     }
 
