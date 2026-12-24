@@ -88,7 +88,10 @@ class CloudSyncManagerTest {
         val closure = active.copy(id = "old", weeks = listOf(listOf("ok")), run =
             ProgramRun("old", 2, status = "paused", activationDependency = ProgramActivationDependency(active.id, 2)))
         val other = closure.copy(id = "other", run = ProgramRun("other", 1, status = "paused"))
-        val rows = listOf(closure, other, active)
+        val earlier = closure.copy(id = "earlier", run = ProgramRun("earlier", 1, status = "paused",
+            activationDependency = ProgramActivationDependency(closure.id, 1)))
+        val rows = listOf(earlier, closure, other, active)
+        assertEquals(rows, rows.readyPrograms { true })
         assertEquals(listOf(other), rows.readyPrograms { it.id != active.id })
         for (response in listOf(SyncPushResponse(), SyncPushResponse(rejectedPrograms = listOf(active.id)))) {
             assertEquals(listOf(other), rows.activateBeforeClosing(4096) {
@@ -96,7 +99,7 @@ class CloudSyncManagerTest {
                 response
             })
         }
-        assertEquals(listOf(closure, other), rows.activateBeforeClosing(4096) {
+        assertEquals(listOf(earlier, closure, other), rows.activateBeforeClosing(4096) {
             assertEquals(listOf(active), it)
             SyncPushResponse(acceptedCounts = mapOf("programs" to 1))
         })

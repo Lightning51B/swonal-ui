@@ -41,6 +41,7 @@ import {
   HomeAssistantMediaPlayer,
   MusicProviderConfigs,
 } from '../types';
+import { remoteMcpConfig } from '../utils/remoteMcpConfig';
 import { liveModeLabel } from '../utils/modePicks';
 import { getContrastTextColor } from '../utils/units';
 import { isBarExerciseId, shownLb, totalSuffix } from '../utils/barWeight';
@@ -179,6 +180,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
     if (typeof window === 'undefined') return '';
     return window.localStorage.getItem('swonal_base_url_override') ?? '';
   });
+  const [confirmedTunnel, setConfirmedTunnel] = useState<string | null>(null);
   const [baseUrlDraft, setBaseUrlDraft] = useState<string>(baseUrlOverride);
   const [baseUrlSavedMsg, setBaseUrlSavedMsg] = useState<string | null>(null);
 
@@ -860,24 +862,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
 
   const isEmbeddedKioskServer = networkInfo !== null && !networkInfo.mcpStdioPath;
   const mcpHttpUrl = `${effectiveMcpBaseUrl}/mcp`;
-  const mcpHttpJson = JSON.stringify(
-    {
-      mcpServers: {
-        'swonal-ui': {
-          url: mcpHttpUrl,
-          ...((authEnabled || apiToken)
-            ? {
-                headers: {
-                  Authorization: `Bearer ${apiToken || '<YOUR_SWONAL_API_TOKEN>'}`,
-                },
-              }
-            : {}),
-        },
-      },
-    },
-    null,
-    2
+  const { config, canConfirmTunnel } = remoteMcpConfig(
+    mcpHttpUrl, apiToken, authEnabled, Boolean(baseUrlOverride || networkInfo?.publicUrl), confirmedTunnel
   );
+  const mcpHttpJson = JSON.stringify(config, null, 2);
   const mcpStdioJson = JSON.stringify(
     {
       mcpServers: {
@@ -2022,10 +2010,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                 {!(authEnabled || apiToken) && (
                   <p className="text-[11px] opacity-70">Set a passcode or configure SWONAL_API_TOKEN to enable remote MCP access.</p>
                 )}
-                {(authEnabled || apiToken) && (
+                {(authEnabled || apiToken) && (config.mcpServers['swonal-ui'].headers ? (
+                  <p className="text-[11px] opacity-70">The JSON config includes the Authorization header.</p>
+                ) : (
                   <p className="text-[11px] opacity-70">
-                    Pass your API token via the <span className="font-mono">Authorization: Bearer &lt;token&gt;</span> HTTP header (included in the JSON config below).
+                    Token omitted. Set an HTTPS public URL or Base URL Override in Network settings for remote MCP access.
                   </p>
+                ))}
+                {canConfirmTunnel && (
+                  <label className="flex items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={confirmedTunnel === mcpHttpUrl}
+                      onChange={e => setConfirmedTunnel(e.target.checked ? mcpHttpUrl : null)}
+                    />
+                    This endpoint uses an encrypted tunnel from my MCP client. Include the bearer header.
+                  </label>
                 )}
               </div>
 

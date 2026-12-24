@@ -817,11 +817,24 @@ private fun List<TrainingProgram>.switchOwners(): Set<String> {
     return filterNot { it.activating }.mapTo(mutableSetOf()) { it.userId }.intersect(opening)
 }
 
+// A blocked activation also blocks every earlier switch that depends on it.
+private fun List<TrainingProgram>.withoutBlockedSwitches(blocked: MutableSet<String>): List<TrainingProgram> {
+    if (blocked.isEmpty()) return this
+    val dependents = groupBy { it.run?.activationDependency?.id }
+    val pending = ArrayDeque(blocked)
+    while (pending.isNotEmpty()) {
+        for (plan in dependents[pending.removeFirst()].orEmpty()) {
+            if (blocked.add(plan.id)) pending.addLast(plan.id)
+        }
+    }
+    return filterNot { it.id in blocked }
+}
+
 // Apply the same dependency rule to legacy targets, deferred templates and oversized rows.
 internal fun List<TrainingProgram>.readyPrograms(ready: (TrainingProgram) -> Boolean): List<TrainingProgram> {
     val (send, held) = partition(ready)
     val blocked = held.mapTo(mutableSetOf()) { it.id }
-    return send.filterNot { it.run?.activationDependency?.id in blocked }
+    return send.withoutBlockedSwitches(blocked)
 }
 
 internal suspend fun List<TrainingProgram>.activateBeforeClosing(
@@ -835,7 +848,7 @@ internal suspend fun List<TrainingProgram>.activateBeforeClosing(
         val supported = "programs" in result.acceptedCounts || result.rejectedPrograms.isNotEmpty()
         rows.filter { !supported || it.id in result.rejectedPrograms }.mapTo(blocked) { it.id }
     }
-    return rest.filterNot { it.run?.activationDependency?.id in blocked }
+    return rest.withoutBlockedSwitches(blocked)
 }
 
 private const val PUSH_LIMIT = 2 * 1024 * 1024
