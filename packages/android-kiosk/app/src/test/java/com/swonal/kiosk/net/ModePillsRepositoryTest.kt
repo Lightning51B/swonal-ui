@@ -243,6 +243,16 @@ class ModePillsRepositoryTest {
     }
 
     @Test
+    fun `sheet applies the resolved selection once and ignores a changed starting mode`() = withRepo {
+        readHealth(COMPOSITE_HEALTH) { it.compositeModesSupported }
+        daemonShows("chains+burnout", 40)
+        repo.applyModeSelection("eccentric", "standard")
+        repo.applyModeSelection("chains", "chains+burnout")
+        awaitWeightSends(1)
+        assertEquals(listOf("chains 40%"), weightSends())
+    }
+
+    @Test
     fun `with a daemon that runs combined modes, the pills send them`() = withRepo {
         readHealth(COMPOSITE_HEALTH) { it.compositeModesSupported }
         daemonShows("chains", 40)

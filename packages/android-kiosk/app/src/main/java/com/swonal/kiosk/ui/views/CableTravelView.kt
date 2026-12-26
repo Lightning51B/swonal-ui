@@ -142,7 +142,7 @@ class CableTravelView @JvmOverloads constructor(
         val bottomBlockH = 40f * density
         val trackTop = cachedTopLabelY + 10f * density
         val trackBottom = (hf - bottomBlockH).coerceAtLeast(trackTop + 80f * density)
-        val trackW = (48f * density).coerceAtMost(wf * 0.62f)
+        val trackW = (21.5f * density).coerceAtMost(wf * 0.62f)
         cachedOuterRadius = trackW * 0.5f
 
         outerRect.set(cachedCx - trackW * 0.5f, trackTop, cachedCx + trackW * 0.5f, trackBottom)

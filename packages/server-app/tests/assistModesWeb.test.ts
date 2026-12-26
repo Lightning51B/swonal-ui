@@ -391,7 +391,11 @@ describe('web kiosk and Companion wiring', () => {
 
   it('lights and taps the live pills through the mode picks', () => {
     for (const view of [kiosk, companion]) {
-      expect(view).toMatch(
+      if (view === kiosk) {
+        expect(view).toContain('isPillLit(draftMode.mode, id)');
+        expect(view).toContain('setDraftMode(prev => pillModePick(prev.mode, prev.modifierPct,');
+        expect(view).toContain('setWeight(telemetry.target_weight_lb, draftMode.mode, draftMode.modifierPct)');
+      } else expect(view).toMatch(
         /\{MODE_PILLS\.map\(\(id\) => \{\s*const active = isPillLit\(telemetry\.profile_mode, id\);[\s\S]{0,900}?onClick=\{\(\) => tapModePill\(id\)\}/
       );
       // Voice and coach go through setWeightMode (never turns an assist off), not the pill toggle; the Companion

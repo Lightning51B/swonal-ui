@@ -70,7 +70,9 @@ describe('kiosk view weight keypad wiring', () => {
       opens.push(at);
       at = src.indexOf('weightDialogRef.current?.showModal()', at + 1);
     }
-    expect(opens).toHaveLength(2);
+    // Both pointer and keyboard open the sheet. Its numeric button opens the keypad.
+    expect(src.split("togglePanel('Adjust resistance')")).toHaveLength(3);
+    expect(opens).toHaveLength(1);
     opens.forEach((open, i) => {
       // This open path's own seed: after the previous showModal, so one path can't vouch for another.
       const seed = src.lastIndexOf('setWeightInputDraft(currentShown);', open);

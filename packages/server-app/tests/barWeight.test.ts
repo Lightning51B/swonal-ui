@@ -434,7 +434,11 @@ describe('Smart Bar wiring in the web views', () => {
       expect(view).toContain('const activeBar = isBarMove(activeExercise);');
       expect(view).not.toMatch(/isBarMove\([^)]*ccessory/);
       expect(view).not.toContain('stepDisplayWeight');
-      expect(view.match(/setWeight\(stepPerArm\(telemetry\.target_weight_lb, -?step(Small|Large), activeUnit, activeBar\)\)/g)).toHaveLength(4);
+      if (view === kiosk) {
+        expect(view).toContain('[-stepLarge, stepLarge, -stepSmall, stepSmall].map');
+        expect(view).toContain('setDraftWeight(value => stepPerArm(value, delta, activeUnit, activeBar))');
+        expect(view).toContain('activeUnit, activeBar, telemetry.profile_mode');
+      } else expect(view.match(/setWeight\(stepPerArm\(telemetry\.target_weight_lb, -?step(Small|Large), activeUnit, activeBar\)\)/g)).toHaveLength(4);
     }
   });
 

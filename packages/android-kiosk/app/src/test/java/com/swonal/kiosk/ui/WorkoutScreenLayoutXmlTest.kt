@@ -20,7 +20,14 @@ class WorkoutScreenLayoutXmlTest {
     private val root: Element = DocumentBuilderFactory.newInstance()
         .newDocumentBuilder()
         .parse(File("src/main/res/layout/activity_kiosk.xml"))
-        .documentElement
+        .documentElement.apply {
+            val setup = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(File("src/main/res/layout/training_setup.xml")).documentElement
+            val include = getElementsByTagName("include").let { nodes ->
+                (0 until nodes.length).map { nodes.item(it) as Element }.single { it.getAttribute("layout") == "@layout/training_setup" }
+            }
+            include.parentNode.replaceChild(ownerDocument.importNode(setup, true), include)
+        }
 
     private fun Element.id(): String = getAttribute("android:id").substringAfter("@+id/")
 
@@ -49,7 +56,7 @@ class WorkoutScreenLayoutXmlTest {
         assertEquals("include", include.tagName)
         assertEquals("@layout/trainer_camera_panel", include.getAttribute("layout"))
         val layers = root.children().map { it.id() }
-        assertEquals(listOf("backdropView", "mainColumn", "trainerCameraPanel", "mediaStageOverlay", "authLockScrim"), layers)
+        assertEquals(listOf("backdropView", "mainColumn", "trainerCameraPanel", "panelBackdrop", "mediaStageOverlay", "authLockScrim"), layers)
         val panel = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File("src/main/res/layout/trainer_camera_panel.xml")).documentElement
         assertEquals("LinearLayout", panel.tagName)
@@ -108,32 +115,40 @@ class WorkoutScreenLayoutXmlTest {
         assertEquals(
             listOf(
                 "queuedWorkoutBanner", "exerciseSetupStage", "telemetrySlot", "liftSelectors",
-                "centerLoadStage", "movementNavigation", "setControlDeck", "nextRow", "footerRow"
+                "centerLoadStage", "guidedNav", "setControlDeck", "nextRow", "footerRow"
             ),
             order.dropWhile { it != "queuedWorkoutBanner" }
         )
         val cards = byId("exerciseSetupStage")!!.children().first()
         assertEquals(listOf("exerciseHeaderCard"), cards.children().map { it.id() })
-        val panel = byId("trainingPanel")!!
+        val panel = byId("panelBackdrop")!!
         assertEquals("gone", panel.getAttribute("android:visibility"))
         assertEquals("match_parent", panel.getAttribute("android:layout_height"))
-        assertEquals("exerciseSetupStage", (panel.parentNode as Element).id())
+        assertEquals("rootContainer", (panel.parentNode as Element).id())
+        assertEquals("center", byId("trainingPanel")!!.getAttribute("android:layout_gravity"))
         assertEquals("match_parent", (byId("formDemoCard")!!.parentNode as Element).getAttribute("android:layout_width"))
         fun assertHolds(card: String, vararg ids: String) {
             val inside = byId(card)!!.descendantIds()
             ids.forEach { assertTrue(it in inside, "$card does not hold $it") }
         }
         assertHolds("exerciseHeaderCard", "tvExerciseTitle", "formDemoCard", "btnRestoreFormDemo")
-        assertHolds("movementNavigation", "btnPrevExercise", "btnWorkoutLibrary", "btnNextExercise")
-        assertHolds("nextRow", "upNextCard", "btnTodayRoutine")
-        assertHolds("liftSelectors", "modeSelector", "precisionSelector", "setupSelector")
+        assertHolds("guidedNav", "btnPrevExercise", "guidedSet", "btnNextExercise")
+        assertHolds("nextRow", "upNextCard")
+        assertHolds("liftSelectors", "modeSelector", "assistSelector", "setupSelector")
         assertHolds("trainingPanel", "setupCard", "precisionRow", "quickTools", "closeTrainingPanel")
         assertHolds("precisionRow", "btnStepMinusLarge", "btnStepMinusSmall", "btnStepPlusSmall", "btnStepPlusLarge")
         assertHolds("quickTools", "btnPartnerMode", "btnHistory", "btnCompanionQr", "btnCalendar", "musicDock", "programStrip")
-        assertHolds("footerRow", "quickToolsButton", "btnHeartRatePill")
-        assertHolds("setupCard", "armSetupDiagram", "btnAccHandles", "btnAccBar", "btnAccRope", "btnAccStraps",
-            "btnModeStandard", "btnModeEccentric", "btnModeChains", "btnModeSmartFlex", "btnModeSpotter", "btnModeBurnout", "modifierControlRow")
-        assertHolds("setControlDeck", "btnRepMinus", "tvCompletedReps", "btnRepPlus", "btnCompleteSet", "btnCancelAutoComplete", "btnFinishWorkout")
+        assertHolds("footerRow", "quickToolsButton", "deviceLabel")
+        assertHolds("setupCard", "armSetupDiagram", "btnAccHandles", "btnAccBar", "btnAccRope", "btnAccStraps", "modifierControlRow")
+        assertHolds("modeChoices", "btnModeStandard", "btnModeEccentric", "btnModeChains", "btnModeSmartFlex", "btnModeSpotter", "btnModeBurnout")
+        assertHolds("repCorrection", "btnRepMinus", "btnRepPlus")
+        assertHolds("quickTools", "btnWorkoutLibrary", "btnHome", "prBadgePill", "btnHeartRatePill")
+        assertHolds("formDemoCard", "demoPlayback", "expandDemo")
+        assertHolds("setControlDeck", "tvCompletedReps", "btnCompleteSet", "btnCancelAutoComplete")
+        assertHolds("quickTools", "btnFinishWorkout", "btnTodayRoutine")
+        val wiring = File("src/main/java/com/swonal/kiosk/ui/MainActivity.kt").readText()
+        assertTrue(wiring.contains("binding.btnCancelAutoComplete.setOnClickListener { repo.cancelAutoComplete() }"))
+        assertTrue(wiring.substringAfter("binding.btnFinishWorkout.setOnClickListener {").substringBefore("}").contains("repo.finishWorkout()"))
     }
 
     @Test

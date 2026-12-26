@@ -9,8 +9,8 @@ interface KioskCableBarProps {
   subscribeLiveTelemetry: (listener: (frame: TelemetryFrame) => void) => () => void;
 }
 
-const INNER_TRACK_PX = 414; // 420px bar, less its border and the 2px inset
-const INNER_TRACK_TRAVEL_PX = INNER_TRACK_PX - 58; // less the 58px puck
+const INNER_TRACK_PX = 324; // 330px bar, less its border and the 2px inset
+const INNER_TRACK_TRAVEL_PX = INNER_TRACK_PX - 22; // less the 22px puck
 
 // Position, velocity and ROM only: no weight. The board measures each cable's position and speed but reports one
 // applied weight for its motor, which each cable pulls in full; the dial shows it ("… per side").
@@ -29,7 +29,7 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
         puckRef.current.style.transform = `translate3d(0, ${-offsetPx.toFixed(1)}px, 0)`;
       }
       if (trailRef.current) {
-        const trailFillPx = travelPct > 0 ? offsetPx + 29 : 0;
+        const trailFillPx = travelPct > 0 ? offsetPx + 11 : 0;
         trailRef.current.style.transform = `scaleY(${(trailFillPx / INNER_TRACK_PX).toFixed(4)})`;
         trailRef.current.style.opacity = travelPct > 0 ? '0.3' : '0';
       }
@@ -53,18 +53,18 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
 
     const initialPct = Math.max(0, Math.min((initialCable.position / 200) * 100, 100));
     const initialOffsetPx = (initialPct / 100) * INNER_TRACK_TRAVEL_PX;
-    const initialTrailFillPx = initialPct > 0 ? initialOffsetPx + 29 : 0;
+    const initialTrailFillPx = initialPct > 0 ? initialOffsetPx + 11 : 0;
 
     return (
       <div className="w-32 flex flex-col items-center gap-3 shrink-0">
         <span className="text-sm font-mono font-black uppercase tracking-widest opacity-75">
           {label}
         </span>
-        <div className="relative w-16 h-[420px] elevated-pill rounded-full overflow-hidden">
-          <div className="absolute inset-[2px] rounded-[29px] overflow-hidden">
+        <div className="relative w-[28px] h-[330px] elevated-pill rounded-full overflow-hidden">
+          <div className="absolute inset-[2px] rounded-[11px] overflow-hidden">
             <div
               ref={trailRef}
-              className="absolute inset-x-0 bottom-0 h-full origin-bottom rounded-b-[29px]"
+              className="absolute inset-x-0 bottom-0 h-full origin-bottom rounded-b-[11px]"
               style={{
                 backgroundColor: 'var(--accent-primary)',
                 opacity: initialPct > 0 ? 0.3 : 0,
@@ -74,7 +74,7 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
             />
             <div
               ref={puckRef}
-              className="absolute inset-x-0 bottom-0 h-[58px] rounded-full"
+              className="absolute inset-x-0 bottom-0 h-[22px] rounded-full"
               style={{
                 backgroundColor: 'var(--accent-primary)',
                 boxShadow: '0 0 20px var(--accent-glow)',

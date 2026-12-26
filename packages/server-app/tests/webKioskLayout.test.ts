@@ -15,26 +15,24 @@ const at = (text: string): number => {
 };
 
 describe("the web kiosk is grouped like the machine's own screen", () => {
-  it('keeps adjustments in the demo area and puts the set controls below the dial', () => {
+  it('keeps adjustments in floating sheets and puts the set controls below the dial', () => {
     const order = [
       'activeExercise?.name',
-      'Close Form Demo',
+      'Expand form demo',
       "panel === 'Quick controls'",
       "panel === 'Adjust resistance'",
       'stepPerArm(',
-      "panel === 'Resistance, assist & setup'",
+      "panel === 'Exercise setup'",
       'formatArmTarget(activeExercise)}</span>',
       'ATTACHMENT_BUTTONS.map(',
       'MODE_PILLS.map(',
       'Rest Timer',
       'symmetryMetrics.leftLoadPct',
-      '± Weight',
+      'togglePanel(\'Resistance & assist\')',
       'onClick={toggleWeight}',
-      'PR 1RM',
       'stepRoutine(-1)',
-      "openLibrary('routines')",
       'stepRoutine(1)',
-      'Completed Reps',
+      '>REPS</p>',
       'completeSet()',
       'upNextLabel(',
       "togglePanel('Quick controls')",
@@ -44,8 +42,10 @@ describe("the web kiosk is grouped like the machine's own screen", () => {
   });
 
   it('labels the pick-one modes apart from the optional assists', () => {
-    expect(stage).toMatch(/id === 'standard' && \([\s\S]{0,120}?MODE · pick one/);
-    expect(stage).toMatch(/id === 'spotter' && \([\s\S]{0,120}?ASSIST · optional, \{assistAdds \? 'adds to mode' : 'replaces mode'\}/);
+    expect(stage).toContain('RESISTANCE MODE · CHOOSE ONE');
+    expect(stage).toContain("ASSIST MODES {assistAdds ? '' : '· Replaces mode'}");
+    expect(stage).not.toContain('± Weight');
+    expect(stage).toContain("togglePanel('Adjust resistance')");
   });
 });
 
@@ -68,7 +68,9 @@ describe('live form', () => {
   });
 
   it('shows as soon as the weight is on, before the first rep', () => {
-    expect(stage).toMatch(/telemetry\.weight_enabled \|\| telemetry\.rep_count > 0\) && \(\s*<section/);
+    expect(stage).toContain('aria-label="Performance details"');
+    expect(stage).toContain("telemetryDisplayMode !== 'off' &&");
+    expect(stage).not.toContain('telemetry.rep_count > 0');
   });
 });
 
@@ -77,14 +79,15 @@ describe('SAFETY nothing covers or moves the web kiosk WEIGHT OFF', () => {
     const belowTimer = stage.slice(at('onClick={toggleWeight}'));
     // The set controls below the dial also need the rest state for timed intervals.
     const interval = '<ProgramInterval interval={swonal.interval} resting={restSecondsRemaining > 0} />';
-    expect(at(interval)).toBeGreaterThan(at('Completed Reps'));
+    expect(at(interval)).toBeGreaterThan(at('>REPS</p>'));
     expect(belowTimer.replace(interval, '')).not.toContain('restSecondsRemaining');
     expect(stage).toMatch(/<div className="h-\[104px\] shrink-0">\s*\{restSecondsRemaining > 0 && /);
   });
 
-  it('bounds the panel above the dial and dismisses it on live engagement', () => {
-    expect(stage).toContain('absolute inset-0 z-10 rounded-3xl p-5 overflow-y-auto');
-    expect(view).toContain('if (frame.weight_enabled) setPanel(null)');
+  it('centers the sheet only when disengaged and dismisses it on live engagement', () => {
+    expect(stage).toContain('panel && !telemetry.weight_enabled && !safetyEvent');
+    expect(stage).toContain('absolute inset-0 z-40 grid place-items-center');
+    expect(view).toMatch(/if \(frame.weight_enabled\) \{\s*setPanel\(null\)/);
     expect(stage.slice(at('onClick={toggleWeight}'))).not.toContain('stepPerArm(');
   });
 

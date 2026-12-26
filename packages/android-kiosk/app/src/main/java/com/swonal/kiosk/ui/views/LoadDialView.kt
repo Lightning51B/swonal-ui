@@ -144,6 +144,18 @@ class LoadDialView @JvmOverloads constructor(
         typeface = SwonalFonts.monoExtraBold(context)
         fontFeatureSettings = "tnum"
     }
+    private var balance = ""
+    private val balancePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = SwonalFonts.interExtraBold(context)
+    }
+
+    fun showBalance(value: String) {
+        if (balance == value) return
+        balance = value
+        invalidate()
+    }
+
     private val unitLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = SwonalFonts.interExtraBold(context)
@@ -506,6 +518,12 @@ class LoadDialView @JvmOverloads constructor(
         diskBorderPaint.strokeWidth = 4f * scale
         diskBorderPaint.color = if (engaged) palette.accentPrimary else palette.borderSubtle
         canvas.drawCircle(cx, cy, cachedDiskRadius, diskBorderPaint)
+
+        if (balance.isNotEmpty() && !offTonalLook && !statusUnknown) {
+            balancePaint.textSize = 18f * scale
+            balancePaint.color = palette.accentInk
+            canvas.drawText(balance, cx, cy - 119f * scale, balancePaint)
+        }
 
         // 6. Center weight number
         weightTextPaint.color = palette.textPrimary

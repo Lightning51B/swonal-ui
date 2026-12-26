@@ -222,6 +222,8 @@ class MainActivity : AppCompatActivity() {
     private var lastVelPeakStr: String = ""
     private var lastVelDropStr: String = ""
     private var lastVelDropWarn: Boolean? = null
+    private var metricsExpanded = false
+    private var pendingStepLayout = false
     private var lastFatigueAlert: Boolean? = null
     private var lastHardwareStatusKey: String = ""
     private var lastPartnerKey: String = ""
@@ -342,6 +344,7 @@ class MainActivity : AppCompatActivity() {
             }
         )
         binding.btnHome.setOnClickListener {
+            trainingPanel.close()
             val ui = app.repository.uiStateFlow.value
             val owner = ui.activeUser?.id ?: return@setOnClickListener
             if (!ui.authRequired && !ui.authChecking && !app.repository.isWeightCurrentlyEngaged()) {
@@ -927,14 +930,14 @@ class MainActivity : AppCompatActivity() {
             binding.tvUpNextMeta,
             binding.tvCenteredStepStatus,
             binding.tvHardwareStatus,
-            binding.btnAccHandles,
-            binding.btnAccBar,
-            binding.btnAccRope,
-            binding.btnAccStraps,
-            binding.tvModifierModeLabel,
-            binding.btnModifierMinus,
-            binding.tvModifierValue,
-            binding.btnModifierPlus
+            binding.setupCard.btnAccHandles,
+            binding.setupCard.btnAccBar,
+            binding.setupCard.btnAccRope,
+            binding.setupCard.btnAccStraps,
+            binding.setupCard.tvModifierModeLabel,
+            binding.setupCard.btnModifierMinus,
+            binding.setupCard.tvModifierValue,
+            binding.setupCard.btnModifierPlus
         ).forEach {
             it.typeface = monoBold
             it.fontFeatureSettings = "tnum"
@@ -1011,8 +1014,8 @@ class MainActivity : AppCompatActivity() {
         binding.tvRoutinePill.typeface = sansExtraBold
         binding.tvMuscleGroup.typeface = sansBold
         binding.tvSidesTag.typeface = sansExtraBold
-        binding.tvExerciseSubtitle.typeface = sansBold
-        binding.tvLastTime.typeface = sansBold
+        binding.setupCard.tvExerciseSubtitle.typeface = sansBold
+        binding.setupCard.tvLastTime.typeface = sansBold
         binding.btnCompleteSet.typeface = sansBlack
         binding.btnFinishWorkout.typeface = sansBold
         binding.tvUpNextTitle.typeface = sansExtraBold
@@ -1137,7 +1140,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Exercise Header Action Column
+        binding.chooseExercise.setOnClickListener {
+            if (!repo.isWeightCurrentlyEngaged() && repo.uiStateFlow.value.routineSteps.isEmpty()) {
+                openHomeLibrary(android.os.Bundle().apply { putString("entry", "EXERCISES") })
+            }
+        }
         binding.btnWorkoutLibrary.setOnClickListener {
+            trainingPanel.close()
             showDialogOnce("library") { WorkoutLibraryDialog() }
         }
         binding.btnTodayRoutine.setOnClickListener {
@@ -1159,8 +1168,8 @@ class MainActivity : AppCompatActivity() {
                 liveTelemetryProvider = { repo.telemetryFlow.value }
             )
         }
-        binding.btnArmSync.setOnClickListener { openArmGuide(binding.btnArmInfo) }
-        binding.btnArmInfo.setOnClickListener { anchor -> openArmGuide(anchor) }
+        binding.setupCard.btnArmSync.setOnClickListener { openArmGuide(binding.setupCard.btnArmInfo) }
+        binding.setupCard.btnArmInfo.setOnClickListener { anchor -> openArmGuide(anchor) }
         val confirmAttachment: (String) -> Unit = { acc ->
             val curUi = repo.uiStateFlow.value
             confirmedAccessoryExerciseId = curUi.activeExercise?.id
@@ -1170,15 +1179,32 @@ class MainActivity : AppCompatActivity() {
             repo.setAccessory(acc)
             renderAccessoryButtonsIfChanged(acc)
         }
-        binding.btnAccHandles.setOnClickListener { confirmAttachment("HANDLES") }
-        binding.btnAccBar.setOnClickListener { confirmAttachment("BAR") }
-        binding.btnAccRope.setOnClickListener { confirmAttachment("ROPE") }
-        binding.btnAccStraps.setOnClickListener { confirmAttachment(AccessoryCatalog.ANKLE_STRAPS) }
+        binding.setupCard.btnAccHandles.setOnClickListener { confirmAttachment("HANDLES") }
+        binding.setupCard.btnAccBar.setOnClickListener { confirmAttachment("BAR") }
+        binding.setupCard.btnAccRope.setOnClickListener { confirmAttachment("ROPE") }
+        binding.setupCard.btnAccStraps.setOnClickListener { confirmAttachment(AccessoryCatalog.ANKLE_STRAPS) }
 
         // Docked Stepper & Form Demo Row
         binding.btnPrevExercise.setOnClickListener { repo.stepRoutine(-1) }
         binding.btnNextExercise.setOnClickListener { repo.stepRoutine(1) }
-        binding.btnCloseFormDemo.setOnClickListener { repo.setShowDemoPip(false) }
+        binding.btnCloseFormDemo.setOnClickListener {
+            trainingPanel.close()
+            repo.setShowDemoPip(false)
+        }
+        binding.demoPlayback.setOnClickListener {
+            val player = exoPlayer
+            if (binding.pvFormDemo.visibility == View.VISIBLE && player != null) {
+                player.playWhenReady = !player.playWhenReady
+                binding.demoPlayback.text = if (player.playWhenReady) "Ⅱ  Form Demo" else "▶  Form Demo"
+            } else repo.setShowDemoPip(false)
+        }
+        binding.expandDemo.setOnClickListener {
+            val frame = binding.formDemoMediaFrame
+            val zoom = if (frame.scaleX == 1f) 1.28f else 1f
+            frame.scaleX = zoom
+            frame.scaleY = zoom
+            binding.expandDemo.text = if (zoom > 1f) "−" else "⛶"
+        }
         binding.btnRestoreFormDemo.setOnClickListener { repo.setShowDemoPip(true) }
 
         // Load Dial Interactions
@@ -1191,33 +1217,30 @@ class MainActivity : AppCompatActivity() {
                 // keypad over a stale "off".
                 repo.disableWeight(reportIfUnanswered = true)
             } else if (!repo.isWeightCurrentlyEngaged()) {
+                trainingPanel.precision()
+            }
+        }
+        binding.draftWeight.setOnClickListener {
+            trainingPanel.close()
+            if (!repo.isWeightCurrentlyEngaged() && !repo.isMotorSoftwareUnreachable()) {
                 showDialogOnce("weight_keypad") { WeightKeypadDialog() }
             }
         }
 
         // Rest Timer Controls
         binding.tvTargetReps.setOnClickListener { repo.toggleInterval() }
+        binding.telemetryStrip.setOnClickListener {
+            metricsExpanded = !metricsExpanded
+            renderVbtHotPath(repo.vbtFlow.value, repo.uiStateFlow.value)
+        }
+        binding.moreTools.setOnClickListener {
+            val open = binding.extraTools.visibility != View.VISIBLE
+            binding.extraTools.visibility = if (open) View.VISIBLE else View.GONE
+            binding.moreTools.text = if (open) "Settings  ⌃" else "Settings  ›"
+        }
         binding.tvRestCountdown.setOnClickListener { repo.toggleRestPause() }
         binding.btnRestAdd15.setOnClickListener { repo.addRestSeconds(15) }
         binding.btnRestSkip.setOnClickListener { repo.skipRestTimer() }
-
-        // Weight Stepper Strip
-        binding.btnStepMinusLarge.setOnClickListener {
-            val step = if (Units.isKg(repo.uiStateFlow.value.activeUnit)) -2.5 else -5.0
-            repo.stepWeight(step)
-        }
-        binding.btnStepMinusSmall.setOnClickListener {
-            val step = if (Units.isKg(repo.uiStateFlow.value.activeUnit)) -0.5 else -1.0
-            repo.stepWeight(step)
-        }
-        binding.btnStepPlusSmall.setOnClickListener {
-            val step = if (Units.isKg(repo.uiStateFlow.value.activeUnit)) 0.5 else 1.0
-            repo.stepWeight(step)
-        }
-        binding.btnStepPlusLarge.setOnClickListener {
-            val step = if (Units.isKg(repo.uiStateFlow.value.activeUnit)) 2.5 else 5.0
-            repo.stepWeight(step)
-        }
 
         // PR & Progressive Overload
         binding.prBadgePill.setOnClickListener {
@@ -1231,26 +1254,20 @@ class MainActivity : AppCompatActivity() {
 
         // Set Control Deck
         binding.btnCompleteSet.setOnClickListener { repo.logCompletedSet() }
-        // Correct the count by hand (a rep the board missed, or one it miscounted); never touches the motor.
-        binding.btnRepMinus.setOnClickListener { repo.adjustSetReps(-1) }
-        binding.btnRepPlus.setOnClickListener { repo.adjustSetReps(+1) }
         binding.btnCancelAutoComplete.setOnClickListener { repo.cancelAutoComplete() }
-        binding.btnFinishWorkout.setOnClickListener { repo.finishWorkout() }
-        binding.btnModeStandard.setOnClickListener { repo.setDynamicMode("standard") }
-        binding.btnModeEccentric.setOnClickListener { repo.setDynamicMode("eccentric") }
-        binding.btnModeChains.setOnClickListener { repo.setDynamicMode("chains") }
-        binding.btnModeSpotter.setOnClickListener { repo.setDynamicMode("spotter") }
-        binding.btnModeBurnout.setOnClickListener { repo.setDynamicMode("burnout") }
-        binding.btnModeSmartFlex.setOnClickListener { repo.setDynamicMode("smart_flex") }
-        binding.btnModeBellEccentric.setOnClickListener { repo.setDynamicMode("bell_eccentric") }
-        binding.btnModeRevChainsEcc.setOnClickListener { repo.setDynamicMode("reverse_chains_eccentric") }
-        binding.btnModeChainsEcc.setOnClickListener { repo.setDynamicMode("chains_eccentric") }
-        binding.btnModeQuadEcc.setOnClickListener { repo.setDynamicMode("quadratic_eccentric") }
-        binding.btnModePerturbation.setOnClickListener { repo.setDynamicMode("perturbation") }
-        binding.btnModeRevChains.setOnClickListener { repo.setDynamicMode("reverse_chains") }
-        binding.btnModeEccReduction.setOnClickListener { repo.setDynamicMode("eccentric_reduction") }
-        binding.btnModifierMinus.setOnClickListener { repo.stepModifierPct(-5) }
-        binding.btnModifierPlus.setOnClickListener { repo.stepModifierPct(5) }
+        binding.btnFinishWorkout.setOnClickListener {
+            trainingPanel.close()
+            repo.finishWorkout()
+        }
+        binding.setupCard.btnModeBellEccentric.setOnClickListener { repo.setDynamicMode("bell_eccentric") }
+        binding.setupCard.btnModeRevChainsEcc.setOnClickListener { repo.setDynamicMode("reverse_chains_eccentric") }
+        binding.setupCard.btnModeChainsEcc.setOnClickListener { repo.setDynamicMode("chains_eccentric") }
+        binding.setupCard.btnModeQuadEcc.setOnClickListener { repo.setDynamicMode("quadratic_eccentric") }
+        binding.setupCard.btnModePerturbation.setOnClickListener { repo.setDynamicMode("perturbation") }
+        binding.setupCard.btnModeRevChains.setOnClickListener { repo.setDynamicMode("reverse_chains") }
+        binding.setupCard.btnModeEccReduction.setOnClickListener { repo.setDynamicMode("eccentric_reduction") }
+        binding.setupCard.btnModifierMinus.setOnClickListener { repo.stepModifierPct(-5) }
+        binding.setupCard.btnModifierPlus.setOnClickListener { repo.stepModifierPct(5) }
 
         // Heart Rate & Wearables
         binding.btnHeartRatePill.setOnClickListener {
@@ -1439,12 +1456,12 @@ class MainActivity : AppCompatActivity() {
             binding.btnDismissBootMotorNotice,
             binding.btnWorkoutLibrary,
             binding.btnTodayRoutine,
-            binding.btnArmSync,
-            binding.btnArmInfo,
-            binding.btnAccHandles,
-            binding.btnAccBar,
-            binding.btnAccRope,
-            binding.btnAccStraps,
+            binding.setupCard.btnArmSync,
+            binding.setupCard.btnArmInfo,
+            binding.setupCard.btnAccHandles,
+            binding.setupCard.btnAccBar,
+            binding.setupCard.btnAccRope,
+            binding.setupCard.btnAccStraps,
             binding.btnPrevExercise,
             binding.btnNextExercise,
             binding.btnCloseFormDemo,
@@ -1469,8 +1486,8 @@ class MainActivity : AppCompatActivity() {
             binding.btnModeSpotter,
             binding.btnModeBurnout,
             binding.btnModeSmartFlex,
-            binding.btnModifierMinus,
-            binding.btnModifierPlus,
+            binding.setupCard.btnModifierMinus,
+            binding.setupCard.btnModifierPlus,
             binding.btnOpenCoachModal,
             binding.btnCoachSuggestedAction,
             binding.btnDismissMusicError,
@@ -1775,7 +1792,7 @@ class MainActivity : AppCompatActivity() {
                 // one the count shown no longer has.
                 launch {
                     repo.lighterRepsFlow.collect { shown ->
-                        binding.tvRepsLabel.text = RepAdjustPolicy.label(repo.setRepAdjustmentFlow.value)
+                        binding.tvRepsLabel.text = if (repo.setRepAdjustmentFlow.value == 0) "REPS" else RepAdjustPolicy.label(repo.setRepAdjustmentFlow.value)
                         renderCompletedReps(shown.fullReps)
                         renderLighterReps(shown)
                     }
@@ -1784,7 +1801,7 @@ class MainActivity : AppCompatActivity() {
                 // 1b'. The lifter's −1 / +1 correction: named in the label, and it can enable −1 at 0 reps.
                 launch {
                     repo.setRepAdjustmentFlow.collect { adjustment ->
-                        binding.tvRepsLabel.text = RepAdjustPolicy.label(adjustment)
+                        binding.tvRepsLabel.text = if (adjustment == 0) "REPS" else RepAdjustPolicy.label(adjustment)
                         renderRepAdjust()
                     }
                 }
@@ -2099,6 +2116,7 @@ class MainActivity : AppCompatActivity() {
                     dotDrawable.setColor(0xFFFBBF24.toInt())
                 }
             }
+            binding.deviceLabel.text = if (connectedLive) binding.tvHardwareStatus.text else "●  Trainer disconnected"
             binding.statusDot.background = dotDrawable
             updateStatusDotPulse(connectedLive)
         }
@@ -2224,6 +2242,7 @@ class MainActivity : AppCompatActivity() {
         val targetVis = if (!showTelemetry) View.GONE else if (showRest) View.INVISIBLE else View.VISIBLE
         if (binding.telemetryStrip.visibility != targetVis) {
             binding.telemetryStrip.visibility = targetVis
+            if (targetVis != View.VISIBLE) binding.loadDialView.showBalance("")
             if (targetVis == View.VISIBLE) {
                 renderVbtHotPath(app.repository.vbtFlow.value, ui)
             }
@@ -2331,6 +2350,13 @@ class MainActivity : AppCompatActivity() {
         val p = currentPalette
         val d = resources.displayMetrics.density
 
+        // Both layers occupy the same space. Live alerts always take precedence.
+        val detail = metricsExpanded || vbt.fatigueAlert || sym.status == SymmetryStatus.CRITICAL || !layoutShowsVelocity
+        val visibility = if (detail) View.VISIBLE else View.INVISIBLE
+        if (binding.metricDetails.visibility != visibility) {
+            binding.metricDetails.visibility = visibility
+            binding.metricSummary.visibility = if (detail) View.INVISIBLE else View.VISIBLE
+        }
         binding.symmetrySliderView.updateSymmetry(sym)
         binding.velocityGaugeView.updateFillPercent(vbt.gaugeFillPercent)
 
@@ -2348,6 +2374,7 @@ class MainActivity : AppCompatActivity() {
             lastSymBadgeText = badgeStr
             binding.tvSymmetryBadge.text = badgeStr
         }
+        binding.loadDialView.showBalance(if (layoutShowsSymmetry) badgeStr else "")
         if (sym.status != lastSymStatus) {
             lastSymStatus = sym.status
             when (sym.status) {
@@ -2376,15 +2403,19 @@ class MainActivity : AppCompatActivity() {
             lastVelUnitStr = velUnit
             binding.tvVelocityUnit.text = velUnit
         }
+        val speed = "$velStr $velUnit\nVELOCITY"
+        if (binding.speedSummary.text != speed) binding.speedSummary.text = speed
         val peakStr = "Peak ${Units.formatVelocity(vbt.peakSetVelocityCmSec, unit)}"
         if (peakStr != lastVelPeakStr) {
             lastVelPeakStr = peakStr
             binding.tvVelocityPeak.text = peakStr
+            binding.peakSummary.text = peakStr.removePrefix("Peak ") + "\nPEAK"
         }
         val dropStr = String.format(Locale.US, "-%.0f%% Velocity Drop", vbt.velocityDropPct)
         if (dropStr != lastVelDropStr) {
             lastVelDropStr = dropStr
             binding.tvVelocityDrop.text = dropStr
+            binding.fatigueSummary.text = String.format(Locale.US, "%.0f%%\nFATIGUE", vbt.velocityDropPct)
         }
         val dropWarn = vbt.velocityDropPct >= 25.0
         if (dropWarn != lastVelDropWarn) {
@@ -2490,12 +2521,17 @@ class MainActivity : AppCompatActivity() {
         }
         val exerciseMissing = ex == null && ui.missingExerciseId != null
         binding.tvMuscleGroup.text = ex?.muscleGroup ?: ""
+        binding.workoutProgress.apply {
+            visibility = if (step != null) View.VISIBLE else View.INVISIBLE
+            max = ui.routineSteps.size.coerceAtLeast(1)
+            progress = ui.currentStepIdx + 1
+        }
         val sides = SidesLabel.sidesOf(ex)
         val sidesTag = SidesLabel.tag(sides)
         binding.tvSidesTag.text = sidesTag ?: ""
-        binding.tvSidesTag.visibility = if (sidesTag != null) View.VISIBLE else View.GONE
+        binding.tvSidesTag.visibility = if (sidesTag != null && step != null) View.VISIBLE else View.GONE
         binding.tvExerciseTitle.text = ex?.name ?: if (exerciseMissing) MISSING_EXERCISE_TITLE else "Select Movement"
-        binding.tvExerciseSubtitle.text = if (exerciseMissing) {
+        binding.setupCard.tvExerciseSubtitle.text = if (exerciseMissing) {
             MISSING_EXERCISE_HINT
         } else if (step != null) {
             SidesLabel.setLine(step, sides)
@@ -2509,6 +2545,11 @@ class MainActivity : AppCompatActivity() {
             ui.sessionState.partnerModeEnabled -> "Work In"
             inRoutine -> "Guided workout"
             else -> "Free Lift"
+        }
+        binding.chooseExercise.visibility = if (inRoutine) View.INVISIBLE else View.VISIBLE
+        binding.guidedSet.text = step?.let { "SET ${it.setNumber} OF ${it.totalSetsInItem}" }
+        binding.upNextCard.setOnClickListener {
+            if (!inRoutine) binding.btnHistory.performClick() else binding.btnWorkoutLibrary.performClick()
         }
         binding.btnPrevExercise.contentDescription = if (inRoutine) "Previous step" else "Previous exercise"
         binding.btnNextExercise.contentDescription = if (inRoutine) "Next step" else "Next exercise"
@@ -2618,12 +2659,12 @@ class MainActivity : AppCompatActivity() {
             binding.tvUpNextMeta.text =
                 "${nextEx.accessory} • ${ArmPositionSets.targetCoords(nextEx)} • ${nextStep.targetLabel()}"
         } else {
-            binding.tvUpNextLabel.text = SidesLabel.upNextLabel(null)
+            binding.tvUpNextLabel.text = if (inRoutine) SidesLabel.upNextLabel(null) else "SESSION HISTORY"
             binding.tvUpNextMeta.visibility = View.GONE
             binding.tvUpNextTitle.text = if (inRoutine) {
                 "Final Step in Routine"
             } else {
-                "Free Lift — Tap Routines to Load"
+                "View log  ›"
             }
         }
 
@@ -2671,6 +2712,14 @@ class MainActivity : AppCompatActivity() {
      * up to [coachBarGate] (the bar itself is shown by the render). Returns true when either changed.
      */
     private fun syncWorkoutLayout(ui: KioskUiState, mayChange: Boolean): Boolean {
+        val guided = ui.routineSteps.isNotEmpty()
+        pendingStepLayout = guided != (binding.guidedNav.visibility != View.GONE)
+        if (pendingStepLayout && mayChange) {
+            binding.guidedNav.visibility = if (guided) View.VISIBLE else View.GONE
+            pendingStepLayout = false
+        } else if (binding.guidedNav.visibility != View.GONE) {
+            binding.guidedNav.visibility = if (guided) View.VISIBLE else View.INVISIBLE
+        }
         val coachChanged = coachBarGate.offer(ui.coachConfigured, weightEngaged = !mayChange)
         if (!layoutGate.offer(ui.workoutLayout, weightEngaged = !mayChange)) return coachChanged
         applyWorkoutLayout(layoutGate.applied)
@@ -2689,7 +2738,7 @@ class MainActivity : AppCompatActivity() {
         if (!engagedNow) floatingTrainerCamera.reconcile()
         if (engagedNow) {
             if (audioPopup?.isShowing == true) audioPopup?.dismiss()
-        } else if (layoutGate.pending != null || coachBarGate.pending != null) {
+        } else if (pendingStepLayout || layoutGate.pending != null || coachBarGate.pending != null) {
             val repo = app.repository
             if (!repo.workoutScreenMayChange()) return
             val ui = repo.uiStateFlow.value
@@ -2716,9 +2765,9 @@ class MainActivity : AppCompatActivity() {
     /** The "Last time" line: gone when the lifter hid it, otherwise as [LastTimeLine.render] shows it. */
     private fun renderLastTime() {
         if (shownLayout.isHidden(WorkoutCard.LAST_TIME)) {
-            if (binding.tvLastTime.visibility != View.GONE) binding.tvLastTime.visibility = View.GONE
+            if (binding.setupCard.tvLastTime.visibility != View.GONE) binding.setupCard.tvLastTime.visibility = View.GONE
         } else {
-            LastTimeLine.render(binding.tvLastTime, lastTimeText)
+            LastTimeLine.render(binding.setupCard.tvLastTime, lastTimeText)
         }
     }
 
@@ -2912,22 +2961,22 @@ class MainActivity : AppCompatActivity() {
         val diagram = ArmSetupDiagram.build(frame, ex, lastArmDiagram)
         lastArmDiagram = diagram
         lastArmDiagramArms = arms
-        binding.armSetupDiagram.update(diagram)
+        binding.setupCard.armSetupDiagram.update(diagram)
 
         val p = currentPalette
         val d = resources.displayMetrics.density
         when {
             alignment?.status == ArmAlignmentStatus.UNLOCKED -> {
-                binding.btnArmSync.background = p.warningPillDrawable(d, 10f, interactive = true)
-                binding.btnArmInfo.setColorFilter(p.warningText)
+                binding.setupCard.btnArmSync.background = p.warningPillDrawable(d, 10f, interactive = true)
+                binding.setupCard.btnArmInfo.setColorFilter(p.warningText)
             }
             diagram.allMatched -> {
-                binding.btnArmSync.background = p.successPillDrawable(d, 10f, interactive = true)
-                binding.btnArmInfo.setColorFilter(p.successText)
+                binding.setupCard.btnArmSync.background = p.successPillDrawable(d, 10f, interactive = true)
+                binding.setupCard.btnArmInfo.setColorFilter(p.successText)
             }
             else -> {
-                binding.btnArmSync.background = p.elevatedPillDrawable(d, 10f, interactive = true)
-                binding.btnArmInfo.setColorFilter(p.textMuted)
+                binding.setupCard.btnArmSync.background = p.elevatedPillDrawable(d, 10f, interactive = true)
+                binding.setupCard.btnArmInfo.setColorFilter(p.textMuted)
             }
         }
     }
@@ -2951,10 +3000,10 @@ class MainActivity : AppCompatActivity() {
         val p = currentPalette
         val d = resources.displayMetrics.density
         val mapping = listOf(
-            "HANDLES" to binding.btnAccHandles,
-            "BAR" to binding.btnAccBar,
-            "ROPE" to binding.btnAccRope,
-            AccessoryCatalog.ANKLE_STRAPS to binding.btnAccStraps
+            "HANDLES" to binding.setupCard.btnAccHandles,
+            "BAR" to binding.setupCard.btnAccBar,
+            "ROPE" to binding.setupCard.btnAccRope,
+            AccessoryCatalog.ANKLE_STRAPS to binding.setupCard.btnAccStraps
         )
         mapping.forEach { (acc, view) ->
             // Only the attachment that is actually selected is highlighted. The exercise's
@@ -3008,9 +3057,10 @@ class MainActivity : AppCompatActivity() {
         val d = resources.displayMetrics.density
         // A weight pill lights for the weight part, an assist pill for the assist: "chains+burnout" lights both.
         val weightPart = ModeCombos.weightPart(norm)
-        val modeName = norm.replace('_', ' ').replace("+", " + ").uppercase(Locale.US)
+        val modeName = ModeCombos.label(weightPart)
         binding.modeSelector.text = if (effPct > 0) "$modeName · $effPct%  ⌄" else "$modeName  ⌄"
         val assistPart = ModeCombos.assistPart(norm)
+        binding.assistSelector.text = assistPart?.let { "${ModeCombos.label(it)}  ●" } ?: "Spotter  ○"
         val modes = listOf(
             Triple("standard", "Standard", binding.btnModeStandard),
             Triple("eccentric", "Eccentric", binding.btnModeEccentric),
@@ -3027,23 +3077,23 @@ class MainActivity : AppCompatActivity() {
             view.setTextColor(if (selected) p.accentTextColor else p.textPrimary)
         }
 
-        binding.experimentalModesRow.visibility = if (experimentalEnabled) View.VISIBLE else View.GONE
+        binding.setupCard.experimentalModesRow.visibility = if (experimentalEnabled) View.VISIBLE else View.GONE
         if (experimentalEnabled) {
-            binding.tvExperimentalModesBadge.background = GradientDrawable().apply {
+            binding.setupCard.tvExperimentalModesBadge.background = GradientDrawable().apply {
                 setColor(ColorMath.withAlpha(0xFFF59E0B.toInt(), if (p.isDark) 0.18f else 0.15f))
                 cornerRadius = 8f * d
                 setStroke((1f * d).toInt(), ColorMath.withAlpha(0xFFF59E0B.toInt(), 0.7f))
             }
-            binding.tvExperimentalModesBadge.setTextColor(if (p.isDark) 0xFFFBBF24.toInt() else 0xFFB45309.toInt())
+            binding.setupCard.tvExperimentalModesBadge.setTextColor(if (p.isDark) 0xFFFBBF24.toInt() else 0xFFB45309.toInt())
 
             val expModes = listOf(
-                Triple("bell_eccentric", "Bell + Ecc", binding.btnModeBellEccentric),
-                Triple("reverse_chains_eccentric", "Rev Chains + Ecc", binding.btnModeRevChainsEcc),
-                Triple("chains_eccentric", "Chains + Ecc", binding.btnModeChainsEcc),
-                Triple("quadratic_eccentric", "Quad + Ecc", binding.btnModeQuadEcc),
-                Triple("perturbation", "Perturbation", binding.btnModePerturbation),
-                Triple("reverse_chains", "Rev Chains", binding.btnModeRevChains),
-                Triple("eccentric_reduction", "Ecc Reduction", binding.btnModeEccReduction)
+                Triple("bell_eccentric", "Bell + Ecc", binding.setupCard.btnModeBellEccentric),
+                Triple("reverse_chains_eccentric", "Rev Chains + Ecc", binding.setupCard.btnModeRevChainsEcc),
+                Triple("chains_eccentric", "Chains + Ecc", binding.setupCard.btnModeChainsEcc),
+                Triple("quadratic_eccentric", "Quad + Ecc", binding.setupCard.btnModeQuadEcc),
+                Triple("perturbation", "Perturbation", binding.setupCard.btnModePerturbation),
+                Triple("reverse_chains", "Rev Chains", binding.setupCard.btnModeRevChains),
+                Triple("eccentric_reduction", "Ecc Reduction", binding.setupCard.btnModeEccReduction)
             )
             expModes.forEach { (id, label, view) ->
                 val selected = norm == id
@@ -3055,31 +3105,28 @@ class MainActivity : AppCompatActivity() {
         }
 
         val showModifierRow = Units.modeSupportsModifier(norm)
-        binding.modifierControlRow.visibility = if (showModifierRow) View.VISIBLE else View.GONE
+        binding.setupCard.modifierControlRow.visibility = if (showModifierRow) View.VISIBLE else View.GONE
         if (showModifierRow) {
             // The load the modifier % adds (or, for Eccentric Reduction, takes off the lowering phase).
             val modifierLb = Units.calculateDynamicAddedWeightLb(targetWeightLb, norm, effPct)
             // On a bar move the added load is shown on the bar too: twice the per-arm amount, "LB TOTAL".
             val modifierDisp = BarWeight.compact(modifierLb, unit, barTotal)
-            binding.tvModifierModeLabel.text = ModeWording.modifierLabel(norm)
-            binding.tvModifierValue.text = ModeWording.modifierValue(norm, effPct, modifierDisp, BarWeight.unitLabel(unit, barTotal))
+            binding.setupCard.tvModifierModeLabel.text = ModeWording.modifierLabel(norm)
+            binding.setupCard.tvModifierValue.text = ModeWording.modifierValue(norm, effPct, modifierDisp, BarWeight.unitLabel(unit, barTotal))
         }
-        binding.tvModeDescription.text = ModeWording.description(norm, effPct)
+        binding.setupCard.tvModeDescription.text = ModeWording.description(norm, effPct)
+        trainingPanel.paintChoices()
     }
 
     private fun rebuildProfilePills(ui: KioskUiState) {
         profileMenu?.dismiss()
         val container = binding.profilePillsContainer
         container.removeAllViews()
-        if (ui.users.size > 2) {
+        if (ui.users.isNotEmpty()) {
             val user = ui.users.firstOrNull { it.id == ui.activeUser?.id } ?: ui.users.first()
             container.addView(profilePill(user, user.id == ui.activeUser?.id, isTrigger = true) { anchor ->
                 showProfileMenu(anchor, ui.users, ui.activeUser?.id) { app.repository.switchUser(it.id) }
             })
-        } else {
-            ui.users.forEach { user ->
-                container.addView(profilePill(user, user.id == ui.activeUser?.id) { app.repository.switchUser(user.id) })
-            }
         }
         binding.btnCalendar.visibility = if (ui.activeUser == null) View.GONE else View.VISIBLE
         binding.btnHome.visibility = binding.btnCalendar.visibility
@@ -3207,7 +3254,7 @@ class MainActivity : AppCompatActivity() {
         binding.leftCableBar.applyPalette(p)
         binding.rightCableBar.applyPalette(p)
         binding.symmetrySliderView.applyPalette(p)
-        binding.armSetupDiagram.applyPalette(p)
+        binding.setupCard.armSetupDiagram.applyPalette(p)
         binding.velocityGaugeView.applyPalette(p)
 
         // Surface Cards + Material Elevations (gives Light Mode crisp diffused depth)
@@ -3253,9 +3300,12 @@ class MainActivity : AppCompatActivity() {
             it.setTextColor(pillColors)
             it.compoundDrawableTintList = pillColors
         }
-        binding.setupCard.background = p.surfaceCardDrawable(d, 18f)
+        binding.setupCard.root.background = p.surfaceCardDrawable(d, 18f)
         binding.setControlDeck.background = p.surfaceCardDrawable(d, 18f)
         binding.musicDock.background = p.secondaryBarDrawable(d, 18f)
+        binding.speedSummary.setTextColor(p.textPrimary)
+        binding.peakSummary.setTextColor(p.textPrimary)
+        binding.fatigueSummary.setTextColor(p.accentInk)
         binding.telemetryStrip.background = p.recessedStripDrawable(d, 18f)
         binding.restTimerOverlay.background = p.surfaceCardDrawable(d, 18f, p.accentPrimary, 2f)
 
@@ -3263,7 +3313,7 @@ class MainActivity : AppCompatActivity() {
             binding.topStatusBar,
             binding.exerciseHeaderCard,
             binding.formDemoCard,
-            binding.setupCard,
+            binding.setupCard.root,
             binding.setControlDeck,
             binding.musicDock
         ).forEach { ViewCompat.setElevation(it, 0f) }
@@ -3322,14 +3372,15 @@ class MainActivity : AppCompatActivity() {
         audioPopup?.dismiss()
 
         // Exercise Header
-        binding.tvRoutinePill.background = p.accentPillDrawable(d, 99f, interactive = false)
-        binding.tvRoutinePill.setTextColor(p.accentTextColor)
+        binding.workoutProgress.progressTintList = android.content.res.ColorStateList.valueOf(p.accentPrimary)
+        binding.tvRoutinePill.background = null
+        binding.tvRoutinePill.setTextColor(p.accentInk)
         binding.tvMuscleGroup.setTextColor(p.textMuted)
         binding.tvSidesTag.background = p.accentMutedDrawable(d, 99f, strokeWidthDp = 1f, interactive = false)
         binding.tvSidesTag.setTextColor(p.accentInk)
         binding.tvExerciseTitle.setTextColor(p.textPrimary)
-        binding.tvExerciseSubtitle.setTextColor(p.textMuted)
-        binding.tvLastTime.setTextColor(p.textMuted)
+        binding.setupCard.tvExerciseSubtitle.setTextColor(p.textMuted)
+        binding.setupCard.tvLastTime.setTextColor(p.textMuted)
         binding.btnWorkoutLibrary.background = p.elevatedPillDrawable(d, 10f)
         binding.ivWorkoutLibrary.setColorFilter(p.accentInk)
         binding.tvWorkoutLibrary.setTextColor(p.textPrimary)
@@ -3345,7 +3396,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvNextLabel.setTextColor(p.textPrimary)
         binding.tvFormDemoLabel.setTextColor(p.textMuted)
         binding.tvFormDemoName.setTextColor(p.textPrimary)
-        binding.btnCloseFormDemo.setColorFilter(0xFFCBD5E1.toInt()) // over the demo's dark frame in both themes
+        binding.btnCloseFormDemo.setTextColor(p.textPrimary)
         binding.tvCenteredStepStatus.setTextColor(p.textMuted)
         binding.btnRestoreFormDemo.background = p.elevatedPillDrawable(d, 10f)
         binding.btnRestoreFormDemo.setTextColor(p.accentInk)
@@ -3418,16 +3469,16 @@ class MainActivity : AppCompatActivity() {
         binding.tvUpNextLabel.setTextColor(p.textMuted)
         binding.tvUpNextTitle.setTextColor(p.textPrimary)
         binding.tvUpNextMeta.setTextColor(p.accentInk)
-        binding.deckDivider.setBackgroundColor(p.borderSubtle)
+        binding.setupCard.deckDivider.setBackgroundColor(p.borderSubtle)
         binding.tvModeHeader.setTextColor(p.textMuted)
         binding.tvAssistHeader.setTextColor(p.textMuted)
-        binding.tvModeDescription.setTextColor(p.textMuted)
-        binding.tvModifierModeLabel.setTextColor(p.textMuted)
-        binding.btnModifierMinus.background = p.elevatedPillDrawable(d, 9f)
-        binding.btnModifierMinus.setTextColor(p.textPrimary)
-        binding.tvModifierValue.setTextColor(p.accentInk)
-        binding.btnModifierPlus.background = p.elevatedPillDrawable(d, 9f)
-        binding.btnModifierPlus.setTextColor(p.textPrimary)
+        binding.setupCard.tvModeDescription.setTextColor(p.textMuted)
+        binding.setupCard.tvModifierModeLabel.setTextColor(p.textMuted)
+        binding.setupCard.btnModifierMinus.background = p.elevatedPillDrawable(d, 9f)
+        binding.setupCard.btnModifierMinus.setTextColor(p.textPrimary)
+        binding.setupCard.tvModifierValue.setTextColor(p.accentInk)
+        binding.setupCard.btnModifierPlus.background = p.elevatedPillDrawable(d, 9f)
+        binding.setupCard.btnModifierPlus.setTextColor(p.textPrimary)
 
         // Inline Coach (uses emerald successPillDrawable matching web bg-emerald-500/25)
         binding.inlineCoachRow.background = p.elevatedPillDrawable(d, 12f, interactive = false)
@@ -3577,7 +3628,11 @@ class MainActivity : AppCompatActivity() {
         lastMediaEpoch = epoch
         lastMediaGeneration = generation
         lastMediaUrl = fullUrl
+        binding.formDemoMediaFrame.scaleX = 1f
+        binding.formDemoMediaFrame.scaleY = 1f
+        binding.expandDemo.text = "⛶"
         val isVideo = fullUrl.matches(Regex(".*\\.(mp4|webm)(\\?.*)?$", RegexOption.IGNORE_CASE))
+        binding.demoPlayback.text = if (isVideo) "Ⅱ  Form Demo" else "Form Demo"
         if (isVideo) {
             binding.ivFormDemo.visibility = View.GONE
             binding.pvFormDemo.visibility = View.VISIBLE

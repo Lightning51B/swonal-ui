@@ -7931,7 +7931,13 @@ class SwonalRepository(
      */
     private var modeShownUnsent: String? = null
 
-    private fun changeMode(mode: String, toggle: Boolean) {
+    /** The sheet has already resolved the weight and assist. Do not re-toggle or retain the old assist. */
+    internal fun applyModeSelection(mode: String, expected: String) {
+        if (mode !in ModeCombos.WEIGHT_MODES && mode !in ModeCombos.ASSISTS && !ModeCombos.isComposite(mode)) return
+        changeMode(mode, toggle = true, expected = expected)
+    }
+
+    private fun changeMode(mode: String, toggle: Boolean, expected: String? = null) {
         if (_uiStateFlow.value.authRequired) return
         val norm = mode.lowercase(Locale.US)
         if (Units.isExperimentalMode(norm) && !prefs.experimentalModesEnabled) {
@@ -7954,7 +7960,9 @@ class SwonalRepository(
             // just sent and not yet answered) lets the picks combine too.
             val canCombine = _uiStateFlow.value.compositeModesSupported || ModeCombos.isComposite(shown)
             // Can't combine (not confirmed, or an experimental mode shown): the picked mode alone, exactly as on main.
-            val next = if (canCombine && combined != null) combined else norm
+            if (expected != null && (current.profileMode != expected || isWeightCurrentlyEngaged() ||
+                _uiStateFlow.value.authChecking || (ModeCombos.isComposite(norm) && !canCombine))) return@synchronized
+            val next = if (expected == null && canCombine && combined != null) combined else norm
             // setAssist with that assist on already: nothing to change, unless no link carried the pick that shows it.
             if (!toggle && next == shown && shown != modeShownUnsent) return@synchronized
             // Not confirmed (perhaps a read failed just after a restart): read /health again so a later pick can combine.
