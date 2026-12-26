@@ -106,6 +106,12 @@ describe('immersive demo and balance indicator', () => {
     expect(at('aria-label="Performance details"')).toBeLessThan(at("panel === 'Quick controls'"));
     expect(stage).toContain('balanceAngle(symmetryMetrics.signedBalance)');
   });
+  it('separates the two speed columns and emphasizes fatigue over its label', () => {
+    const strip = stage.slice(at('aria-label="Performance details"'), at('>FATIGUE</span>'));
+    expect(strip).toContain('after:h-[52px] after:w-[2px]');
+    expect(strip).toMatch(/text-\[32px\][^>]*>\{vbtMetrics.velocityDropPct.*\n\s*<span className="block text-\[21px\]/);
+  });
+
   it('centers normal variation, follows either cable and stays within the arc', () => {
     for (const offset of [-8, 0, 8]) expect(Math.abs(balanceAngle(offset))).toBe(0);
     expect(balanceAngle(-45)).toBeLessThan(0);

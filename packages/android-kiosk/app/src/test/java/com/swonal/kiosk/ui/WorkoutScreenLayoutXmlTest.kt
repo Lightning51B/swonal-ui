@@ -42,6 +42,19 @@ class WorkoutScreenLayoutXmlTest {
         (0 until childNodes.length).mapNotNull { childNodes.item(it) as? Element }
 
     @Test
+    fun `compact metrics separate columns and emphasize readings over labels`() {
+        assertEquals("@layout/workout_metrics", byId("metricSummary")?.getAttribute("layout"))
+        val row = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File("src/main/res/layout/workout_metrics.xml")).documentElement.children()
+        assertEquals(listOf("LinearLayout", "View", "LinearLayout", "View", "LinearLayout"), row.map { it.tagName })
+        row.filter { it.tagName == "LinearLayout" }.forEach { column ->
+            val (value, label) = column.children()
+            fun Element.sizeSp() = getAttribute("android:textSize").removeSuffix("sp").toInt()
+            assertTrue(value.sizeSp() > label.sizeSp(), value.id())
+        }
+    }
+
+    @Test
     fun `every view a card or the safety spine names exists`() {
         val ids = allElements().map { it.id() }.filter { it.isNotEmpty() }.toSet()
         WorkoutCard.values().forEach { card ->

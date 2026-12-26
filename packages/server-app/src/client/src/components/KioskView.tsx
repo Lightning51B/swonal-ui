@@ -1959,16 +1959,22 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               </div>
             </section>
             ) : (
-              <button className="w-full h-full grid grid-cols-3 rounded-[30px] border-2 border-white/25 items-center divide-x divide-white/30 backdrop-blur-md"
+              <button className="w-full h-full grid grid-cols-3 rounded-[30px] border-2 border-white/25 items-center font-mono backdrop-blur-md"
                 style={{background: 'color-mix(in srgb, var(--bg-surface-solid) 60%, transparent)'}}
                 onClick={() => setShowMetrics(true)} aria-label="Performance details">
                 {[vbtMetrics.currentVelocity, vbtMetrics.peakSetVelocity].map((speed, i) => {
                   const {value, unitLabel} = formatVelocity(speed, activeUnit);
-                  return <span key={i} className="font-mono text-3xl font-bold">{value} {unitLabel}
-                    <span className="block text-lg opacity-70">{i ? 'PEAK' : 'VELOCITY'}</span></span>;
+                  return (
+                    <span key={i} className="relative after:absolute after:right-0 after:top-1/2 after:-translate-y-1/2 after:h-[52px] after:w-[2px] after:bg-current after:opacity-[0.36]">
+                      <span className="block text-[28px] leading-10 font-bold">{value} {unitLabel}</span>
+                      <span className="block text-[21px] leading-8 opacity-75">{i ? 'PEAK' : 'VELOCITY'}</span>
+                    </span>
+                  );
                 })}
-                <span className="font-mono text-3xl font-bold text-[var(--accent-ink)]">{vbtMetrics.velocityDropPct.toFixed(0)}%
-                  <span className="block text-lg opacity-70">FATIGUE</span></span>
+                <span>
+                  <span className="block text-[32px] leading-10 font-bold text-[var(--accent-ink)]">{vbtMetrics.velocityDropPct.toFixed(0)}%</span>
+                  <span className="block text-[21px] leading-8 opacity-75">FATIGUE</span>
+                </span>
               </button>
             ))
           )}

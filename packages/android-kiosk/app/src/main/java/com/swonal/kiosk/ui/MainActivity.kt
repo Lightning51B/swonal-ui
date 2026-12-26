@@ -2354,7 +2354,7 @@ class MainActivity : AppCompatActivity() {
         val visibility = if (detail) View.VISIBLE else View.INVISIBLE
         if (binding.metricDetails.visibility != visibility) {
             binding.metricDetails.visibility = visibility
-            binding.metricSummary.visibility = if (detail) View.INVISIBLE else View.VISIBLE
+            binding.metricSummary.root.visibility = if (detail) View.INVISIBLE else View.VISIBLE
         }
         binding.symmetrySliderView.updateSymmetry(sym)
         binding.velocityGaugeView.updateFillPercent(vbt.gaugeFillPercent)
@@ -2402,19 +2402,19 @@ class MainActivity : AppCompatActivity() {
             lastVelUnitStr = velUnit
             binding.tvVelocityUnit.text = velUnit
         }
-        val speed = "$velStr $velUnit\nVELOCITY"
-        if (binding.speedSummary.text != speed) binding.speedSummary.text = speed
+        val speed = "$velStr $velUnit"
+        if (binding.metricSummary.speedSummary.text != speed) binding.metricSummary.speedSummary.text = speed
         val peakStr = "Peak ${Units.formatVelocity(vbt.peakSetVelocityCmSec, unit)}"
         if (peakStr != lastVelPeakStr) {
             lastVelPeakStr = peakStr
             binding.tvVelocityPeak.text = peakStr
-            binding.peakSummary.text = peakStr.removePrefix("Peak ") + "\nPEAK"
+            binding.metricSummary.peakSummary.text = peakStr.removePrefix("Peak ")
         }
         val dropStr = String.format(Locale.US, "-%.0f%% Velocity Drop", vbt.velocityDropPct)
         if (dropStr != lastVelDropStr) {
             lastVelDropStr = dropStr
             binding.tvVelocityDrop.text = dropStr
-            binding.fatigueSummary.text = String.format(Locale.US, "%.0f%%\nFATIGUE", vbt.velocityDropPct)
+            binding.metricSummary.fatigueSummary.text = String.format(Locale.US, "%.0f%%", vbt.velocityDropPct)
         }
         val dropWarn = vbt.velocityDropPct >= 25.0
         if (dropWarn != lastVelDropWarn) {
@@ -3307,9 +3307,15 @@ class MainActivity : AppCompatActivity() {
         binding.setupCard.root.background = p.surfaceCardDrawable(d, 18f)
         binding.setControlDeck.background = p.surfaceCardDrawable(d, 18f)
         binding.musicDock.background = p.secondaryBarDrawable(d, 18f)
-        binding.speedSummary.setTextColor(p.textPrimary)
-        binding.peakSummary.setTextColor(p.textPrimary)
-        binding.fatigueSummary.setTextColor(p.accentInk)
+        binding.metricSummary.speedSummary.setTextColor(p.textPrimary)
+        binding.metricSummary.peakSummary.setTextColor(p.textPrimary)
+        binding.metricSummary.fatigueSummary.setTextColor(p.accentInk)
+        binding.metricSummary.speedSummaryLabel.setTextColor(p.textMuted)
+        binding.metricSummary.peakSummaryLabel.setTextColor(p.textMuted)
+        binding.metricSummary.fatigueSummaryLabel.setTextColor(p.textMuted)
+        val dividerColor = ColorMath.withAlpha(p.textPrimary, 0.36f)
+        binding.metricSummary.peakDivider.setBackgroundColor(dividerColor)
+        binding.metricSummary.fatigueDivider.setBackgroundColor(dividerColor)
         binding.telemetryStrip.background = GradientDrawable().apply {
             cornerRadius = 20f * d
             setColor(ColorMath.withAlpha(p.bgSurfaceSolid, 0.70f))

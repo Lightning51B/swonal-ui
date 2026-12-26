@@ -733,43 +733,9 @@
                             android:layout_marginTop="6dp" />
                     </LinearLayout>
                 </LinearLayout>
-                <LinearLayout
+                <include
                     android:id="@+id/metricSummary"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:orientation="horizontal">
-                    <TextView
-                        android:id="@+id/speedSummary"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:text=""
-                        android:textSize="17sp"
-                        android:textStyle="bold"
-                        android:gravity="center"
-                        android:layout_weight="1"
-                        android:fontFamily="monospace" />
-                    <TextView
-                        android:id="@+id/peakSummary"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:text=""
-                        android:textSize="17sp"
-                        android:textStyle="bold"
-                        android:gravity="center"
-                        android:layout_weight="1"
-                        android:fontFamily="monospace" />
-                    <TextView
-                        android:id="@+id/fatigueSummary"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:text=""
-                        android:textSize="17sp"
-                        android:textStyle="bold"
-                        android:gravity="center"
-                        android:layout_weight="1"
-                        android:fontFamily="monospace" />
-                </LinearLayout>
+                    layout="@layout/workout_metrics" />
             </FrameLayout>
             <LinearLayout
                 android:id="@+id/restTimerOverlay"
