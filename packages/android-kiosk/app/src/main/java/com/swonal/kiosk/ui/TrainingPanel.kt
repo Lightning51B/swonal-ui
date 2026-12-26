@@ -8,6 +8,8 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.view.View
 import android.widget.TextView
+import android.widget.LinearLayout
+import com.swonal.kiosk.R
 import com.swonal.kiosk.model.ArmPositionSets
 import com.swonal.kiosk.model.ColorMath
 import com.swonal.kiosk.net.KioskUiState
@@ -75,6 +77,24 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
         }
     }
 
+    // Called only when the weight-off gate has accepted a layout change.
+    fun sizeDemo(visible: Boolean) = with(views) {
+        val res = root.resources
+        val slot = formDemoCard.parent as View
+        slot.layoutParams = slot.layoutParams.apply {
+            height = res.getDimensionPixelSize(if (visible) R.dimen.kiosk_form_demo_height else R.dimen.kiosk_hidden_demo_height)
+        }
+        val dial = loadDialView.parent as View
+        dial.layoutParams = (dial.layoutParams as LinearLayout.LayoutParams).apply {
+            width = if (visible) res.getDimensionPixelSize(R.dimen.kiosk_dial_size) else 0
+            weight = if (visible) 0f else 1f
+            val margin = if (visible) res.getDimensionPixelSize(R.dimen.kiosk_dial_margin) else 0
+            setMargins(margin, 0, margin, 0)
+        }
+        leftCableBar.tallTrack = !visible
+        rightCableBar.tallTrack = !visible
+    }
+
     fun preview() = open(Page.PREVIEW)
 
     fun precision() = open(Page.PRECISION)
@@ -94,7 +114,7 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
             text.setTextColor(p.textPrimary)
         }
         for (button in listOf(modeSelector, setupSelector, assistSelector, quickToolsButton,
-            dismissSheet, moreTools, chooseExercise, demoPlayback, expandDemo, btnHome)) {
+            dismissSheet, moreTools, chooseExercise, demoPlayback, btnHome)) {
             button.background = p.elevatedPillDrawable(scale, 16f)
             button.setTextColor(p.accentInk)
             button.typeface = SwonalFonts.sansBold(context)
@@ -118,13 +138,13 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
         restSummary.restTime.setTextColor(p.textPrimary)
         restSummary.previousSet.setTextColor(p.textMuted)
         restSummary.reviewSetup.setTextColor(p.accentInk)
-        for (button in listOf(demoPlayback, expandDemo)) {
-            button.background = GradientDrawable().apply {
+        with(demoPlayback) {
+            background = GradientDrawable().apply {
                 cornerRadius = 14f * scale
                 setColor(0xC008121E.toInt())
                 setStroke(scale.toInt(), 0x66FFFFFF)
             }
-            button.setTextColor(android.graphics.Color.WHITE)
+            setTextColor(android.graphics.Color.WHITE)
         }
         for (icon in listOf(ivNativeMedia, ivVoiceControl, ivCallAgent, ivCompanionQr, ivPartnerIcon)) {
             icon.background = p.accentMutedDrawable(scale, 14f, interactive = false)

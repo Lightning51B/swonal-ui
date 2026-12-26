@@ -362,7 +362,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const [draftWeight, setDraftWeight] = useState(telemetry.target_weight_lb);
   const [showMetrics, setShowMetrics] = useState(false);
   const diagram = /\.svg(?:[?#]|$)/i.test(activeExercise?.mediaUrl ?? '');
-  const [expandedDemo, setExpandedDemo] = useState(false);
+  const [largeDial, setLargeDial] = useState(false);
+  useLayoutEffect(() => {
+    if (!telemetry.weight_enabled && !libraryEngaged.current && !safetyEvent) setLargeDial(!showDemoPip);
+  }, [showDemoPip, telemetry.weight_enabled, safetyEvent]);
   const [paused, setPaused] = useState(false);
   const demo = useRef<HTMLVideoElement>(null);
   const [draftReps, setDraftReps] = useState(0);
@@ -390,7 +393,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   }, [activeUser?.id, sessionState.activeSessionId, activeExercise?.id, currentStepIdx, safetyEvent, telemetry.weight_enabled,
     activeUnit, activeBar, telemetry.profile_mode, telemetry.modifier_pct, telemetry.target_weight_lb, machineMaxLb, assistAdds]);
   useLayoutEffect(() => {
-    setExpandedDemo(false);
     setPaused(false);
   }, [activeExercise?.mediaUrl]);
   useEffect(() => {
@@ -1691,7 +1693,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
       {/* The lifting column retains its geometry while a sheet is open. */}
       <main className="flex-1 min-h-0 flex flex-col gap-3">
-        <section aria-label="Exercise demonstration" className="relative -mx-7 h-[790px] shrink-0">
+        <section aria-label="Exercise demonstration" className={`relative -mx-7 shrink-0 ${largeDial ? 'h-[350px]' : 'h-[790px]'}`}>
           <div className="relative z-10 mx-[70px] pt-1 min-h-[124px] max-h-[200px] overflow-y-auto">
             <div className="min-h-0 flex-1 overflow-y-auto">
               <div className="flex items-center gap-3 mb-1.5">
@@ -1751,13 +1753,13 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     loop
                     muted
                     playsInline
-                    className={`w-full h-full object-cover ${expandedDemo ? "scale-125" : ""}`}
+                    className="w-full h-full object-cover"
                   />
                 ) : (
                   <img
                     src={activeExercise.mediaUrl}
                     alt={`${activeExercise.name} form demo`}
-                    className={`${diagram ? 'h-[76%] aspect-[4/3] object-contain mb-16' : 'w-full h-full object-cover'} ${expandedDemo ? 'scale-125' : ''}`}
+                    className={`${diagram ? 'h-[76%] aspect-[4/3] object-contain mb-16' : 'w-full h-full object-cover'}`}
                     style={diagram ? {maskImage: 'radial-gradient(ellipse 50% 50%, black 82%, transparent 100%)'} : undefined}
                   />
                 )}
@@ -1769,20 +1771,16 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               }} className="absolute bottom-[148px] left-14 bg-black/70 border border-white/40 rounded-2xl h-16 px-6 text-white font-bold text-2xl">
                 {paused ? '▶' : 'Ⅱ'}  Form Demo
               </button>
-              <button aria-label="Expand form demo" aria-pressed={expandedDemo} onClick={() => setExpandedDemo(v => !v)}
-                className="absolute bottom-[148px] right-14 bg-black/70 border border-white/40 rounded-2xl size-16 text-white text-4xl">
-                {expandedDemo ? '−' : '⛶'}
-              </button>
             </div>
           )}
 
           {(!activeExercise?.mediaUrl || !showDemoPip) && (
-            <div className="absolute inset-0 flex items-center justify-center text-xl text-[var(--text-muted)]">
+            <div className="absolute inset-x-0 bottom-[120px] flex items-center justify-center text-xl text-[var(--text-muted)]">
               {activeExercise?.mediaUrl ? <button type="button" className="elevated-pill rounded-xl px-6 min-h-14"
                 onClick={() => setShowDemoPip(true)}>Show form demo</button> : 'No demo available'}
             </div>
           )}
-          {restSecondsRemaining > 0 && !telemetry.weight_enabled && (
+          {restSecondsRemaining > 0 && !telemetry.weight_enabled && !largeDial && (
             <section aria-label="Rest summary" className="absolute inset-x-12 top-[202px] bottom-[228px] rounded-[30px] px-9 py-6 border border-white/20 flex flex-col justify-center gap-2"
               style={{background: 'var(--bg-surface-solid)'}}>
               <h2 className="text-[44px] font-bold">Take a breath</h2>
@@ -1807,7 +1805,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               }}
             >
               <span className="text-2xl font-bold opacity-70" aria-label="Rest Timer">
-                {telemetry.weight_enabled ? `${restSecondsRemaining}s` : pausedRest ? 'REST PAUSED' : 'REST REMAINING'}
+                {telemetry.weight_enabled || largeDial ? `${restSecondsRemaining}s` : pausedRest ? 'REST PAUSED' : 'REST REMAINING'}
               </span>
               {recentFriendTicker && (
                 <div className="hidden lg:flex items-center gap-2 max-w-[280px] px-3.5 py-2 rounded-2xl elevated-pill text-xs font-bold truncate">
@@ -2322,12 +2320,13 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </button>
         </div>
         {/* Central 520px Weight Dial flanked closely by Left/Right Cable ROM Bars */}
-        <section className="relative flex flex-col items-center justify-center shrink-0 h-[500px]">
+        <section className={`relative flex flex-col items-center justify-center shrink-0 ${largeDial ? 'h-[940px]' : 'h-[500px]'}`}>
 
           {/* Flanking ROM Bars + 520px Dial Row */}
-          <div className="flex items-center justify-center gap-[60px]">
+          <div className={`flex items-center justify-center ${largeDial ? 'gap-0' : 'gap-[60px]'}`}>
             {/* Left Cable ROM & Velocity Bar */}
             <KioskCableBar
+              largeDial={largeDial}
               side="left"
               label="LEFT"
               activeUnit={activeUnit}
@@ -2336,7 +2335,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             />
 
             {/* 520px Interactive SVG Weight Gauge & Tap Target */}
-            <div className="relative flex items-center justify-center">
+            <div className={`relative shrink-0 flex items-center justify-center ${largeDial ? 'scale-150 mx-[130px]' : ''}`}>
               <div
                 aria-hidden="true"
                 className={`absolute w-[640px] h-[640px] rounded-full pointer-events-none transition-all duration-500 ${
@@ -2448,6 +2447,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
             {/* Right Cable ROM & Velocity Bar */}
             <KioskCableBar
+              largeDial={largeDial}
               side="right"
               label="RIGHT"
               activeUnit={activeUnit}

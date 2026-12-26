@@ -117,8 +117,14 @@ class CableTravelView @JvmOverloads constructor(
         invalidate()
     }
 
+    var tallTrack = false
+        set(value) {
+            field = value
+            requestLayout()
+        }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val maxH = resources.getDimensionPixelSize(com.swonal.kiosk.R.dimen.kiosk_cable_height)
+        val maxH = resources.getDimensionPixelSize(if (tallTrack) com.swonal.kiosk.R.dimen.kiosk_tall_cable_height else com.swonal.kiosk.R.dimen.kiosk_cable_height)
         val desiredW = resources.getDimensionPixelSize(com.swonal.kiosk.R.dimen.kiosk_cable_width)
         val w = resolveSize(desiredW, widthMeasureSpec)
         val availH = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {

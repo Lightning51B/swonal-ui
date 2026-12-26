@@ -321,7 +321,7 @@ class LoadDialView @JvmOverloads constructor(
         } else {
             MeasureSpec.getSize(heightMeasureSpec)
         }
-        val side = min(maxDialPx, min(availW, availH)).coerceAtLeast((180f * resources.displayMetrics.density).toInt())
+        val side = min(availW, availH).coerceAtLeast((180f * resources.displayMetrics.density).toInt())
         setMeasuredDimension(side, side)
     }
 

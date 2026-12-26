@@ -244,6 +244,7 @@ class MainActivity : AppCompatActivity() {
     private val layoutGate = WorkoutLayoutGate()
     private val shownLayout: WorkoutLayout get() = layoutGate.applied
     /** Whether the AI coach bar can show ([KioskUiState.coachConfigured]), held like [layoutGate]. */
+    private val demoGate = WeightOffGate(true)
     private val coachBarGate = WeightOffGate(false)
     private var layoutShowsSymmetry = true
     private var layoutShowsVelocity = true
@@ -523,7 +524,7 @@ class MainActivity : AppCompatActivity() {
         // Re-sync video player if Form Demo card was active before backgrounding
         val ui = app.repository.uiStateFlow.value
         val mediaUrl = resolveMediaUrl(ui.serverUrl, ui.activeExercise?.mediaUrl)
-        if (ui.showDemoPip && !mediaUrl.isNullOrBlank()) {
+        if (demoGate.applied && ui.showDemoPip && !mediaUrl.isNullOrBlank()) {
             loadFormDemoMedia(mediaUrl, ui.syncEpoch)
         }
     }
@@ -1195,13 +1196,6 @@ class MainActivity : AppCompatActivity() {
                 player.playWhenReady = !player.playWhenReady
                 binding.demoPlayback.text = if (player.playWhenReady) "Ⅱ  Form Demo" else "▶  Form Demo"
             } else repo.setShowDemoPip(false)
-        }
-        binding.expandDemo.setOnClickListener {
-            val frame = binding.formDemoMediaFrame
-            val zoom = if (frame.scaleX == 1f) 1.28f else 1f
-            frame.scaleX = zoom
-            frame.scaleY = zoom
-            binding.expandDemo.text = if (zoom > 1f) "−" else "⛶"
         }
         binding.btnRestoreFormDemo.setOnClickListener { repo.setShowDemoPip(true) }
 
@@ -2239,7 +2233,7 @@ class MainActivity : AppCompatActivity() {
         // The rest timer takes the strip's place, except once the weight is on again (the timer still counts)
         val showRest = ui.restSecondsRemaining > 0 && !(frame.weightEnabled && showTelemetry)
         val summary = binding.restSummary.root
-        if (frame.weightEnabled || !showRest || !app.repository.workoutScreenMayChange()) summary.visibility = View.INVISIBLE
+        if (frame.weightEnabled || !showRest || !demoGate.applied || !app.repository.workoutScreenMayChange()) summary.visibility = View.INVISIBLE
         else summary.visibility = View.VISIBLE
         val restVis = if (showRest) View.VISIBLE else View.GONE
         if (binding.restTimerOverlay.visibility != restVis) binding.restTimerOverlay.visibility = restVis
@@ -2565,7 +2559,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnNextExercise.contentDescription = if (inRoutine) "Next step" else "Next exercise"
 
         val mediaUrl = resolveMediaUrl(ui.serverUrl, ex?.mediaUrl)
-        if (ui.showDemoPip && !mediaUrl.isNullOrBlank() && ex != null) {
+        if (demoGate.applied && ui.showDemoPip && !mediaUrl.isNullOrBlank() && ex != null) {
             binding.formDemoCard.visibility = View.VISIBLE
             binding.tvCenteredStepStatus.visibility = View.GONE
             binding.btnRestoreFormDemo.visibility = View.GONE
@@ -2577,8 +2571,8 @@ class MainActivity : AppCompatActivity() {
                 binding.tvCenteredStepStatus.visibility = View.VISIBLE
                 binding.tvCenteredStepStatus.text = "${ui.currentStep?.note ?: ui.currentStep?.sourceSet ?: ui.activeTemplateName} • Step ${ui.currentStepIdx + 1} / ${ui.routineSteps.size}"
             } else {
-                binding.tvCenteredStepStatus.visibility = View.VISIBLE
-                binding.tvCenteredStepStatus.text = if (mediaUrl.isNullOrBlank()) "No demo available" else "Form demo paused"
+                binding.tvCenteredStepStatus.visibility = if (mediaUrl.isNullOrBlank()) View.VISIBLE else View.GONE
+                binding.tvCenteredStepStatus.text = "No demo available"
             }
             binding.btnRestoreFormDemo.visibility =
                 if (!mediaUrl.isNullOrBlank() && !ui.showDemoPip) View.VISIBLE else View.GONE
@@ -2739,8 +2733,10 @@ class MainActivity : AppCompatActivity() {
         } else if (binding.guidedNav.visibility != View.GONE) {
             binding.guidedNav.visibility = if (guided) View.VISIBLE else View.INVISIBLE
         }
+        val demoChanged = demoGate.offer(ui.showDemoPip, weightEngaged = !mayChange)
+        if (demoChanged) trainingPanel.sizeDemo(demoGate.applied)
         val coachChanged = coachBarGate.offer(ui.coachConfigured, weightEngaged = !mayChange)
-        if (!layoutGate.offer(ui.workoutLayout, weightEngaged = !mayChange)) return coachChanged
+        if (!layoutGate.offer(ui.workoutLayout, weightEngaged = !mayChange)) return coachChanged || demoChanged
         applyWorkoutLayout(layoutGate.applied)
         return true
     }
@@ -2757,7 +2753,7 @@ class MainActivity : AppCompatActivity() {
         if (!engagedNow) floatingTrainerCamera.reconcile()
         if (engagedNow) {
             if (audioPopup?.isShowing == true) audioPopup?.dismiss()
-        } else if (pendingStepLayout || layoutGate.pending != null || coachBarGate.pending != null) {
+        } else if (pendingStepLayout || layoutGate.pending != null || coachBarGate.pending != null || demoGate.pending != null) {
             val repo = app.repository
             if (!repo.workoutScreenMayChange()) return
             val ui = repo.uiStateFlow.value
@@ -3662,9 +3658,6 @@ class MainActivity : AppCompatActivity() {
         lastMediaEpoch = epoch
         lastMediaGeneration = generation
         lastMediaUrl = fullUrl
-        binding.formDemoMediaFrame.scaleX = 1f
-        binding.formDemoMediaFrame.scaleY = 1f
-        binding.expandDemo.text = "⛶"
         val isVideo = fullUrl.matches(Regex(".*\\.(mp4|webm)(\\?.*)?$", RegexOption.IGNORE_CASE))
         binding.demoPlayback.text = if (isVideo) "Ⅱ  Form Demo" else "Form Demo"
         if (isVideo) {

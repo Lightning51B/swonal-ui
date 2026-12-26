@@ -167,7 +167,7 @@ class WorkoutScreenLayoutXmlTest {
         assertHolds("modeChoices", "btnModeStandard", "btnModeEccentric", "btnModeChains", "btnModeSmartFlex", "btnModeSpotter", "btnModeBurnout")
         assertHolds("repCorrection", "btnRepMinus", "btnRepPlus")
         assertHolds("quickTools", "btnWorkoutLibrary", "btnHome", "prBadgePill", "btnHeartRatePill")
-        assertHolds("formDemoCard", "demoPlayback", "expandDemo")
+        assertHolds("formDemoCard", "demoPlayback")
         assertHolds("setControlDeck", "tvCompletedReps", "btnCompleteSet", "btnCancelAutoComplete")
         assertHolds("quickTools", "btnFinishWorkout", "btnTodayRoutine")
         val wiring = File("src/main/java/com/swonal/kiosk/ui/MainActivity.kt").readText()
@@ -184,15 +184,16 @@ class WorkoutScreenLayoutXmlTest {
             assertTrue(layer.getAttribute("android:padding").isEmpty())
         }
         val overlap = -byId("exerciseSetupStage")!!.getAttribute("android:layout_marginBottom").removeSuffix("dp").toInt()
-        for (id in listOf("demoPlayback", "expandDemo")) {
-            assertTrue(byId(id)!!.getAttribute("android:layout_marginBottom").removeSuffix("dp").toInt() > overlap)
-        }
+        assertTrue(byId("expandDemo") == null)
+        assertEquals("top|center_horizontal", byId("stepperCenterFallback")!!.getAttribute("android:layout_gravity"))
+        assertEquals("48dp", byId("btnRestoreFormDemo")!!.getAttribute("android:layout_height"))
+        assertTrue(byId("demoPlayback")!!.getAttribute("android:layout_marginBottom").removeSuffix("dp").toInt() > overlap)
         assertTrue(overlap >= 80)
         assertEquals("zoom", byId("pvFormDemo")!!.getAttribute("app:resize_mode"))
     }
 
     @Test
-    fun `the modifier row and the form demo open inside fixed heights`() {
+    fun `the modifier row and visible demo have stable default heights`() {
         // Showing either must not move the load dial below them.
         listOf("modifierControlRow" to "@dimen/kiosk_setup_height", "formDemoCard" to "@dimen/kiosk_form_demo_height").forEach { (id, height) ->
             val fixed = generateSequence(byId(id)!!.parentNode as? Element) { it.parentNode as? Element }

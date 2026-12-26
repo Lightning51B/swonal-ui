@@ -4,19 +4,20 @@ import { TelemetryFrame } from '../types';
 interface KioskCableBarProps {
   side: 'left' | 'right';
   label: string;
+  largeDial: boolean;
   activeUnit: 'LB' | 'KG';
   initialCable: { position: number; velocity: number };
   subscribeLiveTelemetry: (listener: (frame: TelemetryFrame) => void) => () => void;
 }
 
-const INNER_TRACK_PX = 324; // 330px bar, less its border and the 2px inset
-const INNER_TRACK_TRAVEL_PX = INNER_TRACK_PX - 22; // less the 22px puck
-
 // Position, velocity and ROM only: no weight. The board measures each cable's position and speed but reports one
 // applied weight for its motor, which each cable pulls in full; the dial shows it ("… per side").
 
 export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
-  ({ side, label, activeUnit, initialCable, subscribeLiveTelemetry }) => {
+  ({ side, largeDial, label, activeUnit, initialCable, subscribeLiveTelemetry }) => {
+    const height = largeDial ? 620 : 330;
+    const innerTrack = height - 6; // border and inset
+    const travel = innerTrack - 22; // puck diameter
     const puckRef = useRef<HTMLDivElement>(null);
     const trailRef = useRef<HTMLDivElement>(null);
     const velRef = useRef<HTMLParagraphElement>(null);
@@ -24,13 +25,13 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
 
     const applyCable = (cable: { position: number; velocity: number }) => {
       const travelPct = Math.max(0, Math.min((cable.position / 200) * 100, 100));
-      const offsetPx = (travelPct / 100) * INNER_TRACK_TRAVEL_PX;
+      const offsetPx = (travelPct / 100) * travel;
       if (puckRef.current) {
         puckRef.current.style.transform = `translate3d(0, ${-offsetPx.toFixed(1)}px, 0)`;
       }
       if (trailRef.current) {
         const trailFillPx = travelPct > 0 ? offsetPx + 11 : 0;
-        trailRef.current.style.transform = `scaleY(${(trailFillPx / INNER_TRACK_PX).toFixed(4)})`;
+        trailRef.current.style.transform = `scaleY(${(trailFillPx / innerTrack).toFixed(4)})`;
         trailRef.current.style.opacity = travelPct > 0 ? '0.3' : '0';
       }
       if (velRef.current) {
@@ -49,10 +50,10 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
       return subscribeLiveTelemetry((frame) => {
         applyCable(side === 'left' ? frame.left_cable : frame.right_cable);
       });
-    }, [side, activeUnit, subscribeLiveTelemetry]);
+    }, [side, activeUnit, subscribeLiveTelemetry, travel, innerTrack]);
 
     const initialPct = Math.max(0, Math.min((initialCable.position / 200) * 100, 100));
-    const initialOffsetPx = (initialPct / 100) * INNER_TRACK_TRAVEL_PX;
+    const initialOffsetPx = (initialPct / 100) * travel;
     const initialTrailFillPx = initialPct > 0 ? initialOffsetPx + 11 : 0;
 
     return (
@@ -60,7 +61,7 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
         <span className="text-2xl font-mono font-bold uppercase opacity-75">
           {label}
         </span>
-        <div className="relative w-[28px] h-[330px] elevated-pill rounded-full overflow-hidden">
+        <div style={{height}} className="relative w-[28px] elevated-pill rounded-full overflow-hidden">
           <div className="absolute inset-[2px] rounded-[11px] overflow-hidden">
             <div
               ref={trailRef}
@@ -68,7 +69,7 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
               style={{
                 backgroundColor: 'var(--accent-primary)',
                 opacity: initialPct > 0 ? 0.3 : 0,
-                transform: `scaleY(${(initialTrailFillPx / INNER_TRACK_PX).toFixed(4)})`,
+                transform: `scaleY(${(initialTrailFillPx / innerTrack).toFixed(4)})`,
                 willChange: 'transform',
               }}
             />

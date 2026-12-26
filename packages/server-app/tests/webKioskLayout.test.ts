@@ -19,7 +19,7 @@ describe("the web kiosk is grouped like the machine's own screen", () => {
   it('keeps adjustments in floating sheets and puts the set controls below the dial', () => {
     const order = [
       'activeExercise?.name',
-      'Expand form demo',
+      'Show form demo',
       'Rest Timer',
       'symmetryMetrics.leftLoadPct',
       "panel === 'Quick controls'",
@@ -102,7 +102,10 @@ describe('SAFETY nothing covers or moves the web kiosk WEIGHT OFF', () => {
 
 describe('immersive demo and balance indicator', () => {
   it('places metrics over full-width media, above the mode row', () => {
-    expect(stage).toContain('relative -mx-7 h-[790px]');
+    expect(stage).not.toContain('Expand form demo');
+    expect(stage).toContain("largeDial ? 'h-[350px]' : 'h-[790px]'");
+    expect(stage).toContain("largeDial ? 'h-[940px]' : 'h-[500px]'");
+    expect(stage).toContain('scale-150 mx-[130px]');
     expect(at('aria-label="Performance details"')).toBeLessThan(at("panel === 'Quick controls'"));
     expect(stage).toContain('balanceAngle(symmetryMetrics.signedBalance)');
   });

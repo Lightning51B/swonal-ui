@@ -18,4 +18,7 @@
     <dimen name="kiosk_weight_btn_height">54dp</dimen>
     <dimen name="kiosk_weight_btn_lg_width">72dp</dimen>
     <dimen name="kiosk_weight_btn_sm_width">66dp</dimen>
+    <dimen name="kiosk_hidden_demo_height">172dp</dimen>
+    <dimen name="kiosk_tall_cable_height">590dp</dimen>
+    <dimen name="kiosk_dial_margin">48dp</dimen>
 </resources>
