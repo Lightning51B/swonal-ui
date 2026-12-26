@@ -295,7 +295,7 @@
                                 android:id="@+id/formDemoMediaFrame"
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent">
-                                <ImageView
+                                <com.swonal.kiosk.ui.views.FormDemoImage
                                     android:id="@+id/ivFormDemo"
                                     android:layout_width="match_parent"
                                     android:layout_height="match_parent"

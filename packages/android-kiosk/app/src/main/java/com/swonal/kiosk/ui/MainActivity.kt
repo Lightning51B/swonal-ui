@@ -1287,7 +1287,11 @@ class MainActivity : AppCompatActivity() {
             if (binding.pvFormDemo.visibility == View.VISIBLE && player != null) {
                 player.playWhenReady = !player.playWhenReady
                 binding.demoPlayback.text = if (player.playWhenReady) "Ⅱ  Form Demo" else "▶  Form Demo"
-            } else repo.setShowDemoPip(false)
+            } else {
+                val playing = binding.ivFormDemo.togglePlayback()
+                if (playing == null) repo.setShowDemoPip(false)
+                else binding.demoPlayback.text = if (playing) "Ⅱ  Form Demo" else "▶  Form Demo"
+            }
         }
         binding.btnRestoreFormDemo.setOnClickListener { repo.setShowDemoPip(true) }
 
@@ -3786,9 +3790,7 @@ class MainActivity : AppCompatActivity() {
             val density = resources.displayMetrics.density
             binding.ivFormDemo.setPadding(0, if (diagram) (18 * density).toInt() else 0, 0,
                 if (diagram) (100 * density).toInt() else 0)
-            binding.ivFormDemo.load(fullUrl) {
-                crossfade(true)
-            }
+            binding.ivFormDemo.showDemo(fullUrl, lifecycleScope)
         }
     }
 

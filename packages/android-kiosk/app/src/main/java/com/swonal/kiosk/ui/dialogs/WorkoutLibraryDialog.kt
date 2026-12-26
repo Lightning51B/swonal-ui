@@ -2,10 +2,9 @@ package com.swonal.kiosk.ui.dialogs
 
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.widget.ImageView
+import com.swonal.kiosk.ui.views.FormDemoImage
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import coil.load
 import com.swonal.kiosk.ui.MainActivity
 import com.swonal.kiosk.ui.views.ArmSetupDiagramView
 import com.swonal.kiosk.model.ArmSetupDiagram
@@ -2649,7 +2648,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val video = url?.substringBefore('?')?.substringAfterLast('.')?.lowercase() in listOf("mp4", "webm")
         val playerView = if (video) PlayerView(requireContext()).apply { useController = false } else null
         if (url != null) {
-            val media = playerView ?: ImageView(requireContext()).apply { load(url) }
+            val media = playerView ?: FormDemoImage(requireContext()).apply {
+                showDemo(url, viewLifecycleOwner.lifecycleScope)
+                setOnClickListener { togglePlayback() }
+            }
             page.addView(media, LinearLayout.LayoutParams(-1, 0, 1.3f))
         }
         page.addView(makeSectionLabel((step?.accessory ?: ex.accessory) + "  ·  " + ArmPositionSets.targetCoords(ex)).apply { textSize = 24f })
