@@ -36,7 +36,7 @@ describe('Kiosk training home', () => {
   });
 });
 
-import { sameSlot, needsSetup, type Plan, SessionPage } from '../src/client/src/components/ConsoleTraining';
+import { sameSlot, needsSetup, restDestination, RecoveryPage, type Plan, SessionPage } from '../src/client/src/components/ConsoleTraining';
 import type { RoutineStep } from '../src/client/src/types';
 
 describe('console transitions', () => {
@@ -47,6 +47,24 @@ describe('console transitions', () => {
     expect(sameSlot(plan,{...plan,run:{...plan.run!,revision:4}},'a')).toBe(false);
     expect(sameSlot(plan,plan,'b','1')).toBe(true);
     expect(sameSlot(plan,plan,'a','1')).toBe(false);
+  });
+  it('waits behind other pages and preserves setup in either timer delivery order', () => {
+    expect(restDestination('session', false, true)).toBeNull();
+    expect(restDestination(null, false, true)).toEqual({setupAfterRest:true});
+    expect(restDestination('movement', false, false)).toEqual({setupAfterRest:true});
+    expect(restDestination(null, false, false)).toEqual({setupAfterRest:false});
+    expect(restDestination(null, true, false)).toBeNull();
+    expect(restDestination('movement', true, false)).toBeNull();
+  });
+  it('shows Ready instead of a countdown for an immediate preview', () => {
+    const state = {sessions:[], sessionState:{activeSessionId:'s'}, restSecondsRemaining:0};
+    const render = (seconds:number) => renderToStaticMarkup(createElement(RecoveryPage,{
+      state:{...state,restSecondsRemaining:seconds} as any,back:()=>{},review:()=>{},ready:()=>{},
+    }));
+    expect(render(0)).toContain('Ready');
+    expect(render(0)).not.toContain('Skip rest');
+    expect(render(45)).toContain('Skip rest');
+    expect(render(45)).not.toContain('Ready');
   });
   it('repeats setup for a new accessory or exercise only', () => {
     const first = {exerciseId:'a',accessory:'BAR'} as RoutineStep;

@@ -474,6 +474,7 @@ export function useSwonalState() {
   const [selectedExerciseId, setSelectedExerciseId] = useState<string>('');
   const [installedName, setActiveTemplateName] = useState<string | null>(null);
   const [installedSteps, setRoutineSteps] = useState<RoutineStep[]>([]);
+  const [previewStep, setPreviewStep] = useState<RoutineStep | null>(null);
   const [installedIndex, setCurrentStepIdx] = useState<number>(0);
   // The socket can lag a Start reply or replay a provisional end after a failed
   // Finish. Hide the prescription on a mismatch, keeping exactly one plan so
@@ -2776,6 +2777,7 @@ export function useSwonalState() {
           workoutStartSeqRef.current += 1;
           setCurrentStepIdx(nextIdx);
           const nextStep = routineSteps[nextIdx];
+          setPreviewStep(currentStep?.restSeconds === 0 && !result.partnerRotation ? nextStep : null);
           setSelectedExerciseId(nextStep.exerciseId);
           // The next step's load is asked for even with the weight on: a kiosk owes it until the weight is off,
           // server-app refuses it and this client owes it until then. On a partner rotation nothing is asked for,
@@ -2836,12 +2838,18 @@ export function useSwonalState() {
   // the first log reset the count, a request for the next set logs that set, even while the first
   // log is still finishing.
   const completeSetInFlightRef = useRef<InFlightSlot<LogSetResult>['current']>(null);
+  // The rest broadcast may beat the log response that selects the upcoming movement.
+  const [pendingSetLogs, setPendingSetLogs] = useState(0);
   const logSetOnce = useCallback(
     (log: () => Promise<LogSetResult>) =>
       singleFlight(
         completeSetInFlightRef,
         setLogKey(setKey, setRepTrackerRef.current.generation, workoutStartSeqRef.current),
-        log
+        async () => {
+          setPendingSetLogs(n => n + 1);
+          try { return await log(); }
+          finally { setPendingSetLogs(n => n - 1); }
+        }
       ),
     [setKey]
   );
@@ -3062,6 +3070,7 @@ export function useSwonalState() {
         }
         workoutStartSeqRef.current += 1;
         setCurrentStepIdx(nextIdx);
+        setPreviewStep(null);
         setSelectedExerciseId(step.exerciseId);
         // Asked for even with the weight on: a kiosk owes it until the weight is off, server-app refuses it (this
         // client then owes it until the weight is off, and the lifter is told). For the lifter shown, so
@@ -3333,6 +3342,8 @@ export function useSwonalState() {
     currentStep,
     currentStepIdx,
     restSecondsRemaining: pausedRest || restSecondsRemaining,
+    setLogInProgress: pendingSetLogs > 0,
+    previewAfterLog: !!currentStep && previewStep === currentStep,
     pausedRest,
     toggleRestPause: () => {
       if (pausedRest) {

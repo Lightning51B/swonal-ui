@@ -201,7 +201,7 @@ class RepAdjustRepositoryTest {
     }
 
     /** Starts a calf raise routine of two sets of [targetReps], weight off, and clears the start's motor commands. */
-    private suspend fun Harness.startRoutine(targetReps: Int, duration: Int? = null) {
+    private suspend fun Harness.startRoutine(targetReps: Int, duration: Int? = null, rest: Int = 60) {
         val ui = repo.uiStateFlow.value
         repo.startWorkoutTemplate(
             WorkoutTemplate(
@@ -211,7 +211,7 @@ class RepAdjustRepositoryTest {
                 blocks = listOf(
                     WorkoutBlock(
                         blockType = "STRAIGHT_SET",
-                        restSeconds = 60,
+                        restSeconds = rest,
                         items = listOf(
                             WorkoutBlockItem(
                                 exerciseId = ui.exercises.first { it.name == "Resisted Calf Raise" }.id,
@@ -259,6 +259,18 @@ class RepAdjustRepositoryTest {
     private fun Harness.weightOff() = repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = false, repCount = 0))
 
     @Test
+    fun `zero rest advances with a preview only for a logged set`() = withRepo {
+        startRoutine(targetReps = 5, rest = 0)
+        assertNull(repo.uiStateFlow.value.previewLogId)
+        repo.logCompletedSet(5)
+        withTimeout(5000) { while (repo.uiStateFlow.value.currentStepIdx != 1) delay(20) }
+        val next = repo.uiStateFlow.value
+        assertNotNull(next.previewLogId)
+        assertNull(next.sessionState.restTimerEndsAt)
+        assertEquals(listOf(5), loggedReps())
+    }
+
+    @Test
     fun `Free Lift rest remains paused across timer ticks`() = withRepo {
         val exercise = repo.uiStateFlow.value.exercises.first { it.id == calfId }
         daemonSends("""{"type":"telemetry","weight_enabled":false,"rep_count":0,"accessory":"HANDLES"}""")
@@ -267,6 +279,7 @@ class RepAdjustRepositoryTest {
         repo.logCompletedSet(6)
         withTimeout(5000) { while (repo.uiStateFlow.value.restSecondsRemaining <= 0) delay(20) }
         repo.toggleRestPause()
+        assertTrue(repo.uiStateFlow.value.restSecondsRemaining > 0)
         withTimeout(5000) { while (!repo.uiStateFlow.value.restPaused) delay(20) }
         val paused = repo.uiStateFlow.value.restSecondsRemaining
         delay(1100)
@@ -424,6 +437,10 @@ class RepAdjustRepositoryTest {
         weightOff()
         withTimeout(5_000) { while (loggedReps().isEmpty()) delay(20) }
         assertEquals(listOf(5), loggedReps())
+        withTimeout(5000) {
+            while (repo.setLogInProgress || repo.uiStateFlow.value.restSecondsRemaining <= 0) delay(20)
+        }
+        assertEquals(1, repo.uiStateFlow.value.currentStepIdx)
         // Logged: the next set starts at 0 with no correction.
         withTimeout(5_000) { while (repo.setRepCountFlow.value != 0) delay(20) }
         assertEquals(0, repo.setRepAdjustmentFlow.value)

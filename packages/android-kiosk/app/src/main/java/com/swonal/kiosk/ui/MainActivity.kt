@@ -116,6 +116,7 @@ import com.swonal.kiosk.ui.dialogs.TrainingHome
 import com.swonal.kiosk.ui.dialogs.TrainingHomeDialog
 import com.swonal.kiosk.ui.dialogs.SessionPageDialog
 import com.swonal.kiosk.ui.dialogs.StageKey
+import com.swonal.kiosk.ui.dialogs.RestPresentation
 import com.swonal.kiosk.ui.history.CelebrationGuard
 import com.swonal.kiosk.ui.history.PrCelebration
 import com.swonal.kiosk.ui.history.PrCelebrationOverlay
@@ -262,18 +263,23 @@ class MainActivity : AppCompatActivity() {
 
     private var previousStage: StageKey? = null
     private var pendingSetup: StageKey? = null
-    private var inRecovery = false
+    private val restPage = RestPresentation()
+    private var retryStage = false
+    private var lastPreviewLog: String? = null
+    private var pendingPreview: StageKey? = null
 
     internal fun reviewCurrentSetup() {
-        if (app.repository.workoutScreenMayChange()) binding.setupSelector.performClick()
+        if (app.repository.workoutScreenMayChange()) {
+            pendingSetup = null
+            binding.setupSelector.performClick()
+        }
     }
 
-    private fun openSessionPage(ui: KioskUiState, rest: Boolean = false, exit: Boolean = false) {
+    private fun openSessionPage(ui: KioskUiState, exit: Boolean = false) {
         val repo = app.repository
         if (ui.authRequired || ui.authChecking || ui.safetyEvent != null || repo.isWeightCurrentlyEngaged()) return
-        if (rest && !repo.workoutScreenMayChange()) return
         trainingPanel.close()
-        showDialogOnce(SessionPageDialog.TAG) { SessionPageDialog.create(ui,rest,exit) }
+        showDialogOnce(SessionPageDialog.TAG) { SessionPageDialog.create(ui, exit = exit) }
     }
 
     private fun updateStage(ui: KioskUiState) {
@@ -281,21 +287,43 @@ class MainActivity : AppCompatActivity() {
         val prior = previousStage
         if (stage != prior) {
             pendingSetup = stage.takeIf { it.newMovement(prior) && ui.currentStep != null }
+            pendingPreview = stage.takeIf {
+                ui.previewLogId != null && ui.previewLogId != lastPreviewLog && prior != null &&
+                    prior.owner == stage.owner && prior.session == stage.session && stage.step == prior.step + 1
+            }
             previousStage = stage
         }
+        lastPreviewLog = ui.previewLogId
+        val repo = app.repository
         val resting = ui.restSecondsRemaining > 0
-        val justRested = inRecovery
-        inRecovery = resting
-        if (ui.authRequired || ui.authChecking || ui.safetyEvent != null || app.repository.isWeightCurrentlyEngaged()) {
+        val needsRest = restPage.pending(stage, resting) || pendingPreview == stage
+        retryStage = needsRest || (!resting && pendingSetup == stage)
+        if (ui.authRequired || ui.safetyEvent != null || repo.isWeightCurrentlyEngaged()) {
             pendingSetup = null
+            pendingPreview = null
             return
         }
-        if (resting && !justRested && supportFragmentManager.fragments.none { it is androidx.fragment.app.DialogFragment }) {
-            openSessionPage(ui,rest = true)
-        } else if (!resting && pendingSetup == stage && app.repository.workoutScreenMayChange()) {
-            pendingSetup = null
-            reviewCurrentSetup()
+        if (!retryStage || ui.authChecking || repo.setLogInProgress || workoutSummaries.next() != null ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || isFinishing || isDestroyed ||
+            supportFragmentManager.isStateSaved || !repo.workoutScreenMayChange() ||
+            supportFragmentManager.fragments.any { it is androidx.fragment.app.DialogFragment }) return
+        // The deadline can arrive before the first countdown tick. Don't flash setup first.
+        if (!resting && (ui.sessionState.restTimerEndsAt ?: 0L) > System.currentTimeMillis()) return
+        if (needsRest) {
+            trainingPanel.close()
+            SessionPageDialog.create(ui, rest = true, previewOnly = !resting)
+                .show(supportFragmentManager, SessionPageDialog.TAG)
+            pendingPreview = null
+            restPage.presented(stage)
+            retryStage = !resting && pendingSetup == stage
+            return
         }
+        reviewCurrentSetup()
+        retryStage = false
+    }
+
+    private fun retryPendingStage() {
+        if (retryStage && !isFinishing && !isDestroyed) updateStage(app.repository.uiStateFlow.value)
     }
 
     private var enteredOwner: String? = null
@@ -331,7 +359,7 @@ class MainActivity : AppCompatActivity() {
         supportFragmentManager.registerFragmentLifecycleCallbacks(object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
             override fun onFragmentDestroyed(fm: androidx.fragment.app.FragmentManager, f: androidx.fragment.app.Fragment) {
                 if (f is androidx.fragment.app.DialogFragment && f.tag != SUMMARY_TAG && !isChangingConfigurations && !isDestroyed) {
-                    window.decorView.post { enterConsole() }
+                    window.decorView.post { enterConsole(); retryPendingStage() }
                 }
                 if (f is WorkoutLibraryDialog && !isFinishing && !isDestroyed) programStrip.invalidate()
                 if (f.tag == SUMMARY_TAG && !isFinishing && !isDestroyed && !isChangingConfigurations) {
@@ -501,6 +529,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPostResume() {
         super.onPostResume()
         enterConsole()
+        retryPendingStage()
     }
 
     override fun onResume() {
@@ -2850,9 +2879,7 @@ class MainActivity : AppCompatActivity() {
         if (!engagedNow && programStrip.pending) programStrip.applyDeferred()
         if (!engagedNow) floatingTrainerCamera.reconcile()
         if (engagedNow) pendingSetup = null
-        else if (pendingSetup != null && !inRecovery && app.repository.workoutScreenMayChange()) {
-            updateStage(app.repository.uiStateFlow.value)
-        }
+        else if (retryStage && app.repository.workoutScreenMayChange()) retryPendingStage()
         if (engagedNow) {
             if (audioPopup?.isShowing == true) audioPopup?.dismiss()
         } else if (pendingStepLayout || layoutGate.pending != null || coachBarGate.pending != null || demoGate.pending != null) {

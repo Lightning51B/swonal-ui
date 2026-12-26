@@ -18,6 +18,21 @@ class TrainingHomeTest {
         assertFalse(first.copy(step = 1, session = "replacement", exercise = "curl").newMovement(first))
     }
 
+    @Test fun restWaitsForPresentationAndFollowsTheActualNextStep() {
+        val page = RestPresentation()
+        val first = StageKey("a","s",0,"row","HANDLES")
+        assertTrue(page.pending(first, true))
+        assertTrue(page.pending(first, true)) // still blocked by telemetry or another dialog
+        page.presented(first)
+        assertFalse(page.pending(first, true)) // Back, pause or extend
+        val second = first.copy(step = 1)
+        assertTrue(page.pending(second, true))
+        page.presented(second)
+        assertFalse(page.pending(second.copy(session = null), true))
+        assertFalse(page.pending(second, false))
+        assertTrue(page.pending(second, true))
+    }
+
     private val ui = KioskUiState(users = listOf(User("a", "Alex")))
     private fun route(state: KioskUiState) = TrainingHome.forLifter(state, "a", false)
 

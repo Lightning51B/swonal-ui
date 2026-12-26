@@ -1,5 +1,5 @@
 import './workout.css';
-import { MovementPage, WorkoutPreview, SessionPage, RecoveryPage, needsSetup, type Selection } from './ConsoleTraining';
+import { MovementPage, WorkoutPreview, SessionPage, RecoveryPage, needsSetup, restDestination, type Selection } from './ConsoleTraining';
 import { MAX_LOGGED_REPS } from '../utils/setReps';
 import { balanceAngle } from '../utils/balanceAngle';
 import { ProfilePage, TrainingHome, trainingInProgress } from './TrainingHome';
@@ -469,34 +469,55 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
   }, [panel]);
-  const recovering = restSecondsRemaining > 0;
-  const previousStage = useRef({owner:activeUser?.id,session:sessionState.activeSessionId,index:currentStepIdx,rest:false});
+  const previewOnly = swonal.previewAfterLog && !restSecondsRemaining;
+  const recovering = restSecondsRemaining > 0 || previewOnly;
+  const previousStage = useRef({owner:activeUser?.id,session:sessionState.activeSessionId,index:currentStepIdx});
+  const restPresented = useRef(false);
   const setupDue = useRef(false);
   useLayoutEffect(()=>{
     const previous = previousStage.current;
     const session = sessionState.activeSessionId;
     const owner = activeUser?.id;
-    previousStage.current = {owner,session,index:currentStepIdx,rest:recovering};
+    previousStage.current = {owner,session,index:currentStepIdx};
     const changed = previous.owner !== owner || previous.session !== session;
-    if (safetyEvent || telemetry.weight_enabled || libraryEngaged.current || lastCompletedWorkoutSummary || changed) {
+    if (!recovering || previous.index !== currentStepIdx) restPresented.current = false;
+    if (changed || lastCompletedWorkoutSummary) {
       setupDue.current = false;
-      if (fromLift && changed) libraryDialogRef.current?.close();
-      return;
+      // A timer belonging to the outgoing profile must not reopen over the new one.
+      restPresented.current = recovering && !!previous.session;
+      if (fromLift) libraryDialogRef.current?.close();
+      if (previous.session || lastCompletedWorkoutSummary) return;
     }
-    if (previous.index !== currentStepIdx) {
+    if (!changed && previous.index !== currentStepIdx) {
       setupDue.current = !!session && !!currentStep && needsSetup(routineSteps[previous.index],currentStep);
     }
-    if (recovering && !previous.rest && !libraryOpen && owner) {
-      openLibrary('routines'); setPage('rest');
-    } else if (!recovering && previous.rest && page === 'rest') {
+    if (safetyEvent || telemetry.weight_enabled || libraryEngaged.current || !owner || !session) {
+      setupDue.current = false;
+      return;
+    }
+    if (swonal.setLogInProgress) return;
+    if (recovering) {
+      const destination = restDestination(libraryOpen ? page : null, restPresented.current, setupDue.current);
+      if (destination) {
+        setupDue.current = destination.setupAfterRest;
+        restPresented.current = true;
+        if (!libraryOpen) openLibrary('routines');
+        setPage('rest');
+      }
+      return;
+    }
+    if (libraryOpen && page === 'rest') {
       if (setupDue.current && activeExercise) setPage('movement');
       else libraryDialogRef.current?.close();
       setupDue.current = false;
-    } else if (!recovering && setupDue.current && activeExercise && !libraryOpen) {
-      openLibrary('routines'); setPage('movement'); setupDue.current=false;
+    } else if (setupDue.current && activeExercise && !libraryOpen &&
+               (sessionState.restTimerEndsAt ?? 0) <= Date.now()) {
+      openLibrary('routines');
+      setPage('movement');
+      setupDue.current = false;
     }
-  },[activeUser?.id,sessionState.activeSessionId,currentStepIdx,currentStep,routineSteps,activeExercise,
-    recovering,safetyEvent,telemetry.weight_enabled,libraryOpen,openLibrary,page,fromLift,lastCompletedWorkoutSummary]);
+  },[activeUser?.id,sessionState.activeSessionId,sessionState.restTimerEndsAt,currentStepIdx,currentStep,routineSteps,activeExercise,
+    recovering,swonal.setLogInProgress,safetyEvent,telemetry.weight_enabled,libraryOpen,openLibrary,page,fromLift,lastCompletedWorkoutSummary]);
   const [haStatus, setHaStatus] = useState<HomeAssistantBusStatus | null>(null);
   const [coachConfig, setCoachConfig] = useState<AiCoachPublicConfig | null>(null);
   const [recentFriendTicker, setRecentFriendTicker] = useState<string | null>(null);
@@ -2853,6 +2874,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
         {libraryOpen && page === 'rest' && recovering &&
           <RecoveryPage state={swonal} back={()=>libraryDialogRef.current?.close()}
+            ready={()=>{
+              if (setupDue.current && activeExercise) setPage('movement');
+              else libraryDialogRef.current?.close();
+              setupDue.current = false;
+            }}
             review={()=>{setupDue.current=false;setPage('movement');}}/>}
         {libraryOpen && page === 'movement' && activeExercise &&
           <MovementPage state={swonal} step={currentStep ?? undefined} exercise={activeExercise}

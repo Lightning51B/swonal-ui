@@ -121,6 +121,8 @@ data class KioskUiState(
     val activeTemplateName: String? = null,
     val routineSteps: List<RoutineStep> = emptyList(),
     val currentStepIdx: Int = 0,
+    /** Only changes when a committed zero-rest set advances, never on manual Next/Previous. */
+    val previewLogId: String? = null,
     val prs: List<PersonalRecord> = emptyList(),
     /** The lifter [prs] belong to: a lifter switch publishes the new lifter before their records are read. */
     val prsUserId: String? = null,
@@ -1788,6 +1790,8 @@ class SwonalRepository(
      * [LOG_SET_WAIT_MS]); the automatic logs (release, Auto-Complete timer) skip when it is held.
      */
     private val logSetMutex = Mutex()
+    // The engine can publish a timer before the log advances the routine or finishes it.
+    internal val setLogInProgress get() = logSetMutex.isLocked
     /** The awards a logged set earned, checked and celebrated after [logSetMutex] is released. */
     internal val awardCelebrations = AwardCelebrations.of(localDb, scope, uiStateFlow) {
         // An older card's award sound still waiting must not follow this card on screen.
@@ -4340,9 +4344,10 @@ class SwonalRepository(
             restOwner=null
             addRestSeconds(seconds-ui.restSecondsRemaining)
         } else if (ui.restSecondsRemaining>0) {
-            skipRestTimer()
-            frozenRest=ui.restSecondsRemaining
-            restOwner=ui
+            // Stop the shared clock without publishing a zero-length rest to the screen.
+            frozenRest = ui.restSecondsRemaining
+            restOwner = ui
+            clearRestClock(paused = true)
         }
     }
 
@@ -12989,7 +12994,14 @@ class SwonalRepository(
                             if (!refused && !nextStepUnknown) {
                                 _uiStateFlow.update {
                                     advanced = stillOnLoggedStep(it)
-                                    if (advanced) it.copy(currentStepIdx = nextIdx, activeExerciseId = nextStep.exerciseId) else it
+                                    if (advanced) it.copy(
+                                        currentStepIdx = nextIdx,
+                                        activeExerciseId = nextStep.exerciseId,
+                                        previewLogId = resp.setLog.id.takeIf { _ ->
+                                            restSec == 0 && it.restTimerPrefs.enabled && rotation == null &&
+                                                it.activeUser?.id == user.id && it.sessionState.activeSessionId == sessionId
+                                        }
+                                    ) else it
                                 }
                                 if (advanced) {
                                     loggedAwaitingAdvance = null
@@ -13936,12 +13948,17 @@ class SwonalRepository(
         if (_uiStateFlow.value.authRequired) return
         frozenRest=0
         restOwner=null
+        clearRestClock(paused = false)
+    }
+
+    private fun clearRestClock(paused: Boolean) {
         prevRestCountdown = 0
         val nextState = localEngine.setRestTimer(null)
         sendWs(buildJsonObject { put("type", "skip_rest_timer") })
         _uiStateFlow.update {
             it.copy(
-                restSecondsRemaining = 0,
+                restSecondsRemaining = if (paused) frozenRest else 0,
+                restPaused = paused,
                 sessionState = nextState
             )
         }

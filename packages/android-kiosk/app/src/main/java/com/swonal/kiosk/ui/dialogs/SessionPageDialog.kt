@@ -6,6 +6,12 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.swonal.kiosk.ui.MainActivity
+import com.swonal.kiosk.ui.views.FormDemoImage
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
@@ -28,6 +34,16 @@ internal data class StageKey(val owner: String?, val session: String?, val step:
         previous.owner == owner && step != previous.step && (previous.exercise != exercise || previous.accessory != accessory)
 }
 
+/** Remember a presented page, never a failed attempt. Back stays dismissed for this step. */
+internal class RestPresentation {
+    private var shown: StageKey? = null
+    fun pending(stage: StageKey, resting: Boolean): Boolean {
+        if (!resting) shown = null
+        return resting && stage.owner != null && stage.session != null && shown != stage
+    }
+    fun presented(stage: StageKey) { shown = stage }
+}
+
 /** Read-only between-set and session pages. Revalidate the session before every action. */
 class SessionPageDialog : BaseSwonalDialog() {
     override val isFullScreen = true
@@ -39,11 +55,12 @@ class SessionPageDialog : BaseSwonalDialog() {
     private var confirming = false
     private var lastUi: KioskUiState? = null
     private val rest get() = requireArguments().getBoolean("rest")
+    private val previewOnly get() = requireArguments().getBoolean("previewOnly")
     private fun valid(ui: KioskUiState): Boolean {
         val args = requireArguments()
         return !ui.authChecking && !ui.authRequired && ui.safetyEvent == null &&
             ui.activeUser?.id == args.getString("owner") && ui.sessionState.activeSessionId == args.getString("session") &&
-            (!rest || (ui.restSecondsRemaining > 0 && ui.currentStepIdx == args.getInt("index") &&
+            (!rest || ((previewOnly || ui.restSecondsRemaining > 0) && ui.currentStepIdx == args.getInt("index") &&
                 ui.activeExercise?.id == args.getString("exercise"))) && !repo.isWeightCurrentlyEngaged()
     }
 
@@ -129,7 +146,38 @@ class SessionPageDialog : BaseSwonalDialog() {
         }
     }
 
+    private var previewJob: Job? = null
+
+    private fun preview(ui: KioskUiState): View? {
+        if (!ui.showDemoPip) return null
+        val host = activity as? MainActivity ?: return null
+        val url = host.resolveMediaUrl(ui.serverUrl, ui.activeExercise?.mediaUrl) ?: return null
+        val scope = viewLifecycleOwner.lifecycleScope
+        if (url.substringBefore('?').substringAfterLast('.').lowercase() !in listOf("mp4", "webm")) {
+            return FormDemoImage(host).apply { showDemo(url, scope) }
+        }
+        val video = PlayerView(host).apply { useController = false }
+        previewJob = scope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val player = ExoPlayer.Builder(host).build()
+                try {
+                    video.player = player
+                    player.volume = 0f
+                    player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                    host.prepareFormVideo(player, url)
+                    player.playWhenReady = true
+                    awaitCancellation()
+                } finally {
+                    video.player = null
+                    player.release()
+                }
+            }
+        }
+        return video
+    }
+
     private fun draw(ui: KioskUiState) {
+        previewJob?.cancel()
         lastUi = ui
         body.removeAllViews()
         val logs = ui.currentSetLogs()
@@ -155,8 +203,8 @@ class SessionPageDialog : BaseSwonalDialog() {
         }
         if (rest) {
             body.block(label("SET COMPLETE",21).apply { setTextColor(palette.accentInk) },36)
-            body.block(label("Take a breath",48))
-            card().apply {
+            body.block(label(if (previewOnly) "Up next" else "Take a breath",48))
+            if (!previewOnly) card().apply {
                 addView(label("REST REMAINING",20,true).apply { gravity = Gravity.CENTER })
                 timer = label(Units.formatCountdown(ui.restSecondsRemaining),108).apply { gravity = Gravity.CENTER }
                 block(requireNotNull(timer))
@@ -178,10 +226,18 @@ class SessionPageDialog : BaseSwonalDialog() {
                 card().apply {
                     addView(label("UP NEXT",19,true))
                     block(label(ex.name,32))
-                    ui.currentStep?.let { block(label("Set ${it.setNumber} of ${it.totalSetsInItem}   ·   ${it.targetLabel()}",24)) }
-                    block(label("${ui.accessoryFor(ex,ui.currentStep)}  ·  ${ArmPositionSets.targetCoords(ex)}",24,true))
+                    val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+                    preview(ui)?.let { row.addView(it, dp(312), dp(216)) }
+                    val details = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        ui.currentStep?.let { block(label("Set ${it.setNumber} of ${it.totalSetsInItem}   ·   ${it.targetLabel()}",24)) }
+                        block(label("${ui.accessoryFor(ex,ui.currentStep)}  ·  ${ArmPositionSets.targetCoords(ex)}",24,true))
+                    }
+                    row.addView(details, LinearLayout.LayoutParams(0,-2,1f))
+                    block(row)
                 }
             }
+            if (previewOnly) body.block(button("Ready", true) { dismiss() })
             body.block(button("Review setup  ›") {
                 dismiss()
                 (activity as? com.swonal.kiosk.ui.MainActivity)?.reviewCurrentSetup()
@@ -208,13 +264,14 @@ class SessionPageDialog : BaseSwonalDialog() {
 
     companion object {
         const val TAG = "session_page"
-        fun create(ui: KioskUiState, rest: Boolean = false, exit: Boolean = false) = SessionPageDialog().apply {
+        fun create(ui: KioskUiState, rest: Boolean = false, exit: Boolean = false, previewOnly: Boolean = false) = SessionPageDialog().apply {
             arguments = Bundle().apply {
                 putString("owner",ui.activeUser?.id)
                 putString("session",ui.sessionState.activeSessionId)
                 putInt("index",ui.currentStepIdx)
                 putString("exercise",ui.activeExercise?.id)
                 putBoolean("rest",rest)
+                putBoolean("previewOnly",previewOnly)
                 putBoolean("exit",exit)
             }
         }

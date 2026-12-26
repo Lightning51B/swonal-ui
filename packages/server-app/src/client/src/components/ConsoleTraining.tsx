@@ -22,6 +22,12 @@ export function needsSetup(previous: RoutineStep | undefined, next: RoutineStep)
   return !previous || previous.exerciseId !== next.exerciseId || previous.accessory !== next.accessory;
 }
 
+/** A late timer can temporarily replace automatic setup. Restore that setup after rest. */
+export function restDestination(openPage: string | null, presented: boolean, setupDue: boolean) {
+  if (presented || (openPage !== null && openPage !== 'movement')) return null;
+  return { setupAfterRest: setupDue || openPage === 'movement' };
+}
+
 function target(step: RoutineStep) {
   return [!isTimedOnly(step) && step.targetReps + ' reps', step.targetSeconds && step.targetSeconds + ' sec'].filter(Boolean).join(' · ');
 }
@@ -142,7 +148,7 @@ export function SessionPage({state, close, exit}: {state: State; close: () => vo
   </section>;
 }
 
-export function RecoveryPage({state,back,review}: {state:State;back:()=>void;review:()=>void}) {
+export function RecoveryPage({state,back,review,ready}: {state:State;back:()=>void;review:()=>void;ready:()=>void}) {
   const {restSecondsRemaining:seconds,activeExercise:ex,currentStep:step,activeUnit:unit} = state;
   const session = state.sessions.find(s=>s.id===state.sessionState.activeSessionId);
   const last = session?.setLogs?.filter(s=>(s.userId || session.userId)===state.activeUser?.id)
@@ -151,8 +157,8 @@ export function RecoveryPage({state,back,review}: {state:State;back:()=>void;rev
   const duration = Math.max(step?.restSeconds||0, seconds,1);
   return <section className="console-page">
     <header><button onClick={back} aria-label="Back">‹</button>Workout<span/></header>
-    <b className="text-[var(--accent-ink)]">SET COMPLETE</b><h1>Take a breath</h1>
-    <section className="console-card console-countdown"><small>REST REMAINING</small>
+    <b className="text-[var(--accent-ink)]">SET COMPLETE</b><h1>{seconds ? 'Take a breath' : 'Up next'}</h1>
+    {seconds > 0 && <section className="console-card console-countdown"><small>REST REMAINING</small>
       <div className="text-[136px] font-bold tabular-nums">{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</div>
       <progress className="w-full h-4 mb-6" style={{accentColor:'var(--accent-primary)'}} value={seconds} max={duration}/>
       <div className="grid grid-cols-3 gap-4">
@@ -160,7 +166,7 @@ export function RecoveryPage({state,back,review}: {state:State;back:()=>void;rev
         <button className="elevated-pill rounded-2xl" onClick={state.toggleRestPause}>{state.pausedRest?'Resume':'Pause'}</button>
         <button className="console-action" onClick={state.skipRestTimer}>Skip rest</button>
       </div>
-    </section>
+    </section>}
     {last && <section className="console-card"><small>PREVIOUS SET</small>
       <h2>{state.exercises.find(e=>e.id===last.exerciseId)?.name}</h2>
       <p>{last.repsCompleted+(last.assistedReps??0)} reps · {shownWeight(last.weightLb,unit,!!bar)} {unit}{totalSuffix(!!bar)}</p>
@@ -169,5 +175,6 @@ export function RecoveryPage({state,back,review}: {state:State;back:()=>void;rev
       <div className="console-next"><Demo exercise={ex}/></div><h2>{ex.name}</h2>{step && <p>Set {step.setNumber} of {step.totalSetsInItem} · {target(step)}</p>}
       <p>{step?.accessory ?? ex.accessory} · {formatArmTarget(ex)}</p>
       <b className="text-[var(--accent-ink)]">Review setup ›</b></button>}
+    {!seconds && <button className="console-action" onClick={ready}>Ready</button>}
   </section>;
 }
