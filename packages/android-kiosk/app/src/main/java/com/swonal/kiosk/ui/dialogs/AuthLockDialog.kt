@@ -30,11 +30,10 @@ class AuthLockDialog : BaseSwonalDialog() {
     ): View {
         val p = palette
         val root = createCardRoot(38)
-        root.addView(createDialogHeader("Sign in", showClose = false))
-        root.addView(makeSectionLabel("Welcome back").apply { textSize = 42f })
+        root.addView(createDialogHeader("Swonal Gym Locked", showClose = false))
 
         val subtitle = TextView(requireContext()).apply {
-            text = "Enter your Swonal passcode to unlock ${repo.uiStateFlow.value.serverUrl}."
+            text = "Enter the gym passcode to unlock ${repo.uiStateFlow.value.serverUrl}."
             textSize = 22f
             setTextColor(p.textMuted)
             layoutParams = LinearLayout.LayoutParams(
@@ -125,7 +124,7 @@ class AuthLockDialog : BaseSwonalDialog() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 repo.uiStateFlow.collect { st ->
-                    subtitle.text = "Enter your Swonal passcode to unlock ${st.serverUrl}."
+                    subtitle.text = "Enter the gym passcode to unlock ${st.serverUrl}."
                     unlockBtn.isEnabled = !st.authChecking
                     unlockBtn.alpha = if (st.authChecking) 0.55f else 1f
                     unlockBtn.text = if (st.authChecking) "Verifying..." else "Unlock Swonal"
