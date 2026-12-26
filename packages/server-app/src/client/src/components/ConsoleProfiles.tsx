@@ -4,34 +4,14 @@ import type { UserProfile } from '../types';
 import type { useSwonalState } from '../hooks/useSwonalState';
 
 type State = ReturnType<typeof useSwonalState>;
-type Page = 'wake' | 'switch' | 'manage' | 'edit' | 'create' | 'photo';
+type Page = 'wake' | 'switch' | 'manage' | 'edit' | 'create';
 const colors = ['#00e7ef','#ec0074','#44d6b0','#ffc54a','#b366fa'];
-const photoKey = (id: string) => 'swonal.kiosk.portrait.' + id;
 
-function portrait(id: string) {
-  try { return localStorage.getItem(photoKey(id)) ?? ''; } catch { return ''; }
-}
-export function Avatar({user, src = portrait(user.id)}: {user: Pick<UserProfile,'name'|'id'|'accentColor'>; src?: string}) {
+export function Avatar({user}: {user: Pick<UserProfile,'name'|'id'|'accentColor'>}) {
   const color = user.accentColor || colors[0];
   return <span className="console-avatar" aria-hidden="true" style={{backgroundColor:color, borderColor:color, color:getContrastTextColor(color)}}>
-    {src ? <img src={src} alt=""/> : user.name.trim().slice(0,1).toUpperCase() || '+'}
+    {user.name.trim().slice(0,1).toUpperCase() || '+'}
   </span>;
-}
-
-async function thumbnail(file: File) {
-  if (!file.type.startsWith('image/') || file.size > 12 * 1024 * 1024) throw Error();
-  const image = new Image();
-  image.src = URL.createObjectURL(file);
-  try {
-    await image.decode();
-    const n = Math.min(image.naturalWidth, image.naturalHeight);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 384;
-    const ctx = canvas.getContext('2d');
-    if (!ctx || !n) throw Error();
-    ctx.drawImage(image, (image.naturalWidth-n)/2, (image.naturalHeight-n)/2,n,n,0,0,384,384);
-    return canvas.toDataURL('image/jpeg',.86);
-  } finally { URL.revokeObjectURL(image.src); }
 }
 
 function Clock() {
@@ -52,23 +32,19 @@ export function ProfilePage({ users, choose, swonal, account, back, allowed }: {
   const [userId,setId] = useState('');
   const [name,setName] = useState('');
   const [accent,setAccent] = useState(colors[0]);
-  const [photo,setPhoto] = useState('');
-  const [draft,setDraft] = useState('');
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const mounted = useRef(false);
-  const picking = useRef(0);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; },[]);
   const [origin,setOrigin] = useState<Page>('wake');
   const [from,setFrom] = useState<Page>('wake');
   const edit = (user?: UserProfile) => {
     setOrigin(page); setId(user?.id ?? ''); setName(user?.name ?? ''); setAccent(user?.accentColor ?? colors[0]);
-    setPhoto(user ? portrait(user.id) : ''); setError(''); go(user ? 'edit' : 'create');
+    setError(''); go(user ? 'edit' : 'create');
   };
   function previous() {
-    picking.current++; setError('');
+    setError('');
     if (page === 'switch') back?.();
-    else if (page === 'photo') go(userId ? 'edit' : 'create');
     else if (page === 'edit' || page === 'create') go(origin);
     else go(from);
   }
@@ -83,17 +59,12 @@ export function ProfilePage({ users, choose, swonal, account, back, allowed }: {
       const saved = result.profile;
       if (!mounted.current || !allowed()) return;
       if (!saved) { setError('Could not save this profile. Check the connection and try again.'); return; }
-      setId(saved.id);
-      try {
-        if (photo) localStorage.setItem(photoKey(saved.id),photo);
-        else if (portrait(saved.id)) localStorage.removeItem(photoKey(saved.id));
-      } catch { setError('Profile saved. This browser could not store the photo.'); go('edit'); return; }
       if (userId) go('manage'); else choose(saved.id);
     } catch { if (mounted.current) setError('Save not confirmed. Check the household list before retrying.'); }
     finally { if (mounted.current) setBusy(false); }
   }
   const wake = page === 'wake';
-  const title = {wake:'Who’s training?', switch:'Switch profile', manage:'Manage profiles', edit:'Edit profile',create:'Create profile',photo:'Profile photo'}[page];
+  const title = {wake:'Who’s training?', switch:'Switch profile', manage:'Manage profiles', edit:'Edit profile',create:'Create profile'}[page];
   const draftUser = {id:userId,name,accentColor:accent};
   const add = <button className="console-add" onClick={() => edit()}><span>＋</span>Add profile</button>;
   return <section className="console-page">
@@ -112,24 +83,13 @@ export function ProfilePage({ users, choose, swonal, account, back, allowed }: {
       </div>
     </> : page === 'manage' ? <>
       <h1>{title}</h1>
-      <p>Choose a profile to edit its name, photo or color.</p>
+      <p>Choose a profile to edit its name or color.</p>
       {users.map(user => <button className="console-row" key={user.id} onClick={() => edit(user)}>
-        <Avatar user={user}/><span>{user.name}<small>Edit profile · Change photo</small></span>›</button>)}
+        <Avatar user={user}/><span>{user.name}<small>Edit profile</small></span>›</button>)}
       <button className="console-action" onClick={() => edit()}>＋ Add profile</button>
-    </> : page === 'photo' ? <>
-      <h1>Choose your photo</h1><p>Stored in this browser for this profile only.</p>
-      <Avatar user={draftUser} src={draft}/>
-      <label className="console-row cursor-pointer">Choose an existing photo<input className="sr-only" type="file" accept="image/*" onChange={async e => {
-        const file = e.target.files?.[0]; if (!file) return;
-        const request = ++picking.current;
-        try { const src = await thumbnail(file); if (mounted.current && request === picking.current) {setDraft(src);setError('');} }
-        catch { if (mounted.current && request === picking.current) setError('Choose a readable image up to 12 MB.'); }
-      }}/></label>
-      <button className="console-row" onClick={() => {picking.current++;setDraft('');setError('');}}>Use initials instead</button>
-      <button className="console-action" onClick={() => {setPhoto(draft);previous();}}>Save photo</button>
     </> : <>
       <h1>{userId ? 'Edit profile' : 'Make it yours'}</h1><p>A profile keeps your settings and training history separate.</p>
-      <button disabled={busy} className="block mx-auto text-[var(--accent-ink)]" onClick={() => {setDraft(photo);go('photo');}}><Avatar user={draftUser} src={photo}/>Change photo</button>
+      <Avatar user={draftUser}/>
       <label>Display name<input className="console-row" value={name} maxLength={40} disabled={busy} onChange={e=>setName(e.target.value)}/></label>
       <h2>Accent color</h2><div className="flex gap-12">{colors.map(c=><button key={c} aria-label={'Color '+c} aria-pressed={accent===c}
         style={{background:c}} className="size-20 rounded-full aria-pressed:ring-4 ring-offset-4 ring-offset-black ring-white" onClick={()=>setAccent(c)}/>)}</div>

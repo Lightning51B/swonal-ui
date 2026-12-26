@@ -1,11 +1,7 @@
 package com.swonal.kiosk.ui.dialogs
 
 import android.os.Bundle
-import android.graphics.Bitmap
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.doAfterTextChanged
-import coil.load
-import com.swonal.kiosk.model.ProfilePortraits
 import com.swonal.kiosk.model.User
 import android.graphics.drawable.GradientDrawable
 import com.swonal.kiosk.model.ColorMath
@@ -164,35 +160,15 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         outState.putBoolean("profiles", section != Section.HOME)
     }
 
-    private enum class Section { WAKE, SWITCH, MANAGE, EDIT, PHOTO, HOME }
+    private enum class Section { WAKE, SWITCH, MANAGE, EDIT, HOME }
     private var section = Section.HOME
     private var manageOrigin = Section.WAKE
     private var editOrigin = Section.WAKE
     private var editing: User? = null
     private var name = ""
     private var color = "#00E7EF"
-    private var portrait: Bitmap? = null
-    private var changedPhoto = false
-    private var pendingPhoto: Bitmap? = null
-    private var pickedPhoto = false
     private var saving = false
-    private val portraits by lazy { ProfilePortraits(requireContext()) }
-    private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null && section == Section.PHOTO && view != null) {
-            val selected = editing
-            viewLifecycleOwner.lifecycleScope.launch {
-                try {
-                    val bitmap = portraits.read(uri)
-                    if (section == Section.PHOTO && editing === selected && state().canBrowse) {
-                        pendingPhoto = bitmap
-                        pickedPhoto = true
-                        refreshPrograms()
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { toast("Could not open that image. Choose another photo.") }
-            }
-        }
-    }
+
     private fun toast(message: String) {
         if (isAdded) Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
     }
@@ -203,7 +179,6 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     }
     private fun back() {
         when (section) {
-            Section.PHOTO -> go(Section.EDIT)
             Section.EDIT -> go(editOrigin)
             Section.MANAGE -> go(manageOrigin)
             Section.SWITCH -> go(Section.HOME)
@@ -216,8 +191,6 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         editing = user
         name = user?.name.orEmpty()
         color = user?.accentColor ?: "#00E7EF"
-        changedPhoto = false
-        portrait = null
         go(Section.EDIT)
     }
     private fun select(id: String) {
@@ -226,7 +199,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         if (id == owner) go(Section.HOME) else repo.switchUser(id)
     }
 
-    private fun avatar(user: User, side: Int, image: Bitmap? = null, changed: Boolean = false): View {
+    private fun avatar(user: User, side: Int): View {
         val accent = ColorMath.parseHexColor(user.accentColor)
         val frame = FrameLayout(requireContext()).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accent) }
@@ -234,13 +207,6 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         }
         frame.addView(label(user.name.trim().take(1).uppercase().ifEmpty { "+" }, side / 2,
             ColorMath.getContrastTextColor(accent)).apply { gravity = Gravity.CENTER }, -1, -1)
-        val photo = ImageView(requireContext()).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        if (changed) photo.setImageBitmap(image)
-        else if (user.id.isNotEmpty()) photo.load(portraits.file(user.id)) {
-            memoryCachePolicy(coil.request.CachePolicy.DISABLED)
-            diskCachePolicy(coil.request.CachePolicy.DISABLED)
-        }
-        frame.addView(photo, -1, -1)
         return frame
     }
 
@@ -304,7 +270,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
 
     private fun profileList() {
         body.block(label("Manage profiles",44),36)
-        body.block(label("Choose a profile to edit its name, photo or color.",23,palette.textMuted))
+        body.block(label("Choose a profile to edit its name or color.",23,palette.textMuted))
         repo.uiStateFlow.value.users.forEach { user ->
             val item = row().apply {
                 background = palette.elevatedPillDrawable(scale,18f)
@@ -312,7 +278,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                 addView(avatar(user,112),dp(112),dp(112))
                 val copy = column().apply {
                     addView(label(user.name,32))
-                    block(label("Edit profile · Change photo",21,palette.textMuted),4)
+                    block(label("Edit profile",21,palette.textMuted),4)
                 }
                 addView(copy,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart = dp(24) })
                 addView(label("›",38,palette.accentInk))
@@ -325,32 +291,13 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     }
 
     private fun editor() {
-        val photoPage = section == Section.PHOTO
         val user = User(editing?.id.orEmpty(),name,accentColor=color)
-        body.block(label(if (photoPage) "Choose your photo" else if (editing == null) "Make it yours" else "Edit profile",46),38)
-        body.block(label(if (photoPage) "Stored on this console for this profile only." else
-            "A profile keeps your history and preferences separate.",24,palette.textMuted))
+        body.block(label(if (editing == null) "Make it yours" else "Edit profile",46),38)
+        body.block(label("A profile keeps your history and preferences separate.",24,palette.textMuted))
         body.block(column().apply {
             gravity = Gravity.CENTER
-            addView(avatar(user,236,if (photoPage) pendingPhoto else portrait,
-                if (photoPage) pickedPhoto else changedPhoto),dp(236),dp(236))
+            addView(avatar(user,236),dp(236),dp(236))
         },52)
-        if (photoPage) {
-            body.block(makePillButton("Choose an existing photo") {
-                try { picker.launch("image/*") }
-                catch (_: android.content.ActivityNotFoundException) { toast("No photo picker is installed on this console.") }
-            }.apply { minimumHeight = dp(94); textSize = 26f },56)
-            body.block(makePillButton("Use initials instead") {
-                pendingPhoto = null; pickedPhoto = true; refreshPrograms()
-            }.apply { minimumHeight = dp(94); textSize = 26f })
-            body.block(primary("Save photo") {
-                portrait = pendingPhoto; changedPhoto = pickedPhoto; go(Section.EDIT)
-            },52)
-            return
-        }
-        body.block(makePillButton("Change photo") {
-            pendingPhoto = portrait; pickedPhoto = changedPhoto; go(Section.PHOTO)
-        }.apply { minimumHeight = dp(62); textSize = 23f })
         body.block(label("Display name",22),42)
         body.block(makeInput("Display name",name).apply {
             textSize = 28f
@@ -380,24 +327,12 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         if (saving || !state().canBrowse || !isResumed) return
         if (name.isBlank()) return toast("Enter a display name.")
         val selected = editing
-        val selectedPhoto = portrait
-        val updatePhoto = changedPhoto
-        val store = portraits
-        val repository = repo
         saving = true
-        repository.saveConsoleUser(owner,selected,name,color) { saved ->
-            if (!isAdded || view == null) return@saveConsoleUser
-            viewLifecycleOwner.lifecycleScope.launch {
-                try {
-                    if (saved == null) return@launch toast("Could not save. Check the profile and retry.")
-                    if (updatePhoto) store.save(saved.id,selectedPhoto)
-                    saving = false
-                    if (!isResumed || !state().canBrowse) return@launch
-                    if (selected == null) select(saved.id) else go(Section.MANAGE)
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { editing = saved; toast("Profile saved. Could not save the photo.") }
-                finally { saving = false }
-            }
+        repo.saveConsoleUser(owner,selected,name,color) { saved ->
+            saving = false
+            if (!isResumed || view == null || !state().canBrowse) return@saveConsoleUser
+            if (saved == null) return@saveConsoleUser toast("Could not save. Check the profile and retry.")
+            if (selected == null) select(saved.id) else go(Section.MANAGE)
         }
     }
 
@@ -414,14 +349,13 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             Section.SWITCH -> "Profiles"
             Section.MANAGE -> "Manage profiles"
             Section.EDIT -> if (editing == null) "Create profile" else "Edit profile"
-            Section.PHOTO -> "Profile photo"
             else -> "Home"
         }
         header.getChildAt(2).visibility = if (section == Section.HOME) View.VISIBLE else View.INVISIBLE
         when (section) {
             Section.WAKE, Section.SWITCH -> return showProfiles()
             Section.MANAGE -> return profileList()
-            Section.EDIT, Section.PHOTO -> return editor()
+            Section.EDIT -> return editor()
             Section.HOME -> Unit
         }
         body.block(label("Welcome back, ${user.name}", 39), 30)

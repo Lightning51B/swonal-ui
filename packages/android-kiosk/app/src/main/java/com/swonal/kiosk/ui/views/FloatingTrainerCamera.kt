@@ -13,12 +13,10 @@ class FloatingTrainerCamera(
     private val panel: View,
     dragHandle: View,
     private val dial: View,
-    private val demo: View,
     private val mayChangeLayout: () -> Boolean
 ) {
     private val gap = (root.resources.displayMetrics.density * 12).roundToInt()
     private val dialBounds = Rect()
-    private val demoBounds = Rect()
     private var showing = false
     private var desired = false
     private var pending = false
@@ -54,27 +52,12 @@ class FloatingTrainerCamera(
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
                     dragging = false
-                    if (savedX != null) {
-                        savedX = panel.x
-                        savedY = panel.y
-                    }
+                    savedX = panel.x
+                    savedY = panel.y
                     true
                 }
                 else -> true
             }
-        }
-    }
-
-    private val defaultWidth = panel.layoutParams.width
-    private var equalSplit = false
-
-    fun toggleSplit() {
-        if (!showing || !mayChangeLayout() || demo.visibility != View.VISIBLE) return
-        savedX = null
-        savedY = null
-        equalSplit = !equalSplit
-        panel.layoutParams = panel.layoutParams.apply {
-            width = if (equalSplit) root.width / 2 - 2 * gap else defaultWidth
         }
     }
 
@@ -104,20 +87,8 @@ class FloatingTrainerCamera(
             root.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
         } else {
             root.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener)
-            reserveDemoSpace(0)
-            if (equalSplit) {
-                equalSplit = false
-                panel.layoutParams = panel.layoutParams.apply { width = defaultWidth }
-            }
             panel.visibility = View.GONE
         }
-    }
-
-    private fun reserveDemoSpace(width: Int) {
-        val params = demo.layoutParams as ViewGroup.MarginLayoutParams
-        if (params.rightMargin == width) return
-        params.rightMargin = width
-        demo.layoutParams = params
     }
 
     private fun position() {
@@ -129,7 +100,6 @@ class FloatingTrainerCamera(
         val maxX = root.width - panel.width - gap
         val maxY = root.height - panel.height - gap
         if (maxX < gap || maxY < gap) {
-            reserveDemoSpace(0)
             panel.visibility = View.INVISIBLE
             return
         }
@@ -138,19 +108,10 @@ class FloatingTrainerCamera(
         root.offsetDescendantRectToMyCoords(dial, dialBounds)
         dialBounds.inset(-gap, -gap)
 
-        // Dock alongside the demo until the user drags the preview away.
-        demoBounds.set(0, 0, demo.width, demo.height)
-        root.offsetDescendantRectToMyCoords(demo, demoBounds)
-        val dock = savedX == null && demo.visibility == View.VISIBLE &&
-            demoBounds.height() >= panel.height && demoBounds.top + panel.height < dialBounds.top &&
-            panel.width + 2 * gap <= root.width / 2
-        reserveDemoSpace(if (dock) panel.width + 2 * gap else 0)
-
-        // Project an overlapping placement to the closest
+        // Start at the right, near the dial. Project an overlapping placement to the closest
         // valid edge so the panel continues to follow the finger as it goes around the dial.
         val targetX = (savedX ?: maxX.toFloat()).coerceIn(gap.toFloat(), maxX.toFloat())
-        val anchorY = if (dock) demoBounds.top else dialBounds.top
-        val targetY = (savedY ?: anchorY.toFloat()).coerceIn(gap.toFloat(), maxY.toFloat())
+        val targetY = (savedY ?: dialBounds.top.toFloat()).coerceIn(gap.toFloat(), maxY.toFloat())
         var x = targetX
         var y = targetY
         if (x < dialBounds.right && x + panel.width > dialBounds.left &&

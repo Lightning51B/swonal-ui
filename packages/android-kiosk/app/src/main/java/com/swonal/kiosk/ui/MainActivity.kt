@@ -263,7 +263,6 @@ class MainActivity : AppCompatActivity() {
     private var previousStage: StageKey? = null
     private var pendingSetup: StageKey? = null
     private var inRecovery = false
-    private var mirrorHidden = false
 
     internal fun reviewCurrentSetup() {
         if (app.repository.workoutScreenMayChange()) binding.setupSelector.performClick()
@@ -363,15 +362,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         val cameraPanel = binding.trainerCameraPanel
         cameraPanel.trainerCameraLive.isSelected = true
-        cameraPanel.trainerCameraLive.text = "LIVE  ×"
-        cameraPanel.trainerCameraLive.contentDescription = "Close phone mirror"
-        cameraPanel.trainerCameraLive.setOnClickListener {
-            mirrorHidden = true
-            renderTrainerCamera(null)
-        }
-        cameraPanel.trainerCameraImage.setOnClickListener { floatingTrainerCamera.toggleSplit() }
         floatingTrainerCamera = FloatingTrainerCamera(
-            binding.rootContainer, cameraPanel.root, cameraPanel.trainerCameraDragHandle, binding.loadDialView, binding.formDemoCard
+            binding.rootContainer, cameraPanel.root, cameraPanel.trainerCameraDragHandle, binding.loadDialView
         ) { app.repository.workoutScreenMayChange() }
         audioPopup = AudioControlsPopup(
             dock = binding.musicDock,
@@ -1144,7 +1136,6 @@ class MainActivity : AppCompatActivity() {
             startWorkIn(anchor)
         }
         binding.btnCompanionQr.setOnClickListener {
-            mirrorHidden = false
             showDialogOnce("qr") { CompanionQrDialog() }
         }
         binding.btnSwocial.setOnClickListener {
@@ -1951,8 +1942,7 @@ class MainActivity : AppCompatActivity() {
                             val remaining = if (frame != null && authorized) {
                                 TrainerCameraPreview.FRESH_MS - (SystemClock.elapsedRealtime() - frame.receivedAt)
                             } else 0L
-                            if (frame == null) mirrorHidden = false
-                            renderTrainerCamera(frame.takeIf { remaining > 0 && !mirrorHidden })
+                            renderTrainerCamera(frame.takeIf { remaining > 0 })
                             if (remaining > 0) delay(remaining)
                             if (frame != null) repo.trainerCamera.expire(frame)
                         }

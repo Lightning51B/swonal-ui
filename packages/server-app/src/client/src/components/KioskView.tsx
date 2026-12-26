@@ -1,5 +1,4 @@
 import './workout.css';
-import { ConsoleMirror } from './ConsoleMirror';
 import { MovementPage, WorkoutPreview, SessionPage, RecoveryPage, needsSetup, type Selection } from './ConsoleTraining';
 import { MAX_LOGGED_REPS } from '../utils/setReps';
 import { balanceAngle } from '../utils/balanceAngle';
@@ -290,8 +289,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [homeOwner, setHomeOwner] = useState<string>();
   const [page, setPage] = useState<'profiles' | 'switch' | 'home' | 'library' | 'session' | 'exit' | 'rest' | 'movement'>('library');
-  const [mirrorOwner, setMirrorOwner] = useState<string>();
-  const [equalSplit, setEqualSplit] = useState(false);
   const [selection, setSelection] = useState<Selection>();
   const [fromLift,setFromLift] = useState(false);
   const [setupId, setSetupId] = useState<string>();
@@ -350,7 +347,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     }
   }, [homeOwner, inTraining]);
   const returnFromPage = useCallback((dialog: HTMLDialogElement) => {
-    // Follow the visible header, including nested photo and setup pages.
+    // Follow the visible header, including nested profile and setup pages.
     const back = dialog.querySelector<HTMLButtonElement>(
       ':scope > .console-page > header button[aria-label="Back"], :scope > div:not([hidden]) > .console-page > header button[aria-label="Back"], .console-library:not([hidden]) [data-program-back]'
     );
@@ -386,11 +383,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   useLayoutEffect(()=>{
     if (lastCompletedWorkoutSummary || safetyEvent) libraryDialogRef.current?.close();
   },[lastCompletedWorkoutSummary,safetyEvent]);
-  const mirror = !!mirrorOwner && activeUser?.id === mirrorOwner && !!activeExercise?.mediaUrl &&
-    showDemoPip && !libraryOpen && !safetyEvent && !lastCompletedWorkoutSummary;
-  useLayoutEffect(()=>{
-    if (!mirror) { setMirrorOwner(undefined); setEqualSplit(false); }
-  },[mirror]);
   const [routineUserFilter, setRoutineUserFilter] = useState<string>('ACTIVE');
   const [routineSort, setRoutineSort] = useRoutineSort();
   const [showArchivedRoutines, setShowArchivedRoutines] = useState(false);
@@ -1827,13 +1819,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </div>
 
           {activeExercise?.mediaUrl && showDemoPip && (
-            <div className="absolute inset-x-0 top-24 bottom-0 overflow-hidden"
-              style={{'--mirror-width':mirror ? equalSplit?'50%':'35%' : '0%'} as React.CSSProperties}>
-              {mirror && <ConsoleMirror close={()=>setMirrorOwner(undefined)} resize={()=>{
-                if (!libraryEngaged.current && !telemetry.weight_enabled) setEqualSplit(v=>!v);
-              }}/>}
+            <div className="absolute inset-x-0 top-24 bottom-0 overflow-hidden">
               <div className="absolute inset-0 flex items-center justify-center"
-                style={{right:'var(--mirror-width)', background: 'radial-gradient(ellipse at center, #25354c, #0b1320 85%)',
+                style={{background: 'radial-gradient(ellipse at center, #25354c, #0b1320 85%)',
                   maskImage: 'linear-gradient(transparent, black 15%, black 80%, transparent)'}}>
 
                 {/\.(mp4|webm)(\?|$)/i.test(activeExercise.mediaUrl) ? (
@@ -2127,9 +2115,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 <button onClick={toggleVoiceListening} aria-pressed={isListening}>
                   <Mic/><span>Voice<small>{isListening ? 'Listening · Tap to stop' : 'Microphone'}</small></span>
                 </button>
-                {activeExercise?.mediaUrl && showDemoPip && <button onClick={()=>{
-                  setPanel(null);setMirrorOwner(mirror ? undefined : activeUser?.id);
-                }}><QrCode/><span>{mirror?'Close mirror':'Camera mirror'}<small>Use a camera connected to this browser</small></span></button>}
                 <button onClick={() => qrDialogRef.current?.showModal()}>
                   <QrCode/><span>Phone<small>Connect companion</small></span>
                 </button>
