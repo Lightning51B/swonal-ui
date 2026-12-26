@@ -145,14 +145,21 @@ class LoadDialView @JvmOverloads constructor(
         fontFeatureSettings = "tnum"
     }
     private var balance = ""
+    private var balanceAngle = 0f
+    private val balanceTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
     private val balancePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = SwonalFonts.interExtraBold(context)
     }
 
-    fun showBalance(value: String) {
-        if (balance == value) return
+    fun showBalance(value: String, puckPercent: Float = 50f) {
+        val angle = (puckPercent - 50f) * (32f / 44f)
+        if (balance == value && balanceAngle == angle) return
         balance = value
+        balanceAngle = angle
         invalidate()
     }
 
@@ -520,6 +527,19 @@ class LoadDialView @JvmOverloads constructor(
         canvas.drawCircle(cx, cy, cachedDiskRadius, diskBorderPaint)
 
         if (balance.isNotEmpty() && !offTonalLook && !statusUnknown) {
+            // Use the same damped cable difference as the expanded symmetry meter.
+            canvas.save()
+            canvas.translate(cx, cy - 70f * scale)
+            canvas.scale(scale, scale)
+            balanceTrack.strokeWidth = 5f
+            balanceTrack.color = ColorMath.withAlpha(palette.textMuted, 0.45f)
+            canvas.drawArc(-111f, -111f, 111f, 111f, -135f, 90f, false, balanceTrack)
+            canvas.rotate(balanceAngle)
+            balanceTrack.color = palette.accentInk
+            canvas.drawArc(-111f, -111f, 111f, 111f, -103f, 26f, false, balanceTrack)
+            balancePaint.color = palette.accentInk
+            canvas.drawCircle(0f, -111f, 7f, balancePaint)
+            canvas.restore()
             balancePaint.textSize = 18f * scale
             balancePaint.color = palette.accentInk
             canvas.drawText(balance, cx, cy - 119f * scale, balancePaint)

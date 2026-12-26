@@ -946,7 +946,6 @@ class MainActivity : AppCompatActivity() {
         // Clip rounded corners on album art & Form Demo video/image frame
         val d = resources.displayMetrics.density
         applyRoundedClip(binding.albumArtFrame, 10f * d)
-        applyRoundedClip(binding.formDemoMediaFrame, 10f * d)
     }
 
     /**
@@ -2374,7 +2373,7 @@ class MainActivity : AppCompatActivity() {
             lastSymBadgeText = badgeStr
             binding.tvSymmetryBadge.text = badgeStr
         }
-        binding.loadDialView.showBalance(if (layoutShowsSymmetry) badgeStr else "")
+        binding.loadDialView.showBalance(if (layoutShowsSymmetry) badgeStr else "", sym.puckPercent)
         if (sym.status != lastSymStatus) {
             lastSymStatus = sym.status
             when (sym.status) {
@@ -2559,7 +2558,6 @@ class MainActivity : AppCompatActivity() {
             binding.formDemoCard.visibility = View.VISIBLE
             binding.tvCenteredStepStatus.visibility = View.GONE
             binding.btnRestoreFormDemo.visibility = View.GONE
-            binding.tvFormDemoName.text = ex.name
             loadFormDemoMedia(mediaUrl, ui.syncEpoch)
         } else {
             binding.formDemoCard.visibility = View.GONE
@@ -3262,8 +3260,14 @@ class MainActivity : AppCompatActivity() {
         // shadow bleed behind rounded corners (especially visible in Light mode).
         trainingPanel.style(p)
         binding.topStatusBar.background = p.surfaceCardDrawable(d, 18f)
-        binding.exerciseHeaderCard.background = p.surfaceCardDrawable(d, 18f)
-        binding.formDemoCard.background = p.surfaceCardDrawable(d, 14f)
+        // Fade the media into the canvas. The playback buttons and metrics paint above this layer.
+        binding.formDemoCard.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(p.bgCanvas, p.bgElevated, p.bgCanvas)
+        )
+        binding.formDemoMediaFrame.foreground = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(p.bgCanvas, 0, 0, 0, 0, 0, 0, 0, ColorMath.withAlpha(p.bgCanvas, 0.32f), p.bgCanvas)
+        )
         val cameraPanel = binding.trainerCameraPanel
         val cameraBold = SwonalFonts.sansBold(this)
         listOf(
@@ -3306,13 +3310,15 @@ class MainActivity : AppCompatActivity() {
         binding.speedSummary.setTextColor(p.textPrimary)
         binding.peakSummary.setTextColor(p.textPrimary)
         binding.fatigueSummary.setTextColor(p.accentInk)
-        binding.telemetryStrip.background = p.recessedStripDrawable(d, 18f)
+        binding.telemetryStrip.background = GradientDrawable().apply {
+            cornerRadius = 20f * d
+            setColor(ColorMath.withAlpha(p.bgSurfaceSolid, 0.70f))
+            setStroke(d.toInt().coerceAtLeast(1), ColorMath.withAlpha(p.textPrimary, 0.26f))
+        }
         binding.restTimerOverlay.background = p.surfaceCardDrawable(d, 18f, p.accentPrimary, 2f)
 
         listOf(
             binding.topStatusBar,
-            binding.exerciseHeaderCard,
-            binding.formDemoCard,
             binding.setupCard.root,
             binding.setControlDeck,
             binding.musicDock
@@ -3394,8 +3400,6 @@ class MainActivity : AppCompatActivity() {
         binding.btnNextExercise.background = p.elevatedPillDrawable(d, 12f)
         binding.ivNext.setColorFilter(p.accentInk)
         binding.tvNextLabel.setTextColor(p.textPrimary)
-        binding.tvFormDemoLabel.setTextColor(p.textMuted)
-        binding.tvFormDemoName.setTextColor(p.textPrimary)
         binding.btnCloseFormDemo.setTextColor(p.textPrimary)
         binding.tvCenteredStepStatus.setTextColor(p.textMuted)
         binding.btnRestoreFormDemo.background = p.elevatedPillDrawable(d, 10f)
@@ -3659,6 +3663,13 @@ class MainActivity : AppCompatActivity() {
             exoPlayer?.pause()
             binding.pvFormDemo.visibility = View.GONE
             binding.ivFormDemo.visibility = View.VISIBLE
+            // Bundled vector diagrams include coaching text at both ends. Leave it above the readouts.
+            val diagram = fullUrl.substringBefore('?').endsWith(".svg", ignoreCase = true)
+            binding.ivFormDemo.scaleType = if (diagram) android.widget.ImageView.ScaleType.FIT_CENTER
+                else android.widget.ImageView.ScaleType.CENTER_CROP
+            val density = resources.displayMetrics.density
+            binding.ivFormDemo.setPadding(0, if (diagram) (18 * density).toInt() else 0, 0,
+                if (diagram) (100 * density).toInt() else 0)
             binding.ivFormDemo.load(fullUrl) {
                 crossfade(true)
             }

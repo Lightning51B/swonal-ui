@@ -1,3 +1,4 @@
+import { balanceAngle } from '../src/client/src/utils/balanceAngle';
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +20,8 @@ describe("the web kiosk is grouped like the machine's own screen", () => {
     const order = [
       'activeExercise?.name',
       'Expand form demo',
+      'Rest Timer',
+      'symmetryMetrics.leftLoadPct',
       "panel === 'Quick controls'",
       "panel === 'Adjust resistance'",
       'stepPerArm(',
@@ -26,8 +29,6 @@ describe("the web kiosk is grouped like the machine's own screen", () => {
       'formatArmTarget(activeExercise)}</span>',
       'ATTACHMENT_BUTTONS.map(',
       'MODE_PILLS.map(',
-      'Rest Timer',
-      'symmetryMetrics.leftLoadPct',
       'togglePanel(\'Resistance & assist\')',
       'onClick={toggleWeight}',
       'stepRoutine(-1)',
@@ -81,7 +82,7 @@ describe('SAFETY nothing covers or moves the web kiosk WEIGHT OFF', () => {
     const interval = '<ProgramInterval interval={swonal.interval} resting={restSecondsRemaining > 0} />';
     expect(at(interval)).toBeGreaterThan(at('>REPS</p>'));
     expect(belowTimer.replace(interval, '')).not.toContain('restSecondsRemaining');
-    expect(stage).toMatch(/<div className="h-\[104px\] shrink-0">\s*\{restSecondsRemaining > 0 && /);
+    expect(stage).toMatch(/absolute inset-x-\[76px\] bottom-3 h-24 z-10">\s*\{restSecondsRemaining > 0 && /);
   });
 
   it('centers the sheet only when disengaged and dismisses it on live engagement', () => {
@@ -96,5 +97,20 @@ describe('SAFETY nothing covers or moves the web kiosk WEIGHT OFF', () => {
     expect(cutout).toBeGreaterThanOrEqual(0);
     expect(cutout).toBeLessThan(view.indexOf('<main '));
     expect(view.slice(cutout - 200, cutout)).toContain('absolute inset-x-0 top-4');
+  });
+});
+
+describe('immersive demo and balance indicator', () => {
+  it('places metrics over full-width media, above the mode row', () => {
+    expect(stage).toContain('relative -mx-7 h-[746px]');
+    expect(at('aria-label="Performance details"')).toBeLessThan(at("panel === 'Quick controls'"));
+    expect(stage).toContain('balanceAngle(symmetryMetrics.signedBalance)');
+  });
+  it('centers normal variation, follows either cable and stays within the arc', () => {
+    for (const offset of [-8, 0, 8]) expect(Math.abs(balanceAngle(offset))).toBe(0);
+    expect(balanceAngle(-45)).toBeLessThan(0);
+    expect(balanceAngle(45)).toBe(-balanceAngle(-45));
+    expect(balanceAngle(200)).toBe(32);
+    expect(balanceAngle(-200)).toBe(-32);
   });
 });

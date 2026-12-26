@@ -17,10 +17,11 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:padding="@dimen/kiosk_root_padding">
+        android:paddingVertical="@dimen/kiosk_root_padding">
         <!-- 1. TOP STATUS BAR -->
         <LinearLayout
             android:id="@+id/topStatusBar"
+            android:layout_marginHorizontal="@dimen/kiosk_root_padding"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
@@ -115,6 +116,7 @@
         <!-- Queued Workout Banner -->
         <LinearLayout
             android:id="@+id/queuedWorkoutBanner"
+            android:layout_marginHorizontal="@dimen/kiosk_root_padding"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
@@ -175,10 +177,10 @@
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
-        <!-- 3. EXERCISE + SETUP CARDS, with the warnings floating over them: a warning stops the workout, so it
-             covers these cards instead of taking height from the load dial. It can't reach the reps or the dial. -->
+        <!-- The next sibling overlaps the demo tail. It still folds independently on short displays. -->
         <FrameLayout
             android:id="@+id/exerciseSetupStage"
+            android:layout_marginBottom="-92dp"
             android:layout_width="match_parent"
             android:layout_height="wrap_content">
             <LinearLayout
@@ -191,13 +193,12 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:gravity="center_vertical"
-                    android:orientation="vertical"
-                    android:paddingHorizontal="16dp"
-                    android:paddingVertical="10dp">
+                    android:orientation="vertical">
                     <!-- wrap_content + the pill's weight: a long routine name ellipsizes (in the middle, keeping the step number) before the muscle group and sides tag are pushed out -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="36dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
                         <TextView
@@ -250,12 +251,14 @@
                     </LinearLayout>
                     <ProgressBar
                         android:id="@+id/workoutProgress"
+                        android:layout_marginHorizontal="44dp"
                         style="?android:attr/progressBarStyleHorizontal"
                         android:layout_width="match_parent"
                         android:layout_height="7dp"
                         android:visibility="invisible" />
                     <TextView
                         android:id="@+id/tvExerciseTitle"
+                        android:layout_marginHorizontal="44dp"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
@@ -265,7 +268,6 @@
                         android:text="Select Movement"
                         android:textSize="35sp"
                         android:textStyle="bold" />
-                    <!-- "Last time" line: this lifter's sets from their last workout with this exercise -->
                     <!-- Form demo slot (fixed size = zero layout jump): the demo, or step status + Show Form Demo -->
                     <FrameLayout
                         android:layout_width="match_parent"
@@ -275,59 +277,23 @@
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
                             android:visibility="gone">
-                            <LinearLayout
+                            <FrameLayout
+                                android:id="@+id/formDemoMediaFrame"
                                 android:layout_width="match_parent"
-                                android:layout_height="match_parent"
-                                android:orientation="vertical"
-                                android:padding="6dp">
-                                <FrameLayout
-                                    android:id="@+id/formDemoMediaFrame"
+                                android:layout_height="match_parent">
+                                <ImageView
+                                    android:id="@+id/ivFormDemo"
                                     android:layout_width="match_parent"
-                                    android:layout_height="0dp"
-                                    android:layout_weight="1"
-                                    android:background="#020617">
-                                    <ImageView
-                                        android:id="@+id/ivFormDemo"
-                                        android:layout_width="match_parent"
-                                        android:layout_height="match_parent"
-                                        android:scaleType="fitCenter" />
-                                    <androidx.media3.ui.PlayerView
-                                        android:id="@+id/pvFormDemo"
-                                        android:layout_width="match_parent"
-                                        android:layout_height="match_parent"
-                                        android:visibility="gone"
-                                        app:resize_mode="fit"
-                                        app:use_controller="false" />
-                                </FrameLayout>
-                                <LinearLayout
+                                    android:layout_height="match_parent"
+                                    android:scaleType="centerCrop" />
+                                <androidx.media3.ui.PlayerView
+                                    android:id="@+id/pvFormDemo"
                                     android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="6dp"
-                                    android:gravity="center_vertical"
-                                    android:orientation="horizontal"
-                                    android:paddingHorizontal="6dp"
-                                    android:visibility="gone">
-                                    <TextView
-                                        android:id="@+id/tvFormDemoLabel"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:fontFamily="monospace"
-                                        android:letterSpacing="0.1"
-                                        android:text="FORM DEMO"
-                                        android:textSize="10sp"
-                                        android:textStyle="bold" />
-                                    <TextView
-                                        android:id="@+id/tvFormDemoName"
-                                        android:layout_width="0dp"
-                                        android:layout_height="wrap_content"
-                                        android:layout_marginStart="8dp"
-                                        android:layout_weight="1"
-                                        android:ellipsize="end"
-                                        android:maxLines="1"
-                                        android:textSize="13sp"
-                                        android:textStyle="bold" />
-                                </LinearLayout>
-                            </LinearLayout>
+                                    android:layout_height="match_parent"
+                                    android:visibility="gone"
+                                    app:resize_mode="zoom"
+                                    app:use_controller="false" />
+                            </FrameLayout>
                             <TextView
                                 android:id="@+id/demoPlayback"
                                 android:layout_width="wrap_content"
@@ -337,7 +303,8 @@
                                 android:textStyle="bold"
                                 android:gravity="center"
                                 android:layout_gravity="bottom|start"
-                                android:layout_margin="12dp"
+                                android:layout_marginHorizontal="44dp"
+                                android:layout_marginBottom="112dp"
                                 android:paddingHorizontal="16dp" />
                             <TextView
                                 android:id="@+id/expandDemo"
@@ -348,7 +315,8 @@
                                 android:textStyle="bold"
                                 android:gravity="center"
                                 android:layout_gravity="bottom|end"
-                                android:layout_margin="12dp"
+                                android:layout_marginHorizontal="44dp"
+                                android:layout_marginBottom="112dp"
                                 android:contentDescription="Expand form demo" />
                         </FrameLayout>
                         <!-- Fallback centered step progress & inline Show Form Demo restore chip -->
@@ -389,6 +357,7 @@
             <!-- Clickable, so a tap on a warning never reaches a button hidden under it -->
             <LinearLayout
                 android:id="@+id/warningStack"
+                android:layout_marginHorizontal="@dimen/kiosk_root_padding"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:clickable="true"
@@ -569,7 +538,8 @@
             android:id="@+id/telemetrySlot"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginHorizontal="54dp"
+            android:layout_marginBottom="14dp"
             android:minHeight="@dimen/kiosk_rest_timer_height">
             <FrameLayout
                 android:id="@+id/telemetryStrip"
@@ -869,6 +839,7 @@
         </FrameLayout>
         <LinearLayout
             android:id="@+id/liftSelectors"
+            android:layout_marginHorizontal="@dimen/kiosk_root_padding"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
@@ -923,6 +894,7 @@
         </LinearLayout>
         <LinearLayout
             android:id="@+id/centerLoadStage"
+            android:layout_marginHorizontal="@dimen/kiosk_root_padding"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
@@ -958,6 +930,7 @@
         </LinearLayout>
         <LinearLayout
             android:id="@+id/guidedNav"
+            android:layout_marginHorizontal="@dimen/kiosk_root_padding"
             android:visibility="gone"
             android:layout_width="match_parent"
             android:layout_height="52dp"
@@ -1025,6 +998,7 @@
         <!-- 3C. SET CONTROL DECK: Completed Reps + Complete & Log Set + Finish -->
         <LinearLayout
             android:id="@+id/setControlDeck"
+            android:layout_marginHorizontal="@dimen/kiosk_root_padding"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
@@ -1121,6 +1095,7 @@
         <!-- Up Next + 1-Click Today's Scheduled Routine -->
         <LinearLayout
             android:id="@+id/nextRow"
+            android:layout_marginHorizontal="@dimen/kiosk_root_padding"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
@@ -1181,6 +1156,7 @@
         <!-- 3F. HEART RATE + AI COACH (the pill takes the whole row while the coach bar is hidden) -->
         <LinearLayout
             android:id="@+id/footerRow"
+            android:layout_marginHorizontal="@dimen/kiosk_root_padding"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"

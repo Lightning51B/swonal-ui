@@ -152,6 +152,22 @@ class WorkoutScreenLayoutXmlTest {
     }
 
     @Test
+    fun `media reaches the screen edges and the metrics overlap its lower edge`() {
+        for (id in listOf("mainColumn", "exerciseSetupStage", "exerciseHeaderCard", "formDemoMediaFrame")) {
+            val layer = byId(id)!!
+            assertEquals("match_parent", layer.getAttribute("android:layout_width"))
+            assertTrue(layer.getAttribute("android:paddingHorizontal").isEmpty())
+            assertTrue(layer.getAttribute("android:padding").isEmpty())
+        }
+        val overlap = -byId("exerciseSetupStage")!!.getAttribute("android:layout_marginBottom").removeSuffix("dp").toInt()
+        for (id in listOf("demoPlayback", "expandDemo")) {
+            assertTrue(byId(id)!!.getAttribute("android:layout_marginBottom").removeSuffix("dp").toInt() > overlap)
+        }
+        assertTrue(overlap >= 80)
+        assertEquals("zoom", byId("pvFormDemo")!!.getAttribute("app:resize_mode"))
+    }
+
+    @Test
     fun `the modifier row and the form demo open inside fixed heights`() {
         // Showing either must not move the load dial below them.
         listOf("modifierControlRow" to "@dimen/kiosk_setup_height", "formDemoCard" to "@dimen/kiosk_form_demo_height").forEach { (id, height) ->

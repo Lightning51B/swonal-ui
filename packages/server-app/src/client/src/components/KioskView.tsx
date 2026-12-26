@@ -1,3 +1,4 @@
+import { balanceAngle } from '../utils/balanceAngle';
 import { TrainingHome } from './TrainingHome';
 import { isTimedOnly } from '../utils/setPlan';
 import { closeLoadedLibrary } from '../utils/workoutStart';
@@ -356,6 +357,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const [draftMode, setDraftMode] = useState({mode: telemetry.profile_mode, modifierPct: telemetry.modifier_pct});
   const [draftWeight, setDraftWeight] = useState(telemetry.target_weight_lb);
   const [showMetrics, setShowMetrics] = useState(false);
+  const diagram = /\.svg(?:[?#]|$)/i.test(activeExercise?.mediaUrl ?? '');
   const [expandedDemo, setExpandedDemo] = useState(false);
   const [paused, setPaused] = useState(false);
   const demo = useRef<HTMLVideoElement>(null);
@@ -1672,8 +1674,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
       {/* The lifting column retains its geometry while a sheet is open. */}
       <main className="flex-1 min-h-0 flex flex-col gap-3">
-        <section className="relative rounded-3xl px-4 pt-3 h-[630px] shrink-0 flex flex-col gap-3">
-          <div className="min-w-0 max-h-[154px] overflow-y-auto">
+        <section aria-label="Exercise demonstration" className="relative -mx-7 h-[746px] shrink-0">
+          <div className="relative z-10 mx-14 pt-3 max-h-[168px] overflow-y-auto">
             <div className="min-h-0 flex-1 overflow-y-auto">
               <div className="flex items-center gap-3 mb-1.5">
                 <span
@@ -1683,7 +1685,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     ? `${activeTemplateName} • ${currentStep?.blockType.replace('_', ' ')} • Step ${currentStepIdx + 1}/${routineSteps.length}`
                     : 'Free Lift Mode'}
                 </span>
-                {!activeTemplateName && <button className="absolute top-10 right-5 elevated-pill rounded-full px-8 h-16 text-2xl font-bold text-[var(--accent-ink)]"
+                {!activeTemplateName && <button className="absolute top-10 right-0 elevated-pill rounded-full px-8 h-16 text-2xl font-bold text-[var(--accent-ink)]"
                   onClick={() => openLibrary('exercises')}>Choose exercise ›</button>}
               </div>
               {currentStep && <div className="flex gap-2 my-2" aria-label="Workout progress">
@@ -1716,8 +1718,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </div>
 
           {activeExercise?.mediaUrl && showDemoPip && (
-            <div className="relative w-full min-h-0 flex-1 flex flex-col gap-2">
-              <div className="flex-1 min-h-0 rounded-xl overflow-hidden bg-slate-950 shrink-0 flex items-center justify-center">
+            <div className="absolute inset-x-0 top-28 bottom-0 overflow-hidden">
+              <div className="absolute inset-0 flex items-center justify-center"
+                style={{background: 'radial-gradient(ellipse at center, #25354c, #0b1320 85%)',
+                  maskImage: 'linear-gradient(transparent, black 15%, black 80%, transparent)'}}>
+
                 {/\.(mp4|webm)(\?|$)/i.test(activeExercise.mediaUrl) ? (
                   <video ref={demo} onPlay={() => setPaused(false)} onPause={() => setPaused(true)}
                     src={activeExercise.mediaUrl}
@@ -1725,13 +1730,14 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     loop
                     muted
                     playsInline
-                    className={expandedDemo ? "w-full h-full object-cover" : "w-full h-full object-contain"}
+                    className={`w-full h-full object-cover ${expandedDemo ? "scale-125" : ""}`}
                   />
                 ) : (
                   <img
                     src={activeExercise.mediaUrl}
                     alt={`${activeExercise.name} form demo`}
-                    className={expandedDemo ? "w-full h-full object-cover" : "w-full h-full object-contain"}
+                    className={`${diagram ? 'h-[76%] aspect-[4/3] object-contain mb-16' : 'w-full h-full object-cover'} ${expandedDemo ? 'scale-125' : ''}`}
+                    style={diagram ? {maskImage: 'radial-gradient(ellipse 50% 50%, black 82%, transparent 100%)'} : undefined}
                   />
                 )}
               </div>
@@ -1739,22 +1745,234 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 if (!demo.current) setShowDemoPip(false);
                 else if (demo.current.paused) void demo.current.play();
                 else demo.current.pause();
-              }} className="absolute bottom-5 left-5 bg-black/70 border border-white/40 rounded-2xl h-16 px-6 text-white font-bold text-2xl">
+              }} className="absolute bottom-[148px] left-14 bg-black/70 border border-white/40 rounded-2xl h-16 px-6 text-white font-bold text-2xl">
                 {paused ? '▶' : 'Ⅱ'}  Form Demo
               </button>
               <button aria-label="Expand form demo" aria-pressed={expandedDemo} onClick={() => setExpandedDemo(v => !v)}
-                className="absolute bottom-5 right-5 bg-black/70 border border-white/40 rounded-2xl size-16 text-white text-4xl">
+                className="absolute bottom-[148px] right-14 bg-black/70 border border-white/40 rounded-2xl size-16 text-white text-4xl">
                 {expandedDemo ? '−' : '⛶'}
               </button>
             </div>
           )}
 
           {(!activeExercise?.mediaUrl || !showDemoPip) && (
-            <div className="flex-1 flex items-center justify-center text-xl text-[var(--text-muted)]">
+            <div className="absolute inset-0 flex items-center justify-center text-xl text-[var(--text-muted)]">
               {activeExercise?.mediaUrl ? <button type="button" className="elevated-pill rounded-xl px-6 min-h-14"
                 onClick={() => setShowDemoPip(true)}>Show form demo</button> : 'No demo available'}
             </div>
           )}
+        {/* 4. Live Symmetry & VBT while lifting, the rest timer between sets, until the weight is on again (it still counts). The
+            room is always kept. */}
+        <div className="absolute inset-x-[76px] bottom-3 h-24 z-10">
+          {restSecondsRemaining > 0 && !(telemetry.weight_enabled && telemetryDisplayMode !== 'off') ? (
+            <div
+              className="h-full px-8 rounded-3xl surface-card border-2 flex items-center justify-center gap-8"
+              style={{
+                borderColor: 'var(--accent-primary)',
+                boxShadow: '0 0 36px var(--accent-glow)',
+              }}
+            >
+              <div>
+                <p className="text-xs uppercase tracking-widest font-bold opacity-70">
+                  Rest Timer
+                </p>
+                <p
+                  className="font-mono tabular-nums text-4xl font-black"
+                  style={{ color: 'var(--accent-ink)' }}
+                >
+                  {Math.floor(restSecondsRemaining / 60)}:
+                  {String(restSecondsRemaining % 60).padStart(2, '0')}
+                </p>
+              </div>
+              {recentFriendTicker && (
+                <div className="hidden lg:flex items-center gap-2 max-w-[280px] px-3.5 py-2 rounded-2xl elevated-pill text-xs font-bold truncate">
+                  <span className="text-sm">🔥</span>
+                  <span className="truncate">{recentFriendTicker}</span>
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <button type="button" className="elevated-pill min-h-12 px-3 rounded-xl" onClick={toggleRestPause}>{pausedRest?'Resume':'Pause'}</button>
+                <button
+                  type="button"
+                  onClick={() => extendRestTimer(15)}
+                  className="elevated-pill px-5 py-3 rounded-xl font-bold text-base"
+                >
+                  +15s
+                </button>
+                <button
+                  type="button"
+                  onClick={skipRestTimer}
+                  className="px-5 py-3 rounded-xl font-bold text-base flex items-center gap-1.5"
+                  style={{ backgroundColor: 'var(--accent-primary)', color: accentTextColor }}
+                >
+                  <SkipForward size={18} />
+                  <span>Skip</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            telemetryDisplayMode !== 'off' &&
+            (showMetrics || vbtMetrics.fatigueAlert || symmetryMetrics.status === 'critical' ? (
+            <section
+              className="h-full rounded-3xl px-6 py-3 border grid grid-cols-2 gap-6 divide-x"
+              style={{
+                backgroundColor: 'var(--bg-surface-solid)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <button className="space-y-1.5 pr-2" onClick={() => setShowMetrics(false)} aria-label="Collapse metrics">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Scale size={18} style={{ color: 'var(--accent-ink)' }} />
+                    <h3 className="font-black text-sm uppercase tracking-wider">
+                      Form Symmetry &amp; Balance
+                    </h3>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-black ${
+                      symmetryMetrics.status === 'critical'
+                        ? 'bg-red-500/20 text-red-400'
+                        : symmetryMetrics.status === 'drift'
+                          ? 'bg-amber-500/20 text-amber-400'
+                          : ''
+                    }`}
+                    style={
+                      symmetryMetrics.status === 'balanced'
+                        ? {
+                            backgroundColor: 'var(--accent-muted)',
+                            color: 'var(--accent-ink)',
+                          }
+                        : undefined
+                    }
+                  >
+                    {symmetryMetrics.status.toUpperCase()} • Δ {symmetryMetrics.positionDelta.toFixed(1)}
+                  </span>
+                </div>
+                <div className="relative h-5 flex items-center">
+                  {/* Center notch tick */}
+                  <div
+                    className="absolute left-1/2 -translate-x-1/2 top-0 bottom-0 w-0.5 z-0 rounded-full"
+                    style={{
+                      backgroundColor: isLightTheme
+                        ? 'rgba(15, 23, 42, 0.25)'
+                        : 'rgba(255, 255, 255, 0.25)',
+                    }}
+                  />
+                  <div className="relative w-full h-3.5 rounded-full elevated-pill overflow-hidden">
+                    <div
+                      className="absolute top-0.5 bottom-0.5 w-6 rounded-full transition-all duration-75 z-10"
+                      style={{
+                        left: `calc(${Math.max(4, Math.min(92, 50 + symmetryMetrics.signedBalance * 1.1))}% - 12px)`,
+                        backgroundColor:
+                          symmetryMetrics.status === 'critical'
+                            ? '#EF4444'
+                            : symmetryMetrics.status === 'drift'
+                              ? '#F59E0B'
+                              : 'var(--accent-primary)',
+                      }}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-xs font-mono tabular-nums font-bold opacity-75">
+                  <span>L {symmetryMetrics.leftLoadPct}%</span>
+                  <span>Centered Bar Target</span>
+                  <span>R {symmetryMetrics.rightLoadPct}%</span>
+                </div>
+              </button>
+
+              {/* 2. Velocity-Based Training (VBT) & Auto-Regulation */}
+              <div className="space-y-1.5 pl-6">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Gauge size={18} style={{ color: 'var(--accent-ink)' }} />
+                    <h3 className="font-black text-sm uppercase tracking-wider">
+                      Velocity &amp; Fatigue (VBT)
+                    </h3>
+                  </div>
+                  {vbtMetrics.fatigueAlert ? (
+                    <button
+                      type="button"
+                      onClick={() => setWeightMode('spotter')}
+                      className={`px-3 py-1 rounded-xl border text-xs font-black flex items-center gap-1 ${
+                        isLightTheme
+                          ? 'bg-amber-500/20 border-amber-600/50 text-amber-900'
+                          : 'bg-amber-500/25 border-amber-400/50 text-amber-300'
+                      }`}
+                    >
+                      <Zap size={14} />
+                      <span>Enable Spotter</span>
+                    </button>
+                  ) : (
+                    <span className="font-mono tabular-nums text-xs font-bold opacity-75">
+                      Peak {formatVelocity(vbtMetrics.peakSetVelocity, activeUnit).value}{' '}
+                      {formatVelocity(vbtMetrics.peakSetVelocity, activeUnit).unitLabel}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-baseline justify-between font-mono tabular-nums">
+                  <span className="text-2xl font-black">
+                    {formatVelocity(vbtMetrics.currentVelocity, activeUnit).value}{' '}
+                    <span className="text-xs font-bold opacity-70">
+                      {formatVelocity(vbtMetrics.currentVelocity, activeUnit).unitLabel}
+                    </span>
+                  </span>
+                  <span
+                    className={`text-base font-black ${
+                      vbtMetrics.velocityDropPct >= 25 ? 'text-amber-400' : ''
+                    }`}
+                    style={
+                      vbtMetrics.velocityDropPct < 25
+                        ? { color: 'var(--accent-ink)' }
+                        : undefined
+                    }
+                  >
+                    -{vbtMetrics.velocityDropPct.toFixed(0)}% Velocity Drop
+                  </span>
+                </div>
+                <div className="relative h-3.5 rounded-full elevated-pill overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-75"
+                    style={{
+                      width: `${
+                        vbtMetrics.currentVelocity >= 0.5
+                          ? Math.min(
+                              100,
+                              (vbtMetrics.currentVelocity /
+                                Math.max(vbtMetrics.peakSetVelocity, 60)) *
+                                100
+                            )
+                          : Math.min(100, vbtMetrics.velocityDropPct * 2)
+                      }%`,
+                      background:
+                        'linear-gradient(90deg, var(--accent-primary) 0%, #F59E0B 60%, #EF4444 100%)',
+                    }}
+                  />
+                  {/* 5-segment gauge dividers */}
+                  <div className="absolute inset-0 grid grid-cols-5 pointer-events-none">
+                    <div className="border-r border-black/35" />
+                    <div className="border-r border-black/35" />
+                    <div className="border-r border-black/35" />
+                    <div className="border-r border-black/35" />
+                    <div />
+                  </div>
+                </div>
+              </div>
+            </section>
+            ) : (
+              <button className="w-full h-full grid grid-cols-3 rounded-[30px] border-2 border-white/25 items-center divide-x divide-white/30 backdrop-blur-md"
+                style={{background: 'color-mix(in srgb, var(--bg-surface-solid) 60%, transparent)'}}
+                onClick={() => setShowMetrics(true)} aria-label="Performance details">
+                {[vbtMetrics.currentVelocity, vbtMetrics.peakSetVelocity].map((speed, i) => {
+                  const {value, unitLabel} = formatVelocity(speed, activeUnit);
+                  return <span key={i} className="font-mono text-3xl font-bold">{value} {unitLabel}
+                    <span className="block text-lg opacity-70">{i ? 'PEAK' : 'VELOCITY'}</span></span>;
+                })}
+                <span className="font-mono text-3xl font-bold text-[var(--accent-ink)]">{vbtMetrics.velocityDropPct.toFixed(0)}%
+                  <span className="block text-lg opacity-70">FATIGUE</span></span>
+              </button>
+            ))
+          )}
+        </div>
         </section>
           {panel && !telemetry.weight_enabled && !safetyEvent && (
             <div className="absolute inset-0 z-40 grid place-items-center bg-black/60" onClick={() => setPanel(null)}>
@@ -2096,219 +2314,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               </div>
             </div>
           )}
-        {/* 4. Live Symmetry & VBT while lifting, the rest timer between sets, until the weight is on again (it still counts). The
-            room is always kept. */}
-        <div className="h-[104px] shrink-0">
-          {restSecondsRemaining > 0 && !(telemetry.weight_enabled && telemetryDisplayMode !== 'off') ? (
-            <div
-              className="h-full px-8 rounded-3xl surface-card border-2 flex items-center justify-center gap-8"
-              style={{
-                borderColor: 'var(--accent-primary)',
-                boxShadow: '0 0 36px var(--accent-glow)',
-              }}
-            >
-              <div>
-                <p className="text-xs uppercase tracking-widest font-bold opacity-70">
-                  Rest Timer
-                </p>
-                <p
-                  className="font-mono tabular-nums text-4xl font-black"
-                  style={{ color: 'var(--accent-ink)' }}
-                >
-                  {Math.floor(restSecondsRemaining / 60)}:
-                  {String(restSecondsRemaining % 60).padStart(2, '0')}
-                </p>
-              </div>
-              {recentFriendTicker && (
-                <div className="hidden lg:flex items-center gap-2 max-w-[280px] px-3.5 py-2 rounded-2xl elevated-pill text-xs font-bold truncate">
-                  <span className="text-sm">🔥</span>
-                  <span className="truncate">{recentFriendTicker}</span>
-                </div>
-              )}
-              <div className="flex items-center gap-2">
-                <button type="button" className="elevated-pill min-h-12 px-3 rounded-xl" onClick={toggleRestPause}>{pausedRest?'Resume':'Pause'}</button>
-                <button
-                  type="button"
-                  onClick={() => extendRestTimer(15)}
-                  className="elevated-pill px-5 py-3 rounded-xl font-bold text-base"
-                >
-                  +15s
-                </button>
-                <button
-                  type="button"
-                  onClick={skipRestTimer}
-                  className="px-5 py-3 rounded-xl font-bold text-base flex items-center gap-1.5"
-                  style={{ backgroundColor: 'var(--accent-primary)', color: accentTextColor }}
-                >
-                  <SkipForward size={18} />
-                  <span>Skip</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            telemetryDisplayMode !== 'off' &&
-            (showMetrics || vbtMetrics.fatigueAlert || symmetryMetrics.status === 'critical' ? (
-            <section
-              className="h-full rounded-3xl px-6 py-3 border grid grid-cols-2 gap-6 divide-x"
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.025)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              <button className="space-y-1.5 pr-2" onClick={() => setShowMetrics(false)} aria-label="Collapse metrics">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Scale size={18} style={{ color: 'var(--accent-ink)' }} />
-                    <h3 className="font-black text-sm uppercase tracking-wider">
-                      Form Symmetry &amp; Balance
-                    </h3>
-                  </div>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-black ${
-                      symmetryMetrics.status === 'critical'
-                        ? 'bg-red-500/20 text-red-400'
-                        : symmetryMetrics.status === 'drift'
-                          ? 'bg-amber-500/20 text-amber-400'
-                          : ''
-                    }`}
-                    style={
-                      symmetryMetrics.status === 'balanced'
-                        ? {
-                            backgroundColor: 'var(--accent-muted)',
-                            color: 'var(--accent-ink)',
-                          }
-                        : undefined
-                    }
-                  >
-                    {symmetryMetrics.status.toUpperCase()} • Δ {symmetryMetrics.positionDelta.toFixed(1)}
-                  </span>
-                </div>
-                <div className="relative h-5 flex items-center">
-                  {/* Center notch tick */}
-                  <div
-                    className="absolute left-1/2 -translate-x-1/2 top-0 bottom-0 w-0.5 z-0 rounded-full"
-                    style={{
-                      backgroundColor: isLightTheme
-                        ? 'rgba(15, 23, 42, 0.25)'
-                        : 'rgba(255, 255, 255, 0.25)',
-                    }}
-                  />
-                  <div className="relative w-full h-3.5 rounded-full elevated-pill overflow-hidden">
-                    <div
-                      className="absolute top-0.5 bottom-0.5 w-6 rounded-full transition-all duration-75 z-10"
-                      style={{
-                        left: `calc(${Math.max(4, Math.min(92, 50 + symmetryMetrics.signedBalance * 1.1))}% - 12px)`,
-                        backgroundColor:
-                          symmetryMetrics.status === 'critical'
-                            ? '#EF4444'
-                            : symmetryMetrics.status === 'drift'
-                              ? '#F59E0B'
-                              : 'var(--accent-primary)',
-                      }}
-                    />
-                  </div>
-                </div>
-                <div className="flex items-center justify-between text-xs font-mono tabular-nums font-bold opacity-75">
-                  <span>L {symmetryMetrics.leftLoadPct}%</span>
-                  <span>Centered Bar Target</span>
-                  <span>R {symmetryMetrics.rightLoadPct}%</span>
-                </div>
-              </button>
-
-              {/* 2. Velocity-Based Training (VBT) & Auto-Regulation */}
-              <div className="space-y-1.5 pl-6">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Gauge size={18} style={{ color: 'var(--accent-ink)' }} />
-                    <h3 className="font-black text-sm uppercase tracking-wider">
-                      Velocity &amp; Fatigue (VBT)
-                    </h3>
-                  </div>
-                  {vbtMetrics.fatigueAlert ? (
-                    <button
-                      type="button"
-                      onClick={() => setWeightMode('spotter')}
-                      className={`px-3 py-1 rounded-xl border text-xs font-black flex items-center gap-1 ${
-                        isLightTheme
-                          ? 'bg-amber-500/20 border-amber-600/50 text-amber-900'
-                          : 'bg-amber-500/25 border-amber-400/50 text-amber-300'
-                      }`}
-                    >
-                      <Zap size={14} />
-                      <span>Enable Spotter</span>
-                    </button>
-                  ) : (
-                    <span className="font-mono tabular-nums text-xs font-bold opacity-75">
-                      Peak {formatVelocity(vbtMetrics.peakSetVelocity, activeUnit).value}{' '}
-                      {formatVelocity(vbtMetrics.peakSetVelocity, activeUnit).unitLabel}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-baseline justify-between font-mono tabular-nums">
-                  <span className="text-2xl font-black">
-                    {formatVelocity(vbtMetrics.currentVelocity, activeUnit).value}{' '}
-                    <span className="text-xs font-bold opacity-70">
-                      {formatVelocity(vbtMetrics.currentVelocity, activeUnit).unitLabel}
-                    </span>
-                  </span>
-                  <span
-                    className={`text-base font-black ${
-                      vbtMetrics.velocityDropPct >= 25 ? 'text-amber-400' : ''
-                    }`}
-                    style={
-                      vbtMetrics.velocityDropPct < 25
-                        ? { color: 'var(--accent-ink)' }
-                        : undefined
-                    }
-                  >
-                    -{vbtMetrics.velocityDropPct.toFixed(0)}% Velocity Drop
-                  </span>
-                </div>
-                <div className="relative h-3.5 rounded-full elevated-pill overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-75"
-                    style={{
-                      width: `${
-                        vbtMetrics.currentVelocity >= 0.5
-                          ? Math.min(
-                              100,
-                              (vbtMetrics.currentVelocity /
-                                Math.max(vbtMetrics.peakSetVelocity, 60)) *
-                                100
-                            )
-                          : Math.min(100, vbtMetrics.velocityDropPct * 2)
-                      }%`,
-                      background:
-                        'linear-gradient(90deg, var(--accent-primary) 0%, #F59E0B 60%, #EF4444 100%)',
-                    }}
-                  />
-                  {/* 5-segment gauge dividers */}
-                  <div className="absolute inset-0 grid grid-cols-5 pointer-events-none">
-                    <div className="border-r border-black/35" />
-                    <div className="border-r border-black/35" />
-                    <div className="border-r border-black/35" />
-                    <div className="border-r border-black/35" />
-                    <div />
-                  </div>
-                </div>
-              </div>
-            </section>
-            ) : (
-              <button className="w-full h-full grid grid-cols-3 rounded-3xl border border-white/20 items-center divide-x divide-white/20"
-                onClick={() => setShowMetrics(true)} aria-label="Performance details">
-                {[vbtMetrics.currentVelocity, vbtMetrics.peakSetVelocity].map((speed, i) => {
-                  const {value, unitLabel} = formatVelocity(speed, activeUnit);
-                  return <span key={i} className="font-mono text-3xl font-bold">{value} {unitLabel}
-                    <span className="block text-lg opacity-70">{i ? 'PEAK' : 'VELOCITY'}</span></span>;
-                })}
-                <span className="font-mono text-3xl font-bold text-[var(--accent-ink)]">{vbtMetrics.velocityDropPct.toFixed(0)}%
-                  <span className="block text-lg opacity-70">FATIGUE</span></span>
-              </button>
-            ))
-          )}
-        </div>
-
-
         <div className="flex items-center justify-center gap-4 h-20 shrink-0 text-2xl font-bold">
           <span className="text-xl opacity-70">MODE</span>
           <button className="min-w-52 px-6 h-16 border rounded-full text-[var(--accent-ink)]" onClick={() => togglePanel('Resistance & assist')}>
@@ -2391,9 +2396,18 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     : 'inset 0 1px 0 rgba(255,255,255,0.09), inset 0 -10px 28px rgba(0,0,0,0.35)',
                 }}
               >
-                {telemetryDisplayMode !== 'off' && <span className="font-mono text-xl text-[var(--accent-ink)] font-bold">
-                  {symmetryMetrics.status.toUpperCase()} · Δ {symmetryMetrics.positionDelta.toFixed(1)}
-                </span>}
+                {telemetryDisplayMode !== 'off' && <>
+                  <svg aria-hidden="true" className="absolute top-6 w-40 h-12 pointer-events-none" viewBox="0 0 160 48">
+                    <path d="M 6 40 A 105 105 0 0 1 154 40" stroke="var(--text-muted)" opacity=".45" strokeWidth="5" fill="none" strokeLinecap="round" />
+                    <g transform={`rotate(${balanceAngle(symmetryMetrics.signedBalance)} 80 115)`} fill="var(--accent-ink)">
+                      <path d="M 57 12.5 A 105 105 0 0 1 103 12.5" stroke="var(--accent-ink)" strokeWidth="5" fill="none" strokeLinecap="round" />
+                      <circle cx="80" cy="10" r="7" />
+                    </g>
+                  </svg>
+                  <span className="font-mono text-xl text-[var(--accent-ink)] font-bold mt-7">
+                    {symmetryMetrics.status.toUpperCase()} · Δ {symmetryMetrics.positionDelta.toFixed(1)}
+                  </span>
+                </>}
                 <span
                   role="button"
                   tabIndex={0}
