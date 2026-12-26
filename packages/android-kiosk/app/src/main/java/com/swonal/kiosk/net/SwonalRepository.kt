@@ -5,6 +5,7 @@ import com.swonal.kiosk.db.shelf
 import com.swonal.kiosk.db.ShelfEdit
 import com.swonal.kiosk.audio.SwonalSoundEngine
 import com.swonal.kiosk.db.ExerciseCatalog
+import com.swonal.kiosk.db.BuiltInExerciseCatalog
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.DbThemeLibraryStore
 import com.swonal.kiosk.db.countDirtySyncRows
@@ -2377,6 +2378,10 @@ class SwonalRepository(
         )
     }
 
+    internal fun builtInExerciseCatalog(): BuiltInExerciseCatalog? = exerciseCatalogJson?.let {
+        ExerciseCatalog.load(it, exerciseLegacySeedJson)
+    }
+
     private suspend fun ensureLocalDatabaseReady() {
         if (localDbInitialized) return
         val seedJson = seedCatalogJson ?: "{}"
@@ -2493,6 +2498,15 @@ class SwonalRepository(
                         )
                     }
                 }
+        }
+    }
+
+    /** A local video import changes only the exercise list, including while the kiosk is locked. */
+    internal suspend fun refreshExerciseMedia() {
+        val exercises = localEngine.listExercises()
+        _uiStateFlow.update { it.copy(exercises = exercises, exercisesLoaded = true) }
+        runCatching {
+            if (exercises.isNotEmpty()) prefs.cachedExercisesJson = SwonalJson.encodeToString(exercises)
         }
     }
 

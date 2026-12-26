@@ -38,6 +38,7 @@ import { UnknownExerciseError, unknownExerciseErrorBody } from './services/exerc
 import { SqliteBackupImportError } from './services/sqliteBackupImport';
 import { musicRegistry } from './music/Registry';
 import { createApiRouter } from './routes/apiRoutes';
+import { importExerciseVideos, recoverExerciseVideoImports } from './services/exerciseVideoImport';
 import { createDaemonRouter } from './routes/daemonRoutes';
 import { createMusicRouter } from './routes/musicRoutes';
 import { createSpotifyRouter } from './routes/spotify';
@@ -218,6 +219,7 @@ export async function createSwonalServer(
   if (!fs.existsSync(resolvedMediaDir)) {
     fs.mkdirSync(resolvedMediaDir, { recursive: true });
   }
+  await recoverExerciseVideoImports(resolvedMediaDir);
   app.use('/media', express.static(resolvedMediaDir));
 
   const httpServer = http.createServer(app);
@@ -1208,6 +1210,10 @@ export async function createSwonalServer(
       return;
     }
     next();
+  });
+
+  app.post('/api/exercises/videos/import', (req, res) => {
+    void importExerciseVideos(req, res, resolvedMediaDir, () => broadcastToClients({ type: 'exercises_updated' }));
   });
 
   // The household theme library: every change tells browsers (the Companion) and kiosks, which

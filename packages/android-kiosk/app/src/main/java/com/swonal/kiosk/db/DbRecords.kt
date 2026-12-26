@@ -126,7 +126,9 @@ data class StoredExerciseSyncRecord(
     val muscleGroups: List<String>? = null,
     val place: String? = null,
     val sides: String? = null,
-    val tracking: String? = null
+    val tracking: String? = null,
+    /** Local backup only; ordinary sync pulls/pushes do not include this selection. */
+    val videoPackMediaUrl: String? = null
 ) {
     fun toPublicExercise(): Exercise = Exercise(
         id = id,

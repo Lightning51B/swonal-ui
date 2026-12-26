@@ -33,6 +33,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useSwonalState } from '../hooks/useSwonalState';
+import { ExerciseVideoImport } from './ExerciseVideoImport';
 import { TrainingPrograms, useWorkoutSelection } from './TrainingPrograms';
 import { RoutineListControls, useRoutineSort } from './RoutineListControls';
 import { isArchived, setRoutineArchived, visibleRoutines } from '../utils/routineList';
@@ -2638,6 +2639,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
               </select>
             </div>
 
+            <ExerciseVideoImport onImported={() => { void refreshBootstrap(); }} />
+
             {mediaSaveMsg && <p className="text-xs font-bold text-emerald-400">{mediaSaveMsg}</p>}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto pr-1">
@@ -2680,6 +2683,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                             });
                             if (resp.ok) {
                               setMediaSaveMsg(`Updated media for ${ex.name}`);
+                              // Keep a draft typed while this save was in flight. Saved drafts can
+                              // follow the refreshed value on subsequent imports.
+                              setMediaDraftById(prev => {
+                                if (prev[ex.id] !== draft) return prev;
+                                const next = { ...prev };
+                                delete next[ex.id];
+                                return next;
+                              });
                               void refreshBootstrap();
                               setTimeout(() => setMediaSaveMsg(null), 3000);
                             }

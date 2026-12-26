@@ -568,9 +568,12 @@ const PUBLIC_USER_SELECT = {
         mediaUrl: SafeMediaUrlSchema.nullable(),
       });
       const { mediaUrl } = schema.parse(req.body);
-      const updated = await prisma.exercise.update({
-        where: { id: req.params.id },
-        data: { mediaUrl },
+      const updated = await prisma.$transaction(async tx => {
+        const exercise = await tx.exercise.findUniqueOrThrow({ where: { id: req.params.id } });
+        if (exercise.videoPackMediaUrl && exercise.videoPackMediaUrl === mediaUrl) return exercise;
+        return tx.exercise.update({
+          where: { id: exercise.id }, data: { mediaUrl, videoPackMediaUrl: null },
+        });
       });
       bridge.broadcastToClients({ type: 'exercises_updated' });
       res.json(toApiExerciseRow(updated));
