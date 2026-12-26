@@ -54,7 +54,6 @@ import com.swonal.kiosk.model.ArmAlignmentHelper
 import com.swonal.kiosk.model.BarTotalNotice
 import com.swonal.kiosk.model.BarWeight
 import com.swonal.kiosk.db.history.BarHistoryQueries
-import com.swonal.kiosk.model.ArmPositionSets
 import com.swonal.kiosk.model.AssistedRepTracker
 import com.swonal.kiosk.model.AutoCompleteSetTimer
 import com.swonal.kiosk.model.ArmAlignmentStatus
@@ -293,7 +292,7 @@ class MainActivity : AppCompatActivity() {
         val cameraPanel = binding.trainerCameraPanel
         cameraPanel.trainerCameraLive.isSelected = true
         floatingTrainerCamera = FloatingTrainerCamera(
-            binding.rootContainer, cameraPanel.root, cameraPanel.trainerCameraDragHandle, binding.loadDialView
+            binding.rootContainer, cameraPanel.root, cameraPanel.trainerCameraDragHandle, binding.loadDialView, binding.formDemoCard
         ) { app.repository.workoutScreenMayChange() }
         audioPopup = AudioControlsPopup(
             dock = binding.musicDock,
@@ -896,10 +895,8 @@ class MainActivity : AppCompatActivity() {
         val monoBold = SwonalFonts.monoBold(this)
         val monoExtraBold = SwonalFonts.monoExtraBold(this)
 
-        // JetBrains Mono + tabular-nums (`tnum`) across all live numeric readouts & steppers
+        // Tabular numerals on the live readouts and steppers.
         listOf(
-            binding.tvCompletedReps,
-            binding.tvTargetReps,
             binding.tvLighterReps,
             binding.btnRepMinus,
             binding.btnRepPlus,
@@ -923,11 +920,9 @@ class MainActivity : AppCompatActivity() {
             binding.tvVelocityDrop,
             binding.tvVelocityPeak,
             binding.tvVelocityUnit,
-            binding.tvDeviceVolLabel,
             binding.tvDeviceVolumePct,
             binding.tvSpotifyVolLabel,
             binding.tvVolumePct,
-            binding.tvUpNextMeta,
             binding.tvCenteredStepStatus,
             binding.tvHardwareStatus,
             binding.setupCard.btnAccHandles,
@@ -1009,15 +1004,19 @@ class MainActivity : AppCompatActivity() {
         // Display & label weights
         binding.btnHome.typeface = sansBold
         binding.btnCalendar.typeface = sansBold
-        binding.tvExerciseTitle.typeface = sansBlack
-        binding.tvRoutinePill.typeface = sansExtraBold
+        binding.tvExerciseTitle.typeface = sansBold
+        binding.tvRoutinePill.typeface = android.graphics.Typeface.MONOSPACE
         binding.tvMuscleGroup.typeface = sansBold
         binding.tvSidesTag.typeface = sansExtraBold
         binding.setupCard.tvExerciseSubtitle.typeface = sansBold
         binding.setupCard.tvLastTime.typeface = sansBold
-        binding.btnCompleteSet.typeface = sansBlack
+        binding.btnCompleteSet.typeface = sansBold
         binding.btnFinishWorkout.typeface = sansBold
-        binding.tvUpNextTitle.typeface = sansExtraBold
+        binding.tvUpNextTitle.typeface = sansBold
+        binding.tvUpNextMeta.typeface = sansBold
+        binding.tvDeviceVolLabel.typeface = sansBold
+        binding.tvCompletedReps.typeface = sansBold
+        binding.tvTargetReps.typeface = sansBold
         binding.tvTrackTitle.typeface = sansExtraBold
         binding.tvActiveSpeaker.typeface = sansBold
         binding.tvSymmetryHeader.typeface = sansBlack
@@ -1235,7 +1234,7 @@ class MainActivity : AppCompatActivity() {
         binding.moreTools.setOnClickListener {
             val open = binding.extraTools.visibility != View.VISIBLE
             binding.extraTools.visibility = if (open) View.VISIBLE else View.GONE
-            binding.moreTools.text = if (open) "Settings  ⌃" else "Settings  ›"
+            binding.moreTools.text = if (open) "Settings  ⌃" else "Settings"
         }
         binding.tvRestCountdown.setOnClickListener { repo.toggleRestPause() }
         binding.btnRestAdd15.setOnClickListener { repo.addRestSeconds(15) }
@@ -1518,7 +1517,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (deviceVolumeHeldShown != state.silentHold) {
             deviceVolumeHeldShown = state.silentHold
-            binding.tvDeviceVolLabel.text = if (state.silentHold) "SILENT" else "DEVICE"
+            binding.tvDeviceVolLabel.text = if (state.silentHold) "SILENT" else "Device volume"
             binding.deviceVolumeSeek.isEnabled = !state.silentHold
             binding.deviceVolumeSeek.alpha = if (state.silentHold) SilentModeNotice.LOCKED_CONTROL_ALPHA else 1f
             // The icon's description changes with the hold too, so redraw it.
@@ -2115,7 +2114,11 @@ class MainActivity : AppCompatActivity() {
                     dotDrawable.setColor(0xFFFBBF24.toInt())
                 }
             }
-            binding.deviceLabel.text = if (connectedLive) binding.tvHardwareStatus.text else "●  Trainer disconnected"
+            binding.deviceLabel.text = when {
+                !connectedLive -> "●  Trainer disconnected"
+                ui.isMockMode || ui.pendingSyncCount > 0 -> binding.tvHardwareStatus.text
+                else -> "●  Device ready"
+            }
             binding.statusDot.background = dotDrawable
             updateStatusDotPulse(connectedLive)
         }
@@ -2235,6 +2238,9 @@ class MainActivity : AppCompatActivity() {
             (layoutShowsSymmetry || layoutShowsVelocity)
         // The rest timer takes the strip's place, except once the weight is on again (the timer still counts)
         val showRest = ui.restSecondsRemaining > 0 && !(frame.weightEnabled && showTelemetry)
+        val summary = binding.restSummary.root
+        if (frame.weightEnabled || !showRest || !app.repository.workoutScreenMayChange()) summary.visibility = View.INVISIBLE
+        else summary.visibility = View.VISIBLE
         val restVis = if (showRest) View.VISIBLE else View.GONE
         if (binding.restTimerOverlay.visibility != restVis) binding.restTimerOverlay.visibility = restVis
         // INVISIBLE keeps the strip's height, so the dial below stays put
@@ -2514,12 +2520,13 @@ class MainActivity : AppCompatActivity() {
         val ex = ui.activeExercise
         val step = ui.currentStep
         binding.tvRoutinePill.text = if (ui.activeTemplateName != null && step != null) {
-            "${ui.activeTemplateName} • ${step.blockType.replace('_', ' ')} • Step ${ui.currentStepIdx + 1}/${ui.routineSteps.size}"
+            ui.activeTemplateName
         } else {
             "FREE LIFT MODE"
         }
         val exerciseMissing = ex == null && ui.missingExerciseId != null
-        binding.tvMuscleGroup.text = ex?.muscleGroup ?: ""
+        binding.tvMuscleGroup.text = if (step == null) "" else "MOVE ${ui.currentStepIdx + 1} / ${ui.routineSteps.size}"
+        binding.tvMuscleGroup.visibility = View.VISIBLE
         binding.workoutProgress.apply {
             visibility = if (step != null) View.VISIBLE else View.INVISIBLE
             max = ui.routineSteps.size.coerceAtLeast(1)
@@ -2548,7 +2555,11 @@ class MainActivity : AppCompatActivity() {
         binding.chooseExercise.visibility = if (inRoutine) View.INVISIBLE else View.VISIBLE
         binding.guidedSet.text = step?.let { "SET ${it.setNumber} OF ${it.totalSetsInItem}" }
         binding.upNextCard.setOnClickListener {
-            if (!inRoutine) binding.btnHistory.performClick() else binding.btnWorkoutLibrary.performClick()
+            when {
+                !inRoutine -> binding.btnHistory.performClick()
+                ui.nextStep != null && ui.nextExercise != null -> trainingPanel.preview()
+                else -> binding.btnWorkoutLibrary.performClick()
+            }
         }
         binding.btnPrevExercise.contentDescription = if (inRoutine) "Previous step" else "Previous exercise"
         binding.btnNextExercise.contentDescription = if (inRoutine) "Next step" else "Next exercise"
@@ -2590,7 +2601,16 @@ class MainActivity : AppCompatActivity() {
         val restSec = ui.restSecondsRemaining
         binding.backdropView.setRestTimerActive(restSec > 0)
         if (restSec > 0) {
-            binding.tvRestCountdown.text = (if(ui.restPaused) "▶ " else "Ⅱ ") + Units.formatCountdown(restSec)
+            binding.restSummary.restTime.text = Units.formatCountdown(restSec)
+            val last = ui.currentSetLogs()?.maxByOrNull { it.timestamp.ifBlank { it.createdAt } }
+            binding.restSummary.previousSet.text = last?.let {
+                val name = it.exercise?.name ?: ui.exercises.firstOrNull { ex -> ex.id == it.exerciseId }?.name.orEmpty()
+                "PREVIOUS SET   ·   $name   ·   ${it.repsCompleted} reps"
+            }.orEmpty()
+            binding.restSummary.reviewSetup.text = if (step != null && ex != null) {
+                "UP NEXT   ·   ${ex.name}   ·   Set ${step.setNumber}   ·   ${step.targetLabel()}   ›"
+            } else "Review setup   ›"
+            binding.tvRestCountdown.text = (if (ui.restPaused) "▶ " else "Ⅱ ") + Units.formatCountdown(restSec)
         }
 
         // 11. PR 1RM, PR Celebration & Progressive Overload Badges
@@ -2652,18 +2672,15 @@ class MainActivity : AppCompatActivity() {
             // the title line only (no heading), so the word goes at the start of that line instead.
             binding.tvUpNextLabel.text = SidesLabel.upNextLabel(nextSides)
             binding.tvUpNextTitle.text =
-                if (upNextMode == CardMode.COMPACT) SidesLabel.compactUpNextTitle(nextEx.name, nextSides) else nextEx.name
+                if (upNextMode == CardMode.COMPACT) SidesLabel.compactUpNextTitle(nextEx.name, nextSides)
+                else "${nextEx.name} · Set ${nextStep.setNumber}"
             binding.tvUpNextMeta.visibility = if (upNextMode == CardMode.SHOWN) View.VISIBLE else View.GONE
-            binding.tvUpNextMeta.text =
-                "${nextEx.accessory} • ${ArmPositionSets.targetCoords(nextEx)} • ${nextStep.targetLabel()}"
+            binding.tvUpNextMeta.text = "Preview  ›"
         } else {
             binding.tvUpNextLabel.text = if (inRoutine) SidesLabel.upNextLabel(null) else "SESSION HISTORY"
-            binding.tvUpNextMeta.visibility = View.GONE
-            binding.tvUpNextTitle.text = if (inRoutine) {
-                "Final Step in Routine"
-            } else {
-                "View log  ›"
-            }
+            binding.tvUpNextMeta.visibility = View.VISIBLE
+            binding.tvUpNextMeta.text = if (inRoutine) "Library  ›" else "View log  ›"
+            binding.tvUpNextTitle.text = if (inRoutine) "Final Step in Routine" else ui.loggedSetLabel()
         }
 
         val coachCfg = ui.coachConfig
@@ -2714,6 +2731,10 @@ class MainActivity : AppCompatActivity() {
         pendingStepLayout = guided != (binding.guidedNav.visibility != View.GONE)
         if (pendingStepLayout && mayChange) {
             binding.guidedNav.visibility = if (guided) View.VISIBLE else View.GONE
+            val footer = binding.footerRow
+            val params = footer.layoutParams as ViewGroup.MarginLayoutParams
+            params.topMargin = ((if (guided) 18 else 52) * resources.displayMetrics.density).toInt()
+            footer.layoutParams = params
             pendingStepLayout = false
         } else if (binding.guidedNav.visibility != View.GONE) {
             binding.guidedNav.visibility = if (guided) View.VISIBLE else View.INVISIBLE
@@ -2953,8 +2974,9 @@ class MainActivity : AppCompatActivity() {
         lastArmSyncKey = key
         binding.setupSelector.text = alignment?.let {
             val prefix = if (it.status == ArmAlignmentStatus.ALIGNED) "" else "Check · "
-            "$prefix${it.targetText}  ⌄"
-        } ?: "Setup  ⌄"
+            val accessory = it.targetText.substringAfter(" • ").lowercase(Locale.US).replace('_', ' ').replaceFirstChar { c -> c.uppercase() }
+            "$prefix$accessory · ${it.targetText.substringBefore(" • ")}"
+        } ?: "Setup"
 
         val diagram = ArmSetupDiagram.build(frame, ex, lastArmDiagram)
         lastArmDiagram = diagram
@@ -3056,9 +3078,9 @@ class MainActivity : AppCompatActivity() {
         // A weight pill lights for the weight part, an assist pill for the assist: "chains+burnout" lights both.
         val weightPart = ModeCombos.weightPart(norm)
         val modeName = ModeCombos.label(weightPart)
-        binding.modeSelector.text = if (effPct > 0) "$modeName · $effPct%  ⌄" else "$modeName  ⌄"
+        binding.modeSelector.text = if (effPct > 0) "$modeName · $effPct%" else modeName
         val assistPart = ModeCombos.assistPart(norm)
-        binding.assistSelector.text = assistPart?.let { "${ModeCombos.label(it)}  ●" } ?: "Spotter  ○"
+        binding.assistSelector.text = assistPart?.let { "${ModeCombos.label(it)}  ●" } ?: "Spotter"
         val modes = listOf(
             Triple("standard", "Standard", binding.btnModeStandard),
             Triple("eccentric", "Eccentric", binding.btnModeEccentric),
@@ -3154,7 +3176,7 @@ class MainActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = if (isActive) {
+            background = if (isTrigger) null else if (isActive) {
                 GradientDrawable().apply {
                     setColor(ColorMath.withAlpha(userAccent, 0.16f))
                     cornerRadius = 12f * d
@@ -3178,7 +3200,7 @@ class MainActivity : AppCompatActivity() {
 
             addView(TextView(this@MainActivity).apply {
                 text = user.name.take(1).uppercase(Locale.US)
-                textSize = 12f
+                textSize = if (isTrigger) 24f else 12f
                 gravity = Gravity.CENTER
                 typeface = SwonalFonts.sans(this@MainActivity, p.fontFamily, FontRole.BLACK)
                 setTextColor(ColorMath.getContrastTextColor(userAccent))
@@ -3186,12 +3208,12 @@ class MainActivity : AppCompatActivity() {
                     shape = GradientDrawable.OVAL
                     setColor(userAccent)
                 }
-                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(8) }
+                layoutParams = LinearLayout.LayoutParams(dp(if (isTrigger) 42 else 26), dp(if (isTrigger) 42 else 26)).apply { marginEnd = dp(12) }
             })
 
             addView(TextView(this@MainActivity).apply {
-                text = if (isTrigger && !isActive) "Select profile ▾" else if (isTrigger) "${user.name} ▾" else user.name
-                textSize = 13f
+                text = if (isTrigger && !isActive) "Select profile ▾" else if (isTrigger) "${user.name}  ⌄" else user.name
+                textSize = if (isTrigger) 24f else 13f
                 typeface = SwonalFonts.sans(this@MainActivity, p.fontFamily, FontRole.BOLD)
                 setTextColor(p.textPrimary)
             })
@@ -3259,7 +3281,7 @@ class MainActivity : AppCompatActivity() {
         // Zero elevation on translucent cards prevents Android 6.0 (API 23) Mali-T860 sharp rectangular
         // shadow bleed behind rounded corners (especially visible in Light mode).
         trainingPanel.style(p)
-        binding.topStatusBar.background = p.surfaceCardDrawable(d, 18f)
+        binding.topStatusBar.background = null
         // Fade the media into the canvas. The playback buttons and metrics paint above this layer.
         binding.formDemoCard.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(p.bgCanvas, p.bgElevated, p.bgCanvas)
@@ -3305,7 +3327,9 @@ class MainActivity : AppCompatActivity() {
             it.compoundDrawableTintList = pillColors
         }
         binding.setupCard.root.background = p.surfaceCardDrawable(d, 18f)
-        binding.setControlDeck.background = p.surfaceCardDrawable(d, 18f)
+        binding.repTile.background = p.elevatedPillDrawable(d, 18f, p.borderTopHighlight)
+        binding.editRepsIcon.setColorFilter(p.accentInk)
+        binding.footerRow.background = p.solidSurfaceDrawable(d, 18f)
         binding.musicDock.background = p.secondaryBarDrawable(d, 18f)
         binding.metricSummary.speedSummary.setTextColor(p.textPrimary)
         binding.metricSummary.peakSummary.setTextColor(p.textPrimary)
@@ -3413,7 +3437,7 @@ class MainActivity : AppCompatActivity() {
 
         // Rest Timer
         binding.tvRestLabel.setTextColor(p.textMuted)
-        binding.tvRestCountdown.setTextColor(p.accentInk)
+        binding.tvRestCountdown.setTextColor(p.textPrimary)
         binding.btnRestAdd15.background = p.elevatedPillDrawable(d, 10f)
         binding.btnRestAdd15.setTextColor(p.textPrimary)
         binding.btnRestSkip.background = p.accentPillDrawable(d, 10f)
@@ -3460,7 +3484,7 @@ class MainActivity : AppCompatActivity() {
         // Set Control Deck
         binding.tvRepsLabel.setTextColor(p.textMuted)
         binding.tvCompletedReps.setTextColor(p.textPrimary)
-        binding.tvTargetReps.setTextColor(p.textMuted)
+        binding.tvTargetReps.setTextColor(p.textPrimary)
         binding.tvLighterReps.setTextColor(p.textMuted)
         binding.btnRepMinus.background = p.elevatedPillDrawable(d, 12f)
         binding.btnRepPlus.background = p.elevatedPillDrawable(d, 12f)
@@ -3545,11 +3569,11 @@ class MainActivity : AppCompatActivity() {
         binding.deviceVolumePill.background = p.elevatedPillDrawable(d, 10f, interactive = false)
         val volumeState = app.deviceVolume.state.value
         renderDeviceVolumeIcon(volumeState.isSilent, volumeState.silentHold, p)
-        binding.tvDeviceVolLabel.setTextColor(p.textMuted)
+        binding.tvDeviceVolLabel.setTextColor(p.textPrimary)
         binding.tvDeviceVolumePct.setTextColor(p.textPrimary)
 
         updateVoiceButtonStyle()
-        binding.btnCallAgent.background = p.accentMutedDrawable(d, 10f, 1.2f)
+        binding.btnCallAgent.background = p.elevatedPillDrawable(d, 12f)
         binding.ivCallAgent.setColorFilter(p.accentInk)
         binding.tvCallAgent.setTextColor(p.textPrimary)
         updateNativeMediaButtonStyle()

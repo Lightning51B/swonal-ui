@@ -67,7 +67,7 @@ class CableTravelView @JvmOverloads constructor(
         textAlign = Paint.Align.CENTER
         typeface = SwonalFonts.monoExtraBold(context)
         letterSpacing = 0.14f
-        textSize = 11.5f * density
+        textSize = 19f * density
     }
     private val trackBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val trackBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -82,13 +82,13 @@ class CableTravelView @JvmOverloads constructor(
         textAlign = Paint.Align.CENTER
         typeface = SwonalFonts.monoBold(context)
         fontFeatureSettings = "tnum"
-        textSize = 12f * density
+        textSize = 17f * density
     }
     private val romPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = SwonalFonts.monoMedium(context)
         fontFeatureSettings = "tnum"
-        textSize = 11f * density
+        textSize = 16f * density
     }
 
     fun applyPalette(newPalette: SwonalPalette) {
@@ -137,10 +137,10 @@ class CableTravelView @JvmOverloads constructor(
         val wf = w.toFloat()
         val hf = h.toFloat()
         cachedCx = wf * 0.5f
-        cachedTopLabelY = 14f * density
+        cachedTopLabelY = 20f * density
 
-        val bottomBlockH = 40f * density
-        val trackTop = cachedTopLabelY + 10f * density
+        val bottomBlockH = 54f * density
+        val trackTop = cachedTopLabelY + 16f * density
         val trackBottom = (hf - bottomBlockH).coerceAtLeast(trackTop + 80f * density)
         val trackW = (21.5f * density).coerceAtMost(wf * 0.62f)
         cachedOuterRadius = trackW * 0.5f
@@ -162,8 +162,8 @@ class CableTravelView @JvmOverloads constructor(
         clipPath.reset()
         clipPath.addRoundRect(innerRect, cachedInnerRadius, cachedInnerRadius, Path.Direction.CW)
 
-        cachedY1 = trackBottom + 19f * density
-        cachedY2 = cachedY1 + 14.5f * density
+        cachedY1 = trackBottom + 25f * density
+        cachedY2 = cachedY1 + 22f * density
 
         rebuildPuckGlowShader()
     }

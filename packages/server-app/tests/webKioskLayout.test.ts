@@ -102,7 +102,7 @@ describe('SAFETY nothing covers or moves the web kiosk WEIGHT OFF', () => {
 
 describe('immersive demo and balance indicator', () => {
   it('places metrics over full-width media, above the mode row', () => {
-    expect(stage).toContain('relative -mx-7 h-[746px]');
+    expect(stage).toContain('relative -mx-7 h-[790px]');
     expect(at('aria-label="Performance details"')).toBeLessThan(at("panel === 'Quick controls'"));
     expect(stage).toContain('balanceAngle(symmetryMetrics.signedBalance)');
   });
@@ -110,6 +110,14 @@ describe('immersive demo and balance indicator', () => {
     const strip = stage.slice(at('aria-label="Performance details"'), at('>FATIGUE</span>'));
     expect(strip).toContain('after:h-[52px] after:w-[2px]');
     expect(strip).toMatch(/text-\[32px\][^>]*>\{vbtMetrics.velocityDropPct.*\n\s*<span className="block text-\[21px\]/);
+  });
+
+  it('keeps correction, preview and session history separate from logging', () => {
+    expect(stage).toContain("togglePanel('Edit reps')");
+    expect(stage).toContain("togglePanel('Preview')");
+    expect(stage).toContain('logged set');
+    expect(stage).toContain('editReps.current?.(draftReps)');
+    expect(stage.match(/completeSet\(\)/g)).toHaveLength(1);
   });
 
   it('centers normal variation, follows either cable and stays within the arc', () => {

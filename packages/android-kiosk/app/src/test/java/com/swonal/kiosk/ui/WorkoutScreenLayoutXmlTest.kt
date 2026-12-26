@@ -55,6 +55,17 @@ class WorkoutScreenLayoutXmlTest {
     }
 
     @Test
+    fun `exercise actions share the title row and quick actions stay separate from volume`() {
+        assertEquals(byId("tvExerciseTitle")!!.parentNode, byId("chooseExercise")!!.parentNode)
+        assertTrue(byId("repTile")!!.descendantIds().containsAll(listOf("tvRepsLabel", "tvCompletedReps", "tvTargetReps", "editRepsIcon")))
+        assertTrue("restSummary" in byId("exerciseHeaderCard")!!.descendantIds())
+        for (id in listOf("btnNativeMedia", "btnVoiceControl", "btnCallAgent", "btnCompanionQr", "btnPartnerMode")) {
+            assertEquals(byId("quickTools"), byId(id)!!.parentNode)
+            assertEquals("match_parent", byId(id)!!.getAttribute("android:layout_width"))
+        }
+    }
+
+    @Test
     fun `every view a card or the safety spine names exists`() {
         val ids = allElements().map { it.id() }.filter { it.isNotEmpty() }.toSet()
         WorkoutCard.values().forEach { card ->

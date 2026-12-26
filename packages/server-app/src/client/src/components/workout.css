@@ -1,0 +1,53 @@
+.workout-header button[aria-label^="Switch profile"] {
+  background: transparent !important;
+  box-shadow: none !important;
+  gap: 18px;
+  max-width: 310px;
+}
+.workout-header button[aria-label^="Switch profile"] span { font-size: 30px; }
+.workout-header button[aria-label^="Switch profile"] span:first-child { width: 54px; height: 54px; }
+.workout-header button[aria-label^="Switch profile"] svg { width: 28px; height: 28px; color: var(--accent-ink); }
+.workout-tile {
+  border: 2px solid color-mix(in srgb, var(--text-muted) 20%, transparent);
+  background: color-mix(in srgb, var(--bg-surface-solid) 88%, #477599);
+}
+.workout-sheet .elevated-pill, .workout-tools > button, .workout-tools > div > button {
+  border: 2px solid color-mix(in srgb, var(--text-muted) 24%, transparent);
+  background: color-mix(in srgb, var(--bg-elevated) 88%, #416486);
+}
+.workout-tools > button, .workout-tools > div > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 24px;
+  border-radius: 20px;
+  min-height: 124px;
+  padding: 14px 20px;
+  font-size: 32px;
+  font-weight: bold;
+  text-align: left;
+}
+.workout-tools > button > span { min-width: 0; }
+.workout-tools small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 25px;
+  font-weight: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workout-tools > button > svg, .workout-tools > div > button > svg {
+  width: 88px;
+  height: 88px;
+  flex-shrink: 0;
+  padding: 22px;
+  background: var(--accent-muted);
+  color: var(--accent-ink);
+  border-radius: 18px;
+}
+.workout-tools > button::after, .workout-tools > div > button::after {
+  content: '›';
+  color: var(--accent-ink);
+  margin-left: auto;
+}

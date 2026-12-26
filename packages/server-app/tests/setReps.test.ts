@@ -712,3 +712,28 @@ describe('session PRs (recordSessionPr / takeSessionPrs)', () => {
     expect(takeSessionPrs(list, null)).toEqual({ prs: [], rest: list });
   });
 });
+
+describe('correcting the current kiosk set', () => {
+  it('holds the edit across repeated frames and release, then counts new reps', () => {
+    const tracker = new SetRepTracker();
+    tracker.onFrame(7, 'a');
+    tracker.correct(5);
+    expect(tracker.onFrame(7, 'a')).toBe(5);
+    expect(tracker.onFrame(8, 'a')).toBe(6);
+    expect(tracker.onFrame(0, 'a')).toBe(6);
+    expect(tracker.onFrame(1, 'a')).toBe(7);
+    tracker.reset();
+    expect(tracker.onFrame(1, 'a')).toBe(0);
+  });
+
+  it('rejects invalid values and retires the edit when the lifter or step changes', () => {
+    const tracker = new SetRepTracker();
+    tracker.onFrame(3, 'a');
+    tracker.correct(0);
+    for (const value of [-1, 501, 2.5, NaN]) tracker.correct(value);
+    expect(tracker.onFrame(3, 'a')).toBe(0);
+    tracker.correct(8);
+    expect(tracker.onFrame(3, 'b')).toBe(0);
+    expect(tracker.onFrame(4, 'b')).toBe(1);
+  });
+});

@@ -56,8 +56,8 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
     const initialTrailFillPx = initialPct > 0 ? initialOffsetPx + 11 : 0;
 
     return (
-      <div className="w-32 flex flex-col items-center gap-3 shrink-0">
-        <span className="text-sm font-mono font-black uppercase tracking-widest opacity-75">
+      <div className="w-36 flex flex-col items-center gap-2 shrink-0">
+        <span className="text-2xl font-mono font-bold uppercase opacity-75">
           {label}
         </span>
         <div className="relative w-[28px] h-[330px] elevated-pill rounded-full overflow-hidden">
@@ -85,12 +85,12 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
           </div>
         </div>
         <div className="w-full text-center font-mono tabular-nums space-y-0.5">
-          <p ref={velRef} className="text-base font-bold opacity-90 whitespace-nowrap">
+          <p ref={velRef} className="text-[23px] leading-7 font-bold opacity-90 whitespace-nowrap">
             {activeUnit === 'LB'
               ? `${(initialCable.velocity / 2.54).toFixed(1)} in/s`
               : `${initialCable.velocity.toFixed(1)} cm/s`}
           </p>
-          <p ref={romRef} className="text-sm font-semibold opacity-75 whitespace-nowrap">
+          <p ref={romRef} className="text-[21px] leading-6 font-semibold opacity-75 whitespace-nowrap">
             ROM {initialCable.position.toFixed(0)}
           </p>
         </div>

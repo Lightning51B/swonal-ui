@@ -151,7 +151,7 @@ class SilentModeWiringTest {
     @Test
     fun `the kiosk screen labels and locks the volume bar while held`() {
         val render = member(main, "private fun renderDeviceVolume(")
-        assertTrue(render.contains("if (state.silentHold) \"SILENT\" else \"DEVICE\""))
+        assertTrue(render.contains("if (state.silentHold) \"SILENT\" else \"Device volume\""))
         assertTrue(render.contains("binding.deviceVolumeSeek.isEnabled = !state.silentHold"))
     }
 

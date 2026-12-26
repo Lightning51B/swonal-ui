@@ -1,6 +1,16 @@
 package com.swonal.kiosk.ui
 
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.View
+import android.widget.TextView
+import com.swonal.kiosk.model.ArmPositionSets
+import com.swonal.kiosk.model.ColorMath
+import com.swonal.kiosk.net.KioskUiState
 import com.swonal.kiosk.databinding.ActivityKioskBinding
 import com.swonal.kiosk.model.BarWeight
 import com.swonal.kiosk.model.ModeCombos
@@ -15,7 +25,7 @@ import com.swonal.kiosk.theme.SwonalPalette
 internal class TrainingPanel(private val views: ActivityKioskBinding, private val repo: SwonalRepository) {
     private enum class Page(val title: String) {
         MODE("Resistance & assist"), SETUP("Exercise setup"), PRECISION("Adjust resistance"),
-        REPS("Edit reps"), QUICK("Quick controls")
+        REPS("Edit reps"), PREVIEW("Up next"), QUICK("Quick controls")
     }
 
     private fun contextKey() = with(repo.uiStateFlow.value) {
@@ -44,6 +54,8 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
             assistSelector.setOnClickListener { open(Page.MODE) }
             setupSelector.setOnClickListener { open(Page.SETUP) }
             quickToolsButton.setOnClickListener { open(Page.QUICK) }
+            repTile.setOnClickListener { open(Page.REPS) }
+            restSummary.reviewSetup.setOnClickListener { open(Page.SETUP) }
             tvCompletedReps.setOnClickListener { open(Page.REPS) }
             panelBackdrop.setOnClickListener { close() }
             dismissSheet.setOnClickListener { close() }
@@ -63,13 +75,19 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
         }
     }
 
+    fun preview() = open(Page.PREVIEW)
+
     fun precision() = open(Page.PRECISION)
 
     fun style(p: SwonalPalette) = with(views) {
         palette = p
         val context = root.context
         val scale = context.resources.displayMetrics.density
-        trainingPanel.background = p.solidSurfaceDrawable(scale, 24f)
+        trainingPanel.background = GradientDrawable().apply {
+            cornerRadius = 24f * scale
+            setColor(if (p.isDark) 0xFF141F2C.toInt() else p.bgSurfaceSolid)
+            setStroke((2 * scale).toInt(), p.borderTopHighlight)
+        }
         for (text in listOf(trainingContext, closeTrainingPanel, draftWeight, targetUnits, repDraft,
             weightRange, guidedSet, deviceLabel, modeLabel)) {
             text.typeface = SwonalFonts.sansExtraBold(context)
@@ -81,6 +99,43 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
             button.setTextColor(p.accentInk)
             button.typeface = SwonalFonts.sansBold(context)
         }
+        modeLabel.setTextColor(p.textMuted)
+        modeSelector.background = p.accentMutedDrawable(scale, 50f)
+        modeSelector.setTextColor(p.textPrimary)
+        (modeSelector.parent as View).background = p.solidSurfaceDrawable(scale, 50f)
+        assistSelector.background = null
+        assistSelector.setTextColor(p.textMuted)
+        setupSelector.background = p.elevatedPillDrawable(scale, 50f, p.borderTopHighlight)
+        setupSelector.setTextColor(p.textPrimary)
+        setupSelector.compoundDrawablesRelative.forEach { it?.mutate()?.setTint(p.accentInk) }
+        quickToolsButton.background = null
+        deviceLabel.setTextColor(p.textMuted)
+        weightRange.setTextColor(p.textMuted)
+        targetUnits.setTextColor(p.textMuted)
+        previewSummary.setTextColor(p.textPrimary)
+        restSummary.root.background = p.solidSurfaceDrawable(scale, 22f)
+        restSummary.restHeading.setTextColor(p.textPrimary)
+        restSummary.restTime.setTextColor(p.textPrimary)
+        restSummary.previousSet.setTextColor(p.textMuted)
+        restSummary.reviewSetup.setTextColor(p.accentInk)
+        for (button in listOf(demoPlayback, expandDemo)) {
+            button.background = GradientDrawable().apply {
+                cornerRadius = 14f * scale
+                setColor(0xC008121E.toInt())
+                setStroke(scale.toInt(), 0x66FFFFFF)
+            }
+            button.setTextColor(android.graphics.Color.WHITE)
+        }
+        for (icon in listOf(ivNativeMedia, ivVoiceControl, ivCallAgent, ivCompanionQr, ivPartnerIcon)) {
+            icon.background = p.accentMutedDrawable(scale, 14f, interactive = false)
+            icon.setColorFilter(p.accentInk)
+        }
+        for (row in listOf(btnNativeMedia, btnVoiceControl, btnCallAgent, btnCompanionQr, btnPartnerMode)) {
+            row.findViewWithTag<TextView>("quickSubtitle")?.setTextColor(p.textMuted)
+        }
+        moreTools.setTextColor(p.textPrimary)
+        moreTools.compoundDrawablesRelative.forEach { it?.mutate()?.setTint(p.accentInk) }
+        dismissSheet.setTextColor(p.textPrimary)
         applySheet.background = p.accentPillDrawable(scale, 16f)
         applySheet.setTextColor(p.accentTextColor)
         if (page == Page.MODE) paintChoices()
@@ -115,8 +170,18 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
         reps = initialReps
         page = next
         with(views) {
+            previewSummary.visibility = visible(next == Page.PREVIEW)
+            if (next == Page.PREVIEW) {
+                val ui = repo.uiStateFlow.value
+                val step = ui.nextStep
+                val exercise = ui.nextExercise
+                if (step == null || exercise == null) { close(); return }
+                val accessory = ui.accessoryFor(exercise, step, ui.nextLifterId)
+                previewSummary.text = "${exercise.name} · Set ${step.setNumber} of ${step.totalSetsInItem}\n" +
+                    "${step.targetLabel()}\n$accessory · ${ArmPositionSets.targetCoords(exercise)}"
+            }
             extraTools.visibility = View.GONE
-            moreTools.text = "Settings  ›"
+            moreTools.text = "Settings"
             closeTrainingPanel.text = next.title
             quickTools.visibility = visible(next == Page.QUICK)
             setupCard.root.visibility = visible(next == Page.SETUP)
@@ -149,7 +214,7 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
     private fun paintWeight() = with(repo.uiStateFlow.value) {
         views.targetUnits.text = "TARGET " + BarWeight.unitLabel(activeUnit, activeBarMove) + if (activeBarMove) "" else " PER SIDE"
         views.draftWeight.text = BarWeight.compact(weight, activeUnit, activeBarMove)
-        views.weightRange.text = "Weight off · " + BarWeight.shownLimits(weightLimits, activeBarMove).rangeLabel(activeUnit)
+        views.weightRange.text = "Weight off · " + BarWeight.shownLimits(weightLimits, activeBarMove).rangeLabel(activeUnit) + if (activeBarMove) "" else " per side"
     }
 
     private fun updateReps(delta: Int) {
@@ -168,15 +233,49 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
         views.tvAssistHeader.text = if (canCombine()) "ASSIST MODES" else "ASSIST MODES  ·  REPLACES MODE"
         choices.forEach { (button, id) ->
             val selected = id == ModeCombos.weightPart(mode) || id == ModeCombos.assistPart(mode)
-            val mark = if (id in ModeCombos.ASSISTS) {
-                if (selected) "ON" else "OFF"
-            } else if (selected) "◉" else "○"
-            button.text = "$mark    ${ModeCombos.label(id)}\n       ${descriptions.getValue(id)}"
+            val assist = id in ModeCombos.ASSISTS
+            val title = ModeCombos.label(id)
+            button.text = SpannableString("$title\n${descriptions.getValue(id)}").apply {
+                setSpan(RelativeSizeSpan(0.78f), title.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(palette.textMuted), title.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             button.isSelected = selected
-            button.background = if (selected) palette.accentMutedDrawable(d, 14f) else palette.elevatedPillDrawable(d, 14f)
-            button.setTextColor(if (selected) palette.accentInk else palette.textPrimary)
+            val marker = selectionMarker(d, assist, selected)
+            button.setCompoundDrawablesRelative(if (assist) null else marker, null, if (assist) marker else null, null)
+            button.background = when {
+                assist -> null
+                selected -> palette.accentMutedDrawable(d, 14f)
+                else -> palette.elevatedPillDrawable(d, 14f)
+            }
+            button.setTextColor(palette.textPrimary)
         }
         views.applySheet.text = "Apply ${ModeCombos.label(mode)}"
+    }
+
+    private fun selectionMarker(density: Float, assist: Boolean, selected: Boolean): LayerDrawable {
+        fun px(dp: Int) = (density * dp).toInt()
+        val height = if (assist) 44 else 28
+        val width = if (assist) 92 else height
+        val track = GradientDrawable().apply {
+            cornerRadius = px(height).toFloat()
+            if (assist) setColor(if (selected) palette.accentPrimary else ColorMath.withAlpha(palette.textMuted, 0.35f))
+            else setStroke(px(3), if (selected) palette.accentInk else palette.textMuted)
+        }
+        val dot = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(when {
+                assist -> android.graphics.Color.WHITE
+                selected -> palette.accentInk
+                else -> android.graphics.Color.TRANSPARENT
+            })
+        }
+        val inset = if (assist) 5 else 7
+        val travel = width - height
+        return LayerDrawable(arrayOf(track, dot)).apply {
+            setLayerInset(1, px(inset + if (selected) travel else 0), px(inset),
+                px(inset + if (selected) 0 else travel), px(inset))
+            setBounds(0, 0, px(width), px(height))
+        }
     }
 
     private fun applyDraft() {
@@ -188,6 +287,7 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
             Page.PRECISION -> if (initial.targetWeightLb == now.targetWeightLb && weight != initial.targetWeightLb) {
                 repo.enterWeight(weight, owner, bar)
             }
+            Page.PREVIEW -> Unit
             Page.MODE -> if (initial.profileMode == now.profileMode && mode != initial.profileMode.lowercase()) {
                 repo.applyModeSelection(mode, initial.profileMode)
             }
@@ -205,4 +305,14 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
             if (combine) ModePills.next(current, id) ?: id
             else if (current == id && id in ModeCombos.ASSISTS) ModeCombos.STANDARD else id
     }
+}
+
+
+/** Only use results for the active session and lifter, including after a partner rotation. */
+internal fun KioskUiState.currentSetLogs() = recentSessions.firstOrNull { it.id == sessionState.activeSessionId && it.id.isNotBlank() }
+    ?.let { session -> session.setLogs.filter { it.userId.ifBlank { session.userId } == sessionState.activeUserId && sessionState.activeUserId == activeUser?.id } }
+
+internal fun KioskUiState.loggedSetLabel(): String {
+    val count = if (sessionState.activeSessionId == null) 0 else currentSetLogs()?.size ?: return "Current session"
+    return if (count == 1) "1 logged set" else "$count logged sets"
 }

@@ -1,3 +1,5 @@
+import './workout.css';
+import { MAX_LOGGED_REPS } from '../utils/setReps';
 import { balanceAngle } from '../utils/balanceAngle';
 import { TrainingHome } from './TrainingHome';
 import { isTimedOnly } from '../utils/setPlan';
@@ -43,6 +45,8 @@ const DialTickRing: React.FC<{ enabled: boolean }> = React.memo(({ enabled }) =>
 ));
 import {
   Activity,
+  Dumbbell,
+  Pencil,
   AlertTriangle,
   Archive,
   ArchiveRestore,
@@ -361,13 +365,23 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const [expandedDemo, setExpandedDemo] = useState(false);
   const [paused, setPaused] = useState(false);
   const demo = useRef<HTMLVideoElement>(null);
-  type Panel = 'Resistance & assist' | 'Exercise setup' | 'Adjust resistance' | 'Quick controls';
+  const [draftReps, setDraftReps] = useState(0);
+  const editReps = useRef<ReturnType<typeof swonal.beginRepEdit> | null>(null);
+  const session = sessions.find(item => item.id === sessionState.activeSessionId);
+  const myLogs = session?.setLogs?.filter(log => (log.userId || session.userId) === activeUser?.id);
+  const lastLog = myLogs?.length ? myLogs.reduce((a, b) => a.timestamp > b.timestamp ? a : b) : null;
+  const logCount = sessionState.activeSessionId ? myLogs?.length : 0;
+  type Panel = 'Edit reps' | 'Preview' | 'Resistance & assist' | 'Exercise setup' | 'Adjust resistance' | 'Quick controls';
   const [panel, setPanel] = useState<Panel | null>(null);
   function togglePanel(next: Panel) {
     if (telemetry.weight_enabled || libraryEngaged.current || safetyEvent) return;
     setShowArmInfo(false);
     setDraftMode({mode: telemetry.profile_mode, modifierPct: telemetry.modifier_pct});
     setDraftWeight(telemetry.target_weight_lb);
+    if (next === 'Edit reps') {
+      editReps.current = swonal.beginRepEdit();
+      setDraftReps(setRepCount);
+    }
     setPanel(next);
   }
   useLayoutEffect(() => {
@@ -379,6 +393,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     setExpandedDemo(false);
     setPaused(false);
   }, [activeExercise?.mediaUrl]);
+  useEffect(() => {
+    setPanel(open => open === 'Edit reps' ? null : open);
+  }, [swonal.setGeneration, setRepCount]);
   useEffect(() => {
     if (!panel) return;
     const escape = (event: KeyboardEvent) => {
@@ -1245,7 +1262,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
   return (
     <div
-      className={`relative swonal-canvas w-[1080px] h-[1920px] flex flex-col justify-between p-7 select-none overflow-hidden transition-colors duration-300 ${
+      className={`relative swonal-canvas w-[1080px] h-[1920px] flex flex-col justify-between px-7 py-6 select-none overflow-hidden transition-colors duration-300 ${
         restSecondsRemaining > 0 ? 'rest-edge-glow' : ''
       }`}
       style={{ color: 'var(--text-primary)' }}
@@ -1272,7 +1289,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       />
 
       {/* TOP STATUS BAR */}
-      <header className="relative surface-card rounded-3xl px-6 py-4 flex items-center justify-between gap-4 z-30">
+      <header className="workout-header relative h-[60px] shrink-0 px-8 flex items-center justify-between gap-4 z-30">
         {/* Household Profile Quick Switcher */}
         <div className="flex items-center gap-3">
           <ProfileSwitcher singleTrigger
@@ -1284,7 +1301,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
         </div>
 
-        <strong className="absolute left-1/2 -translate-x-1/2 text-3xl">{sessionState.partnerModeEnabled ? 'Work In' : currentStep ? 'Guided workout' : 'Free Lift'}</strong>
+        <strong className="absolute left-1/2 -translate-x-1/2 text-[34px]">{sessionState.partnerModeEnabled ? 'Work In' : currentStep ? 'Guided workout' : 'Free Lift'}</strong>
         <div className="flex items-center gap-2.5">
           {/* Quick Settings Popover Trigger (Theme, Units, Accent Color / Profiles) */}
           <div ref={quickSettingsRef} className="relative">
@@ -1293,9 +1310,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               onClick={() => setShowQuickSettings((v) => !v)}
               aria-label="Quick Settings"
               title="Customize Theme, Units, & Accent Color"
-              className="elevated-pill px-4 py-3 rounded-2xl flex items-center gap-2 text-sm font-bold hover:opacity-90 transition"
+              className="elevated-pill size-14 rounded-2xl grid place-items-center hover:opacity-90 transition"
             >
-              <Settings size={20} style={{ color: 'var(--accent-ink)' }} />
+              <Settings size={32} style={{ color: 'var(--accent-ink)' }} />
             </button>
 
             {showQuickSettings && (
@@ -1561,7 +1578,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 ? `${isMockMode ? 'MOCK 30Hz' : 'TONAL CDC 30Hz'} — Tap for Hardware Diagnostics`
                 : 'DAEMON WAIT — Tap for Hardware Diagnostics'
             }
-            className={`p-3 rounded-2xl border flex items-center justify-center ${
+            className={`size-14 rounded-2xl border flex items-center justify-center ${
               daemonConnected && wsConnected
                 ? ''
                 : 'bg-amber-500/10 border-amber-500/40 text-amber-400'
@@ -1577,7 +1594,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             }
           >
             <span
-              className={`w-3 h-3 rounded-full ${
+              className={`size-5 rounded-full ${
                 daemonConnected ? 'animate-pulse' : 'bg-amber-400'
               }`}
               style={daemonConnected ? { backgroundColor: 'var(--accent-primary)' } : undefined}
@@ -1674,28 +1691,32 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
       {/* The lifting column retains its geometry while a sheet is open. */}
       <main className="flex-1 min-h-0 flex flex-col gap-3">
-        <section aria-label="Exercise demonstration" className="relative -mx-7 h-[746px] shrink-0">
-          <div className="relative z-10 mx-14 pt-3 max-h-[168px] overflow-y-auto">
+        <section aria-label="Exercise demonstration" className="relative -mx-7 h-[790px] shrink-0">
+          <div className="relative z-10 mx-[70px] pt-1 min-h-[124px] max-h-[200px] overflow-y-auto">
             <div className="min-h-0 flex-1 overflow-y-auto">
               <div className="flex items-center gap-3 mb-1.5">
                 <span
-                  className="text-xl font-mono font-bold uppercase text-[var(--accent-ink)] truncate"
+                  className="text-2xl font-mono font-bold uppercase text-[var(--accent-ink)] truncate"
                 >
                   {activeTemplateName
-                    ? `${activeTemplateName} • ${currentStep?.blockType.replace('_', ' ')} • Step ${currentStepIdx + 1}/${routineSteps.length}`
+                    ? activeTemplateName
                     : 'Free Lift Mode'}
                 </span>
-                {!activeTemplateName && <button className="absolute top-10 right-0 elevated-pill rounded-full px-8 h-16 text-2xl font-bold text-[var(--accent-ink)]"
+                {currentStep && <span className="ml-auto shrink-0 text-2xl font-mono text-[var(--text-muted)]">MOVE {currentStepIdx + 1} / {routineSteps.length}</span>}
+                {!activeTemplateName && <button className="absolute top-12 right-0 elevated-pill rounded-3xl border border-white/30 px-8 h-16 text-[28px] font-bold text-[var(--accent-ink)]"
                   onClick={() => openLibrary('exercises')}>Choose exercise ›</button>}
               </div>
-              {currentStep && <div className="flex gap-2 my-2" aria-label="Workout progress">
+              {currentStep && <div className="flex gap-3 my-4" aria-label="Workout progress">
                 {routineSteps.map((step, i) => <span key={step.stepIndex} className="h-2 rounded-full flex-1"
                   style={{background: i <= currentStepIdx ? 'var(--accent-primary)' : 'var(--border-subtle)'}} />)}
               </div>}
-              <h1 className="text-[54px] max-w-[69%] truncate font-black tracking-tight leading-tight">
+              <h1 className="pr-2 truncate font-bold leading-tight" style={{
+                maxWidth: currentStep ? '100%' : '66%',
+                fontSize: Math.min(60, Math.max(32, (currentStep ? 1600 : 1060) / (activeExercise?.name.length || 1))),
+              }}>
                 {activeExercise?.name ?? (missingExerciseId ? 'Exercise not found' : 'Select Movement')}
               </h1>
-              <div className="mt-1.5 text-lg font-bold opacity-85" hidden={!!activeExercise && !currentStep}>
+              <div className="mt-1.5 text-lg font-bold opacity-85" hidden={!!activeExercise && !currentStep?.sourceSet && !currentStep?.note && !currentStep?.targetSeconds && !sidesTag(sidesOf(activeExercise))}>
                 {!activeExercise && missingExerciseId ? (
                   <span>
                     This movement was deleted or isn&apos;t in this library. Skip this step or edit the
@@ -1718,7 +1739,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </div>
 
           {activeExercise?.mediaUrl && showDemoPip && (
-            <div className="absolute inset-x-0 top-28 bottom-0 overflow-hidden">
+            <div className="absolute inset-x-0 top-24 bottom-0 overflow-hidden">
               <div className="absolute inset-0 flex items-center justify-center"
                 style={{background: 'radial-gradient(ellipse at center, #25354c, #0b1320 85%)',
                   maskImage: 'linear-gradient(transparent, black 15%, black 80%, transparent)'}}>
@@ -1761,37 +1782,41 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 onClick={() => setShowDemoPip(true)}>Show form demo</button> : 'No demo available'}
             </div>
           )}
+          {restSecondsRemaining > 0 && !telemetry.weight_enabled && (
+            <section aria-label="Rest summary" className="absolute inset-x-12 top-[202px] bottom-[228px] rounded-[30px] px-9 py-6 border border-white/20 flex flex-col justify-center gap-2"
+              style={{background: 'var(--bg-surface-solid)'}}>
+              <h2 className="text-[44px] font-bold">Take a breath</h2>
+              <div className="text-center text-[106px] leading-tight tabular-nums font-bold">
+                {Math.floor(restSecondsRemaining / 60)}:{String(restSecondsRemaining % 60).padStart(2, '0')}
+              </div>
+              {lastLog && <p className="text-2xl truncate">PREVIOUS SET · {lastLog.exercise?.name ?? exercises.find(ex => ex.id === lastLog.exerciseId)?.name} · {lastLog.repsCompleted} reps</p>}
+              {activeExercise && <button className="text-left min-h-14 text-[27px] truncate font-bold text-[var(--accent-ink)]" onClick={() => togglePanel('Exercise setup')}>
+                {currentStep ? `UP NEXT · ${activeExercise.name} · Set ${currentStep.setNumber}` : activeExercise.name} · Review setup ›
+              </button>}
+            </section>
+          )}
         {/* 4. Live Symmetry & VBT while lifting, the rest timer between sets, until the weight is on again (it still counts). The
             room is always kept. */}
         <div className="absolute inset-x-[76px] bottom-3 h-24 z-10">
           {restSecondsRemaining > 0 && !(telemetry.weight_enabled && telemetryDisplayMode !== 'off') ? (
             <div
-              className="h-full px-8 rounded-3xl surface-card border-2 flex items-center justify-center gap-8"
+              className="h-full px-5 rounded-3xl surface-card border-2 flex items-center justify-evenly gap-3"
               style={{
                 borderColor: 'var(--accent-primary)',
                 boxShadow: '0 0 36px var(--accent-glow)',
               }}
             >
-              <div>
-                <p className="text-xs uppercase tracking-widest font-bold opacity-70">
-                  Rest Timer
-                </p>
-                <p
-                  className="font-mono tabular-nums text-4xl font-black"
-                  style={{ color: 'var(--accent-ink)' }}
-                >
-                  {Math.floor(restSecondsRemaining / 60)}:
-                  {String(restSecondsRemaining % 60).padStart(2, '0')}
-                </p>
-              </div>
+              <span className="text-2xl font-bold opacity-70" aria-label="Rest Timer">
+                {telemetry.weight_enabled ? `${restSecondsRemaining}s` : pausedRest ? 'REST PAUSED' : 'REST REMAINING'}
+              </span>
               {recentFriendTicker && (
                 <div className="hidden lg:flex items-center gap-2 max-w-[280px] px-3.5 py-2 rounded-2xl elevated-pill text-xs font-bold truncate">
                   <span className="text-sm">🔥</span>
                   <span className="truncate">{recentFriendTicker}</span>
                 </div>
               )}
-              <div className="flex items-center gap-2">
-                <button type="button" className="elevated-pill min-h-12 px-3 rounded-xl" onClick={toggleRestPause}>{pausedRest?'Resume':'Pause'}</button>
+              <div className="flex items-center gap-3 [&>button]:text-2xl [&>button]:h-16">
+                <button type="button" className="elevated-pill min-h-12 px-5 rounded-xl" onClick={toggleRestPause}>{pausedRest?'Resume':'Pause'}</button>
                 <button
                   type="button"
                   onClick={() => extendRestTimer(15)}
@@ -1806,7 +1831,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                   style={{ backgroundColor: 'var(--accent-primary)', color: accentTextColor }}
                 >
                   <SkipForward size={18} />
-                  <span>Skip</span>
+                  <span>Skip rest</span>
                 </button>
               </div>
             </div>
@@ -1982,88 +2007,46 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         </section>
           {panel && !telemetry.weight_enabled && !safetyEvent && (
             <div className="absolute inset-0 z-40 grid place-items-center bg-black/60" onClick={() => setPanel(null)}>
-              <div role="dialog" aria-label={panel} className="w-[964px] max-h-[86%] rounded-[34px] border p-8 overflow-y-auto"
-                style={{ background: 'var(--bg-surface-solid)', borderColor: 'var(--border-subtle)' }}
+              <div role="dialog" aria-label={panel} className="workout-sheet w-[964px] max-h-[86%] rounded-[30px] border-2 p-7 overflow-y-auto"
+                style={{ background: 'color-mix(in srgb, var(--bg-canvas) 86%, #668ab0)', borderColor: 'color-mix(in srgb, var(--text-muted) 35%, transparent)' }}
                 onClick={event => event.stopPropagation()}>
                 <div className="flex justify-between items-center mb-7">
                   <h2 className="font-bold text-[40px]">{panel}</h2>
                   <button aria-label="Close" onClick={() => setPanel(null)} className="size-16 elevated-pill rounded-2xl text-4xl">×</button>
                 </div>
-              {panel === 'Quick controls' && <div className="flex flex-col gap-4 [&>button]:min-h-24 [&>button]:rounded-2xl [&>button]:text-2xl [&>button]:px-7 [&>button]:gap-5 [&>button]:font-bold">
-                <label className="flex flex-col gap-6 p-6 text-2xl font-bold elevated-pill rounded-2xl">
-                  Speaker volume · {musicState.volumePct ?? 75}%
-                  <input type="range" min="0" max="100" value={musicState.volumePct ?? 75}
+              {panel === 'Preview' && nextExercise && nextStep && (
+                <div className="text-[28px] space-y-5">
+                  <h3 className="text-4xl font-bold">{nextExercise.name} · Set {nextStep.setNumber}</h3>
+                  <p>{resolveAccessory(nextExercise.accessory, nextStep.accessory)} · {formatArmTarget(nextExercise)}</p>
+                  <p>{!isTimedOnly(nextStep) && `${nextStep.targetReps} reps `}{nextStep.targetSeconds && `${nextStep.targetSeconds} sec`}</p>
+                  {nextStep.note && <p>{nextStep.note}</p>}
+                </div>
+              )}
+              {panel === 'Edit reps' && <div className="flex items-center justify-center gap-16 text-6xl font-bold">
+                <button className="elevated-pill size-28 rounded-3xl" aria-label="Subtract rep" disabled={!draftReps} onClick={() => setDraftReps(n => n - 1)}>−</button>
+                <output>{draftReps}</output>
+                <button className="elevated-pill size-28 rounded-3xl" aria-label="Add rep" disabled={draftReps >= MAX_LOGGED_REPS} onClick={() => setDraftReps(n => n + 1)}>+</button>
+              </div>}
+              {panel === 'Quick controls' && <div className="workout-tools flex flex-col gap-4">
+                <label className="p-6 text-3xl font-bold elevated-pill rounded-3xl">
+                  Speaker volume <span className="float-right opacity-75">{musicState.volumePct ?? 75}%</span>
+                  <input className="block w-full my-8 h-4 accent-[var(--accent-primary)]" type="range" min="0" max="100" value={musicState.volumePct ?? 75}
                     onChange={e => void setMusicVolume(Number(e.target.value))} />
                 </label>
-          <WorkInControl
-            users={users}
-            activeUser={activeUser}
-            sessionState={sessionState}
-            weightEnabled={telemetry.weight_enabled}
-            accentTextColor={accentTextColor}
-            onChange={togglePartnerMode}
-          />
-          {/* Prominent Hands-Free AirPods / Voice Control Toggle Button */}
-          <button
-            type="button"
-            onClick={toggleVoiceListening}
-            aria-pressed={isListening}
-            title="Hands-Free AirPods Voice Control & Live Audio Coach"
-            className={`px-4 py-3 rounded-2xl flex items-center gap-2 text-sm font-extrabold transition ${
-              isListening
-                ? 'bg-red-500 text-white shadow-lg ring-2 ring-red-400/60 animate-pulse'
-                : 'elevated-pill hover:opacity-90'
-            }`}
-          >
-            {isListening ? (
-              <Mic size={18} />
-            ) : (
-              <Mic size={18} style={{ color: 'var(--accent-ink)' }} />
-            )}
-            <span>{isListening ? 'Voice Active' : 'AirPods Voice'}</span>
-            {isListening && (
-              <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-            )}
-          </button>
-
-          {/* Spotify & On-Device Music Trigger */}
-          <button
-            type="button"
-            onClick={() => {
-              void refreshMusicNow();
-              musicDialogRef.current?.showModal();
-            }}
-            aria-label="Open Music & Speakers"
-            title="Spotify Playlists & Tonal Speakers"
-            className="elevated-pill px-4 py-3 rounded-2xl flex items-center gap-2 text-sm font-bold hover:opacity-90 transition"
-          >
-            <Music size={18} style={{ color: 'var(--accent-ink)' }} />
-            <span className="max-w-[120px] truncate">
-              {musicState.isPlaying && musicState.trackName
-                ? musicState.trackName
-                : 'Music'}
-            </span>
-            {musicState.isPlaying && (
-              <span
-                className="w-2 h-2 rounded-full animate-pulse shrink-0"
-                style={{ backgroundColor: 'var(--accent-primary)' }}
-              />
-            )}
-          </button>
-
-          {/* Companion QR Remote Modal */}
-          <button
-            type="button"
-            onClick={() => qrDialogRef.current?.showModal()}
-            title="Open Companion QR Code Remote"
-            className="elevated-pill px-4 py-3 rounded-2xl flex items-center gap-2 text-sm font-bold hover:opacity-90 transition"
-          >
-            <QrCode size={18} style={{ color: 'var(--accent-ink)' }} />
-            <span>Phone</span>
-          </button>
-
-
-                <button className="elevated-pill px-6 text-left" onClick={() => {setPanel(null);setShowQuickSettings(true);}}>Settings  ›</button>
+                <button onClick={() => { void refreshMusicNow(); musicDialogRef.current?.showModal(); }} aria-label="Open Music & Speakers">
+                  <Play/><span>Media<small>{musicState.isPlaying && musicState.trackName || 'Playback & source'}</small></span>
+                </button>
+                <button onClick={toggleVoiceListening} aria-pressed={isListening}>
+                  <Mic/><span>Voice<small>{isListening ? 'Listening · Tap to stop' : 'Microphone'}</small></span>
+                </button>
+                <button onClick={() => qrDialogRef.current?.showModal()}>
+                  <QrCode/><span>Phone<small>Connect companion</small></span>
+                </button>
+                <WorkInControl users={users} activeUser={activeUser} sessionState={sessionState}
+                  weightEnabled={telemetry.weight_enabled} accentTextColor={accentTextColor} onChange={togglePartnerMode} />
+                <button onClick={() => {setPanel(null);setShowQuickSettings(true);}}>
+                  <Settings/><span>Settings<small>Device & preferences</small></span>
+                </button>
             {sessionState.activeSessionId && (
               <button
                 type="button"
@@ -2078,7 +2061,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               {panel === 'Adjust resistance' && (
                 <div className="text-center text-2xl font-bold">
                   <p className="opacity-70">TARGET {unitLabel(activeUnit, activeBar)}{!activeBar && ' PER SIDE'}</p>
-                  <button aria-label="Enter exact weight" className="font-mono text-[126px] leading-none my-10" onClick={() => {
+                  <button aria-label="Enter exact weight" className="tabular-nums text-[126px] leading-none my-10" onClick={() => {
                     setPanel(null);
                     const currentShown =
                       activeUnit === 'KG'
@@ -2092,13 +2075,13 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                   }}>{shownWeight(draftWeight, activeUnit, activeBar)}</button>
                   <div className="grid grid-cols-2 gap-4">
                     {[-stepLarge, stepLarge, -stepSmall, stepSmall].map(delta => (
-                      <button key={delta} className="elevated-pill rounded-2xl h-24 text-3xl"
+                      <button key={delta} className="elevated-pill rounded-2xl h-20 text-3xl border border-white/20"
                         onClick={() => setDraftWeight(value => stepPerArm(value, delta, activeUnit, activeBar))}>
                         {delta > 0 ? '+' : ''}{delta}
                       </button>
                     ))}
                   </div>
-                  <p className="my-6 opacity-70">Weight off · {activeBar
+                  <p className="mt-6 mb-12 opacity-70">Weight off · {activeBar
                     ? barRangeLabel(activeUnit, { minLb: MIN_WEIGHT_LB, maxLb: motorTopLb(machineMaxLb) })
                     : `${formatDisplayWeight(MIN_WEIGHT_LB, activeUnit)}–${formatDisplayWeight(motorTopLb(machineMaxLb), activeUnit)} ${activeUnit} per side`}</p>
                 </div>
@@ -2285,22 +2268,22 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               )}
               {panel === 'Resistance & assist' && (
                 <div className="flex flex-col gap-4">
-                  <h3 className="text-xl font-bold opacity-70">RESISTANCE MODE · CHOOSE ONE</h3>
+                  <h3 className="text-2xl font-bold opacity-70">RESISTANCE MODE · CHOOSE ONE</h3>
                   {MODE_PILLS.map((id, index) => {
                     const active = isPillLit(draftMode.mode, id);
                     const assist = isAssistMode(id);
                     return <React.Fragment key={id}>
-                      {id === 'spotter' && <h3 className="mt-4 text-xl font-bold opacity-70">ASSIST MODES {assistAdds ? '' : '· Replaces mode'}</h3>}
-                      <button aria-pressed={active} className="flex items-center gap-6 rounded-2xl p-5 text-left border"
-                        style={{borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)', background: active ? 'var(--accent-muted)' : 'var(--bg-elevated)'}}
+                      {id === 'spotter' && <h3 className="mt-4 text-2xl font-bold opacity-70">ASSIST MODES {assistAdds ? '' : '· Replaces mode'}</h3>}
+                      <button aria-pressed={active} className="flex items-center gap-6 rounded-2xl h-[105px] px-5 text-left border-2"
+                        style={{borderColor: assist ? 'transparent' : active ? 'var(--accent-primary)' : 'var(--border-subtle)', background: assist ? 'transparent' : active ? 'var(--accent-muted)' : 'var(--bg-elevated)'}}
                         onClick={() => setDraftMode(prev => pillModePick(prev.mode, prev.modifierPct,
                           assist && active && !assistAdds ? 'standard' : id, assistAdds))}>
-                        {!assist && <span className="text-4xl text-[var(--accent-ink)]">{active ? '◉' : '○'}</span>}
-                        <span className="flex-1 text-3xl font-bold">{modeLabel(id)}
-                          <span className="block text-xl mt-1 opacity-70">{['Constant resistance','Heavier on lowering','Progressive resistance','Adaptive resistance','Help when needed','Reduce load as you fatigue'][index]}</span>
+                        {!assist && <span className={active ? 'text-5xl text-[var(--accent-ink)]' : 'text-5xl text-[var(--text-muted)]'}>{active ? '◉' : '○'}</span>}
+                        <span className="flex-1 text-[32px] leading-tight font-bold">{modeLabel(id)}
+                          <span className="block text-2xl font-normal mt-1 opacity-70">{['Constant resistance','Heavier on lowering','Progressive resistance','Adaptive resistance','Help when needed','Reduce load as you fatigue'][index]}</span>
                         </span>
-                        {assist && <span className="rounded-full w-24 p-1" style={{background: active ? 'var(--accent-primary)' : '#394758'}}>
-                          <span className={`block rounded-full size-10 bg-white ${active ? 'ml-auto' : ''}`} />
+                        {assist && <span className="rounded-full w-28 p-1.5" style={{background: active ? 'var(--accent-primary)' : '#394758'}}>
+                          <span className={`block rounded-full size-11 bg-white ${active ? 'ml-auto' : ''}`} />
                         </span>}
                       </button>
                     </React.Fragment>;
@@ -2310,33 +2293,39 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               <button className="w-full rounded-2xl h-24 mt-8 font-bold text-3xl" style={{background:'var(--accent-primary)', color:accentTextColor}}
                 onClick={() => {
                   if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
+                  if (panel === 'Edit reps') editReps.current?.(draftReps);
                   if (panel === 'Adjust resistance' && draftWeight !== telemetry.target_weight_lb) setWeight(draftWeight);
                   if (panel === 'Resistance & assist' && draftMode.mode !== telemetry.profile_mode)
                     setWeight(telemetry.target_weight_lb, draftMode.mode, draftMode.modifierPct);
                   setPanel(null);
                 }}>
-                {panel === 'Adjust resistance' ? 'Set resistance' : panel === 'Resistance & assist' ? 'Apply ' + modeLabel(draftMode.mode) : 'Done'}
+                {panel === 'Edit reps' ? 'Confirm' : panel === 'Adjust resistance' ? 'Set resistance' : panel === 'Resistance & assist' ? 'Apply ' + modeLabel(draftMode.mode) : 'Done'}
               </button>
               </div>
             </div>
           )}
-        <div className="flex items-center justify-center gap-4 h-20 shrink-0 text-2xl font-bold">
-          <span className="text-xl opacity-70">MODE</span>
-          <button className="min-w-52 px-6 h-16 border rounded-full text-[var(--accent-ink)]" onClick={() => togglePanel('Resistance & assist')}>
-            {liveModeLabel(weightPart(telemetry.profile_mode))} {telemetry.modifier_pct > 0 && `· ${telemetry.modifier_pct}%`}
-          </button>
-          <button className="px-5 h-16" onClick={() => togglePanel('Resistance & assist')}>
-            {assistPart(telemetry.profile_mode) ? modeLabel(assistPart(telemetry.profile_mode)!) + ' ●' : 'Spotter ○'}
-          </button>
-          <button className="elevated-pill rounded-full h-16 px-6" onClick={() => togglePanel('Exercise setup')}>
-            {activeExercise ? `${armsAligned ? '' : 'Check · '}${activeAccessory ?? activeExercise.accessory} · ${formatArmTarget(activeExercise)}` : 'Setup'} ›
+        <div className="flex items-center justify-between mx-10 h-20 shrink-0 text-[27px] font-bold">
+          <span className="text-2xl font-mono text-[var(--text-muted)]">MODE</span>
+          <div className="flex rounded-full border border-white/15 bg-black/10">
+            <button className="min-w-52 px-4 h-16 border-2 border-[var(--accent-ink)] bg-[var(--accent-muted)] rounded-full" onClick={() => togglePanel('Resistance & assist')}>
+              {liveModeLabel(weightPart(telemetry.profile_mode))} {telemetry.modifier_pct > 0 && `· ${telemetry.modifier_pct}%`}
+            </button>
+            <button className="px-9 h-16" onClick={() => togglePanel('Resistance & assist')}>
+              {assistPart(telemetry.profile_mode) ? modeLabel(assistPart(telemetry.profile_mode)!) + ' ●' : <span className="opacity-75">Spotter</span>}
+            </button>
+          </div>
+          <span className="w-0.5 h-16 bg-current opacity-30" />
+          <button className="elevated-pill rounded-full h-[68px] px-6 flex items-center justify-center gap-4 min-w-[370px] max-w-[44%] border border-white/25" onClick={() => togglePanel('Exercise setup')}>
+            <Dumbbell className="text-[var(--accent-ink)] shrink-0" size={32}/>
+            <span className="truncate">{activeExercise ? `${armsAligned ? '' : 'Check · '}${(activeAccessory ?? activeExercise.accessory).toLowerCase().replaceAll('_', ' ').replace(/^./, c => c.toUpperCase())} · ${formatArmTarget(activeExercise)}` : 'Setup'}</span>
+            <ChevronRight size={30} className="text-[var(--accent-ink)] shrink-0"/>
           </button>
         </div>
         {/* Central 520px Weight Dial flanked closely by Left/Right Cable ROM Bars */}
-        <section className="relative flex flex-col items-center justify-center shrink-0 gap-3">
+        <section className="relative flex flex-col items-center justify-center shrink-0 h-[500px]">
 
           {/* Flanking ROM Bars + 520px Dial Row */}
-          <div className="flex items-center justify-center gap-16">
+          <div className="flex items-center justify-center gap-[60px]">
             {/* Left Cable ROM & Velocity Bar */}
             <KioskCableBar
               side="left"
@@ -2362,8 +2351,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                   cx="310"
                   cy="310"
                   r={radius}
-                  stroke="var(--bg-elevated)"
-                  strokeWidth="36"
+                  stroke="var(--text-muted)" opacity=".24"
+                  strokeWidth="26"
                   fill="transparent"
                 />
                 {/* Concentric Compass / Load-Cell Tick Ring */}
@@ -2372,12 +2361,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                   cx="310"
                   cy="310"
                   r={radius}
-                  stroke={telemetry.weight_enabled ? 'var(--accent-primary)' : 'var(--text-muted)'}
-                  strokeOpacity={telemetry.weight_enabled ? 1 : 0.35}
-                  strokeWidth="36"
+                  stroke="var(--accent-primary)"
+                  strokeWidth="21"
                   strokeDasharray={circumference}
                   strokeDashoffset={strokeDashoffset}
-                  strokeLinecap="round"
+                  strokeLinecap="butt"
                   fill="transparent"
                   className="transition-all duration-100"
                 />
@@ -2410,7 +2398,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                       <circle cx="80" cy="10" r="7" />
                     </g>
                   </svg>
-                  <span className="font-mono text-xl text-[var(--accent-ink)] font-bold mt-7">
+                  <span className="font-mono text-2xl text-[var(--accent-ink)] font-bold mt-12">
                     {symmetryMetrics.status.toUpperCase()} · Δ {symmetryMetrics.positionDelta.toFixed(1)}
                   </span>
                 </>}
@@ -2429,17 +2417,17 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                       togglePanel('Adjust resistance');
                     }
                   }}
-                  className="font-mono tabular-nums text-[7.5rem] leading-none font-black tracking-tighter hover:opacity-80 cursor-pointer select-none"
+                  className="tabular-nums text-[112px] leading-none font-bold tracking-tight hover:opacity-80 cursor-pointer select-none"
                 >
                   {activeUnit === 'KG'
                     ? displayWeight.toFixed(1).replace(/\.0$/, '')
                     : Math.round(displayWeight)}
                 </span>
-                <span className="text-xl uppercase tracking-[0.22em] font-extrabold opacity-80 mt-2">
+                <span className="text-2xl font-mono uppercase font-bold opacity-75 mt-1">
                   {dialUnitLabel(telemetry.weight_enabled, activeUnit, activeBar)}
                 </span>
                 <div
-                  className={`mt-5 px-10 py-4 rounded-full font-black text-lg tracking-widest uppercase border-2 shadow-lg transition ${
+                  className={`mt-4 px-10 py-3 rounded-full font-bold text-[26px] uppercase border-2 shadow-lg transition ${
                     telemetry.weight_enabled ? 'animate-pulse' : 'elevated-pill'
                   }`}
                   style={
@@ -2449,7 +2437,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                           borderColor: 'var(--accent-primary)',
                           color: accentTextColor,
                         }
-                      : { borderColor: 'var(--border-top-highlight)' }
+                      : { borderColor: 'var(--text-muted)' }
                   }
                 >
                   {telemetry.weight_enabled ? 'WEIGHT ON' : 'WEIGHT OFF'}
@@ -2470,24 +2458,23 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
         </section>
 
-        {currentStep && <div className="flex justify-center items-center gap-6 text-2xl font-mono font-bold">
+        {currentStep && <div className="flex justify-center items-center gap-6 text-[28px] h-12 shrink-0 font-mono font-bold">
           <button aria-label="Previous step" className="size-16" onClick={() => stepRoutine(-1)} disabled={swonal.busy !== null}><ChevronLeft size={32}/></button>
           SET {currentStep.setNumber} OF {currentStep.totalSetsInItem}
           <button aria-label="Next step" className="size-16" onClick={() => stepRoutine(1)} disabled={swonal.busy !== null}><ChevronRight size={32}/></button>
         </div>}
         {/* 3. Set: completed reps and logging */}
-        <section className="h-[112px] shrink-0 flex items-center gap-5">
-          <div className="surface-card rounded-3xl px-6 h-full min-w-[330px] flex items-center gap-5">
+        <section className="mx-6 h-[116px] shrink-0 flex items-center gap-5">
+          <div className="workout-tile rounded-3xl px-6 h-full min-w-[334px] flex items-center gap-5">
             {!isTimedOnly(currentStep) && (
-              <>
-                <p className="text-sm uppercase tracking-widest font-bold opacity-65">REPS</p>
-                <p className="font-mono tabular-nums text-7xl leading-none font-black">
-                  {setRepCount}
-                  {currentStep ? (
-                    <span className="text-3xl opacity-55"> / {currentStep.targetReps}</span>
-                  ) : null}
-                </p>
-              </>
+              <button className="flex flex-1 items-center justify-between gap-5 text-left" aria-label="Edit reps"
+                disabled={telemetry.weight_enabled || !!swonal.busy} onClick={() => togglePanel('Edit reps')}>
+                <div>
+                  <p className="text-[22px] leading-6 font-bold opacity-70">REPS</p>
+                  <p className="tabular-nums text-[54px] leading-none font-bold">{setRepCount}{currentStep && ` / ${currentStep.targetReps}`}</p>
+                </div>
+                <Pencil className="text-[var(--accent-ink)]" size={34} />
+              </button>
             )}
             {!!currentStep?.targetSeconds && (
               <ProgramInterval interval={swonal.interval} resting={restSecondsRemaining > 0} />
@@ -2499,11 +2486,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               onClick={() => void completeSet()}
               disabled={!activeExercise || swonal.busy !== null}
               title={activeExercise ? undefined : 'No exercise to log this set against'}
-              className="h-full flex-1 px-8 py-4 rounded-2xl font-black text-3xl transition hover:scale-[1.02] disabled:opacity-40 disabled:hover:scale-100"
+              className="h-full flex-1 px-6 py-4 rounded-3xl font-bold text-[34px] transition hover:scale-[1.02] disabled:opacity-40 disabled:hover:scale-100"
               style={{
                 backgroundColor: 'var(--accent-primary)',
                 color: accentTextColor,
-                boxShadow: '0 0 24px var(--accent-glow)',
+
               }}
             >
               Complete &amp; Log Set
@@ -2512,30 +2499,33 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </div>
         </section>
 
-            {/* Up Next Scheduled Movement Preview: one line, so it leaves the room to the exercise above */}
-            <div className="elevated-pill rounded-2xl px-6 h-20 shrink-0 flex items-center justify-between gap-3 min-w-0">
-              <span className="text-xl uppercase tracking-widest font-extrabold opacity-65 shrink-0">
-                {activeTemplateName ? upNextLabel(nextExercise && nextStep ? sidesOf(nextExercise) : null) : 'Session history'}
-              </span>
-              {nextExercise && nextStep ? (
-                <>
-                  <span className="font-black text-base truncate">{nextExercise.name}</span>
-                  <span className="text-xs font-mono font-bold opacity-80 ml-auto truncate">
-                    {resolveAccessory(nextExercise.accessory, nextStep.accessory)} • {formatArmTarget(nextExercise)} •{' '}
-                    {nextStep.targetSeconds ? nextStep.targetSeconds + ' sec' : nextStep.targetReps + ' reps'}
-                  </span>
-                </>
-              ) : (
-                <span className="font-bold text-sm opacity-75 truncate">
-                  {activeTemplateName ? 'Final Step in Routine' : <a href="/history" className="text-[var(--accent-ink)] text-2xl">View log ›</a>}
-                </span>
-              )}
-            </div>
+        <div className="workout-tile rounded-3xl mx-6 px-6 h-[86px] shrink-0 flex items-center gap-6 mt-3">
+          <div className={activeTemplateName ? 'flex items-center gap-6 min-w-0' : ''}>
+            <span className="block text-[22px] leading-6 uppercase font-bold opacity-70 shrink-0">
+              {activeTemplateName ? upNextLabel(nextExercise && nextStep ? sidesOf(nextExercise) : null) : 'Session history'}
+            </span>
+            <strong className="block text-[29px] leading-8 truncate">
+              {activeTemplateName ? nextExercise && nextStep ? `${nextExercise.name} · Set ${nextStep.setNumber}` : 'Final Step in Routine'
+                : logCount == null ? 'Current session' : `${logCount} logged set${logCount === 1 ? '' : 's'}`}
+            </strong>
+          </div>
+          {nextExercise && nextStep ? (
+            <button className="ml-auto elevated-pill px-8 h-16 rounded-3xl border border-white/25 text-[var(--accent-ink)] text-[27px] font-bold" onClick={() => togglePanel('Preview')}>Preview ›</button>
+          ) : !activeTemplateName && <a href="/history" className="ml-auto text-[var(--accent-ink)] text-[27px] font-bold">View log ›</a>}
+        </div>
 
-        <button type="button" className="elevated-pill flex items-center justify-between px-6 min-h-20 rounded-2xl font-bold text-2xl text-[var(--accent-ink)]"
-          onClick={() => togglePanel('Quick controls')}><span className="text-[var(--text-primary)]">● {daemonConnected && wsConnected ? 'Device ready' : 'Trainer disconnected'}</span>Quick controls  ⌃</button>
+        <footer className="workout-tile mx-4 flex items-center justify-between px-6 h-[76px] shrink-0 rounded-3xl font-bold text-[27px] mt-auto text-[var(--accent-ink)]">
+          <span className="text-[var(--text-muted)] text-[23px]"><span className={daemonConnected && wsConnected ? 'text-emerald-400' : 'text-amber-400'}>●</span> {daemonConnected && wsConnected ? 'Device ready' : 'Trainer disconnected'}</span>
+          {currentStep && <div className="flex items-center gap-6 text-[24px] text-[var(--text-primary)]">
+            <button className="flex items-center gap-3 h-16" onClick={() => {void refreshMusicNow(); musicDialogRef.current?.showModal();}}>
+              <Volume2 size={28} className="text-[var(--accent-ink)]" />{musicState.volumePct ?? 75}% · Media
+            </button>
+            <button className="h-16" onClick={toggleVoiceListening} aria-pressed={isListening}>{isListening ? 'Listening' : 'Voice'}</button>
+          </div>}
+          <button type="button" className="h-full" onClick={() => togglePanel('Quick controls')}>Quick controls  ⌃</button>
+        </footer>
         {/* 6. Voice: what was heard, then the coach (shown only when an AI provider is configured in Settings) */}
-        <div className="mt-auto min-h-0 overflow-y-auto space-y-3">
+        <div className="absolute z-10 top-[320px] mx-12 inset-x-0 max-h-[320px] overflow-y-auto space-y-3 empty:hidden">
         {(isListening || voiceToast) && (
           <div
             className="surface-card rounded-2xl px-6 py-3.5 flex items-center justify-between gap-4 border"

@@ -3379,6 +3379,18 @@ export function useSwonalState() {
     logCompletedSet,
     completeSet,
     setRepCount,
+    beginRepEdit() {
+      const tracker = setRepTrackerRef.current;
+      const current = setLogGuard(tracker, workoutStartSeqRef);
+      const session = sharedSessionIdRef.current;
+      const original = tracker.setReps;
+      return (reps: number) => {
+        if (!current() || session !== sharedSessionIdRef.current || setKey !== setKeyRef.current ||
+            original !== tracker.setReps || telemetryRef.current.weight_enabled || completeSetInFlightRef.current) return;
+        tracker.correct(reps);
+        publishSetReps(tracker.setReps);
+      };
+    },
     setGeneration,
     resetReps,
     repConfirm,
