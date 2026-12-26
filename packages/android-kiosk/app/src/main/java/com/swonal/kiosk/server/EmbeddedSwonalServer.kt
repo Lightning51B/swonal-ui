@@ -886,6 +886,7 @@ class EmbeddedSwonalServer(
                             put("arm_positions", SwonalJson.encodeToJsonElement(com.swonal.kiosk.model.ArmPositions.serializer(), frame.armPositions))
                             put("link_lost", frame.linkLost)
                             frame.motorState?.let { put("motor_state", it) }
+                            put("start_point_moved", frame.startPointMoved)
                             // Replayed on connect, not just sent by the daemon (see TelemetryFrame.snapshot).
                             put("snapshot", true)
                         }
@@ -1072,7 +1073,11 @@ class EmbeddedSwonalServer(
                 // OFF it isn't used, and with it ON it picks the remembered weight and the first-time weight as there.
                 val targetReps = (obj["targetReps"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
                     ?: return invalid("Invalid targetReps")
-                autoStep = SwonalRepository.RemoteAutoStep(exerciseId, targetReps)
+                val pct = obj["programLoadPct"]?.let { value ->
+                    (value as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.takeIf { it in 1.0..100.0 }
+                        ?: return invalid("Invalid programLoadPct")
+                }
+                autoStep = SwonalRepository.RemoteAutoStep(exerciseId, targetReps, pct)
             }
             if (accessory == null && weightLb == null) return invalid("A step load needs an accessory or a weight_lb")
             // Given but not a lifter id: refused, never taken as the lifter active now.
@@ -1080,13 +1085,25 @@ class EmbeddedSwonalServer(
                 (raw as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }
                     ?: return invalid("Invalid userId")
             }
+            // Older clients send no session id. An explicit binding may never degrade to an unbound load.
+            val sessionId = obj["sessionId"]?.let { raw ->
+                (raw as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+                    ?: return invalid("Invalid sessionId")
+            }
+            // An attachment restoration after Finish must never apply over a new session.
+            val requireNoSession = obj["requireNoSession"]?.let { raw ->
+                if (raw != JsonPrimitive(true) || sessionId != null || hasWeight || accessory == null || userId == null) {
+                    return invalid("Invalid Free Lift restoration")
+                }
+                true
+            } ?: false
             if (autoStep != null && weightLb != null) {
                 // An AUTO weight is a lifter's own: without the lifter it can't be worked out, and the step's own
                 // weight would be a placeholder, so nothing is sent.
                 if (userId == null) return invalid("An AUTO step load needs its userId")
-                return repo.applyRemoteAutoStepLoad(id, accessory, autoStep, weightLb, profile, mod, userId, ::reply)
+                return repo.applyRemoteAutoStepLoad(id, accessory, autoStep, weightLb, profile, mod, userId, sessionId, ::reply)
             }
-            repo.applyRemoteStepLoad(id, accessory, weightLb, profile, mod, userId, ::reply)
+            repo.applyRemoteStepLoad(id, accessory, weightLb, profile, mod, userId, sessionId, requireNoSession, reply = ::reply)
         }
 
         /** Queues [status] for this client alone (see [replies]); safe under the repository's locks. */

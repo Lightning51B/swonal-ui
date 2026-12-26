@@ -51,12 +51,17 @@ import com.swonal.kiosk.audio.VolumeKeyAdoption
 import com.swonal.kiosk.databinding.ActivityKioskBinding
 import com.swonal.kiosk.model.AccessoryCatalog
 import com.swonal.kiosk.model.ArmAlignmentHelper
+import com.swonal.kiosk.model.BarTotalNotice
+import com.swonal.kiosk.model.BarWeight
+import com.swonal.kiosk.db.history.BarHistoryQueries
 import com.swonal.kiosk.model.ArmPositionSets
+import com.swonal.kiosk.model.AssistedRepTracker
 import com.swonal.kiosk.model.AutoCompleteSetTimer
 import com.swonal.kiosk.model.ArmAlignmentStatus
 import com.swonal.kiosk.model.ArmPositions
 import com.swonal.kiosk.model.ArmSetupDiagram
 import com.swonal.kiosk.model.ArmSetupDiagramState
+import com.swonal.kiosk.model.OffTonal
 import com.swonal.kiosk.model.CoachSuggestedAction
 import com.swonal.kiosk.model.ColorMath
 import com.swonal.kiosk.model.ModeCombos
@@ -72,6 +77,7 @@ import com.swonal.kiosk.model.WorkoutLayoutGate
 import com.swonal.kiosk.model.PrHit
 import com.swonal.kiosk.model.RepAdjustPolicy
 import com.swonal.kiosk.model.SidesLabel
+import com.swonal.kiosk.model.StartPointNotice
 import com.swonal.kiosk.model.SwonalJson
 import com.swonal.kiosk.model.WorkoutSession
 import kotlinx.serialization.encodeToString
@@ -122,10 +128,15 @@ private const val NO_ARM_TARGET_KEY = "no-exercise"
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityKioskBinding
+    private val programStrip by lazy { ProgramStrip(binding.programStrip, app.repository, { currentPalette },
+        open = ::showProgram) }
     private lateinit var floatingTrainerCamera: FloatingTrainerCamera
     private lateinit var app: SwonalApp
 
     private var currentPalette: SwonalPalette = SwonalThemeTokens.resolve("dark", "#00F0FF")
+
+    /** The one-time Smart Bar note over the exercise heading ([BarTotalNotice]); made in [observeStateFlows]. */
+    private var barTotalNoticeCard: BarTotalNoticeCard? = null
     private var prCelebration: PrCelebrationOverlay? = null
     /** Hides [prCelebration] and stops its sound when the lifter starts lifting. */
     private val celebrationGuard = CelebrationGuard()
@@ -150,6 +161,8 @@ class MainActivity : AppCompatActivity() {
     private var seekingDeviceVolume: Boolean = false
     /** The speaker icon's last drawn state (null = not drawn yet), so a render only swaps the image on change. */
     private var deviceVolumeIconSilent: Boolean? = null
+    /** Whether the DEVICE row last drew Silent Mode's lock (null = not drawn yet). */
+    private var deviceVolumeHeldShown: Boolean? = null
     /** The speaker icon's current 48dp touch area in [deviceMuteTouchHost] coordinates, so a layout pass only rebuilds it on change. */
     private var deviceMuteTouchBounds: HitBounds? = null
     /** The view holding the speaker icon's widened touch area: musicDock, or the speaker-button popup while the row is in it. */
@@ -242,6 +255,7 @@ class MainActivity : AppCompatActivity() {
         // A summary closed: the next waiting one (if any) may show now.
         supportFragmentManager.registerFragmentLifecycleCallbacks(object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
             override fun onFragmentDestroyed(fm: androidx.fragment.app.FragmentManager, f: androidx.fragment.app.Fragment) {
+                if (f is WorkoutLibraryDialog && !isFinishing && !isDestroyed) programStrip.invalidate()
                 if (f.tag == SUMMARY_TAG && !isFinishing && !isDestroyed && !isChangingConfigurations) {
                     window.decorView.post { if (!isFinishing && !isDestroyed) maybeShowPendingWorkoutSummary() }
                 }
@@ -275,6 +289,7 @@ class MainActivity : AppCompatActivity() {
                 binding.safetyCutoutBanner,
                 binding.motorUnreachableBanner,
                 binding.bootMotorNoticeBanner,
+                binding.startPointBanner,
                 binding.centerLoadStage
             )
         )
@@ -313,6 +328,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
+        binding.btnCalendar.typeface = SwonalFonts.interBold(this)
+        binding.btnCalendar.setOnClickListener { showProgram(null, null) }
         observeStateFlows()
         renderBootMotorNotice()
         // The boot hook records its result after its root commands finish, which can be long after
@@ -384,8 +401,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         applyImmersiveFullscreen()
         com.swonal.kiosk.util.ScreenBrightnessControl.applyToWindow(window, app.prefs.screenBrightnessPct)
-        // Put the lifter's DEVICE volume (and mute) back: something outside Swonal (stock Tonal, the
-        // system) may have changed it while the kiosk was away.
+        // Put the lifter's DEVICE volume (and mute, or Silent Mode's 0) back: something outside Swonal
+        // (stock Tonal, the system) may have changed it while the kiosk was away.
         app.deviceVolume.restore()
         renderBootMotorNotice()
         // If the user returned after cancelling or dismissing the fallback system installer,
@@ -459,6 +476,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val volumeKey = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (volumeKey && app.deviceVolume.state.value.silentHold) {
+            // Silent Mode: the key never reaches the system, so the stream doesn't rise even for a moment.
+            // Still counts as activity, as super.dispatchKeyEvent would have (screen-sleep idle timer).
+            onUserInteraction()
+            // A press that began before the hold mustn't keep its old level and later adopt the hold's 0.
+            volumeKeys.cancelPress()
+            SilentModeNotice.showForKey(this, event)
+            return true
+        }
         if (volumeKey) volumeKeys.beforeKey(pressStart = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
         val handled = super.dispatchKeyEvent(event)
         if (volumeKey) {
@@ -871,11 +897,14 @@ class MainActivity : AppCompatActivity() {
             binding.btnModeBurnout,
             binding.btnModeSmartFlex
         ).forEach { it.typeface = interExtraBold }
+        binding.tvModeHeader.typeface = interBold
+        binding.tvAssistHeader.typeface = interBold
 
         // JetBrains Mono + tabular-nums (`tnum`) across all live numeric readouts & steppers
         listOf(
             binding.tvCompletedReps,
             binding.tvTargetReps,
+            binding.tvLighterReps,
             binding.btnRepMinus,
             binding.btnRepPlus,
             binding.tvRestCountdown,
@@ -1025,7 +1054,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnStartQueued.setOnClickListener { repo.startQueuedWorkout() }
         binding.btnAckSafety.setOnClickListener {
             val frame = repo.telemetryFlow.value
-            val inFault = frame.motorState == "FAULT" || frame.linkLost
+            // Not a refused handle press's FAULT the daemon is still confirming (TelemetryFrame.faultShown).
+            val inFault = frame.faultShown || frame.linkLost
             if (inFault) {
                 repo.clearMotorFault()
             } else {
@@ -1097,6 +1127,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Rest Timer Controls
+        binding.tvTargetReps.setOnClickListener { repo.toggleInterval() }
+        binding.tvRestCountdown.setOnClickListener { repo.toggleRestPause() }
         binding.btnRestAdd15.setOnClickListener { repo.addRestSeconds(15) }
         binding.btnRestSkip.setOnClickListener { repo.skipRestTimer() }
 
@@ -1270,6 +1302,10 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnDeviceMute.setOnClickListener {
             if (repo.uiStateFlow.value.authRequired) return@setOnClickListener
+            if (app.deviceVolume.state.value.silentHold) {
+                SilentModeNotice.show(this)
+                return@setOnClickListener
+            }
             app.deviceVolume.toggleMute()
         }
         // The DEVICE volume bar goes through the controller, which saves the level and unmutes. A drag is
@@ -1380,22 +1416,45 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    /** Draws the DEVICE volume bar, percent and speaker icon from the controller's state. */
+    /**
+     * Draws the DEVICE volume bar, percent and speaker icon from the controller's state. While Silent Mode
+     * holds the Tonal silent, the label reads SILENT and the bar is locked (dimmed, not draggable).
+     */
     private fun renderDeviceVolume(state: DeviceVolumeState) {
+        if (state.silentHold && seekingDeviceVolume) {
+            // A locked bar never reports the finger lifting: end the drag here (the controller kept its level).
+            seekingDeviceVolume = false
+            binding.deviceVolumeSeek.isPressed = false
+        }
         if (!seekingDeviceVolume) {
             val pct = state.effectivePercent
             binding.deviceVolumeSeek.progress = pct
             binding.tvDeviceVolumePct.text = "$pct%"
         }
-        renderDeviceVolumeIcon(state.isSilent, currentPalette)
+        if (deviceVolumeHeldShown != state.silentHold) {
+            deviceVolumeHeldShown = state.silentHold
+            binding.tvDeviceVolLabel.text = if (state.silentHold) "SILENT" else "DEVICE"
+            binding.deviceVolumeSeek.isEnabled = !state.silentHold
+            binding.deviceVolumeSeek.alpha = if (state.silentHold) SilentModeNotice.LOCKED_CONTROL_ALPHA else 1f
+            // The icon's description changes with the hold too, so redraw it.
+            deviceVolumeIconSilent = null
+        }
+        renderDeviceVolumeIcon(state.isSilent, state.silentHold, currentPalette)
     }
 
-    /** Crossed-out, muted-colour speaker while the Tonal is silent; the accent speaker otherwise. */
-    private fun renderDeviceVolumeIcon(silent: Boolean, p: SwonalPalette) {
+    /**
+     * Crossed-out, muted-colour speaker while the Tonal is silent; the accent speaker otherwise. [held]:
+     * Silent Mode holds it silent (the tap then explains where to turn it off).
+     */
+    private fun renderDeviceVolumeIcon(silent: Boolean, held: Boolean, p: SwonalPalette) {
         if (deviceVolumeIconSilent != silent) {
             deviceVolumeIconSilent = silent
             binding.ivDeviceVolume.setImageResource(if (silent) R.drawable.ic_volume_x else R.drawable.ic_volume)
-            binding.btnDeviceMute.contentDescription = if (silent) "Unmute" else "Mute"
+            binding.btnDeviceMute.contentDescription = when {
+                held -> "Silent Mode is on"
+                silent -> "Unmute"
+                else -> "Mute"
+            }
         }
         binding.ivDeviceVolume.setColorFilter(if (silent) p.textMuted else p.accentInk)
     }
@@ -1528,6 +1587,7 @@ class MainActivity : AppCompatActivity() {
         val repo = app.repository
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { programStrip.observe() }
                 // 0. Main-thread watchdog heartbeat (stops automatically if UI thread freezes or stops)
                 launch {
                     while (isActive) {
@@ -1539,6 +1599,43 @@ class MainActivity : AppCompatActivity() {
                 // 0a. DEVICE volume bar and speaker icon (own flow: never rendered from telemetry frames)
                 launch {
                     app.deviceVolume.state.collect { renderDeviceVolume(it) }
+                }
+
+                // 0b. One-time Smart Bar note: once per lifter with bar sets from before, on a bar move. Read on IO;
+                // a newer lifter, move or lock state cancels an older read. Never modal (BarTotalNoticeCard).
+                launch {
+                    val notice = BarTotalNotice(
+                        isSeen = { app.prefs.isBarTotalNoticeSeen(it) },
+                        markSeen = { app.prefs.setBarTotalNoticeSeen(it) },
+                        loggedExerciseIds = { BarHistoryQueries.loggedExerciseIds(repo.localDb, it) }
+                    )
+                    val card = barTotalNoticeCard ?: BarTotalNoticeCard(
+                        binding.rootContainer, binding.exerciseHeaderCard, binding.mediaStageOverlay
+                    ).also { barTotalNoticeCard = it }
+                    repo.uiStateFlow
+                        .map { ui -> BarNoticeKey(ui.activeUser?.id, ui.activeExercise?.id, ui.activeBarMove, ui.authRequired, ui.activeUnit) }
+                        .distinctUntilChanged()
+                        .collectLatest { key ->
+                            // Another lifter, a move that isn't a bar move, or the lock: the note goes (not "seen").
+                            if ((card.lifter != null && card.lifter != key.userId) || !key.bar || key.locked) card.hide()
+                            if (!key.bar || key.locked || key.userId == null) return@collectLatest
+                            // Already up for this lifter: keep it, in the unit now set (a kg/lb switch).
+                            if (card.lifter == key.userId) {
+                                card.updateText(BarTotalNotice.text(key.unit))
+                                return@collectLatest
+                            }
+                            val ui = repo.uiStateFlow.value
+                            val who = try {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    notice.lifterToNotify(key.userId, ui.activeExercise, ui.exercises, key.locked)
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null // A failed read shows nothing; it never gets in the way of lifting.
+                            } ?: return@collectLatest
+                            card.show(who, BarTotalNotice.text(key.unit), currentPalette) { notice.dismiss(who) }
+                        }
                 }
 
                 // 0b. Native ExoPlayer Media Stage state
@@ -1600,15 +1697,18 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // 1b. COMPLETED REPS: the held set count (kept after weight off, when the V1 board zeroes
+                // 1b. −1 / +1 follow the held set count (kept after weight off, when the V1 board zeroes
                 // its counter). A StateFlow, so this only runs when the count changes.
+                launch { repo.setRepCountFlow.collect { renderRepAdjust() } }
+
+                // 1b*. COMPLETED REPS: the count's full reps, and beside them the reps an assist made lighter
+                // ("+3 Burnout"). The repository publishes the correction first, so the label never names
+                // one the count shown no longer has.
                 launch {
-                    repo.setRepCountFlow.collect { reps ->
-                        renderCompletedReps(reps)
-                        // With the count: the repository publishes both together, so the label
-                        // never names a correction the count shown no longer has.
+                    repo.lighterRepsFlow.collect { shown ->
                         binding.tvRepsLabel.text = RepAdjustPolicy.label(repo.setRepAdjustmentFlow.value)
-                        renderRepAdjust()
+                        renderCompletedReps(shown.fullReps)
+                        renderLighterReps(shown)
                     }
                 }
 
@@ -1625,6 +1725,9 @@ class MainActivity : AppCompatActivity() {
 
                 // 1b'''. A weight-off auto-log in flight for the set shown: −1 / +1 disabled until it ends.
                 launch { repo.setRepReleaseLogPendingFlow.collect { renderRepAdjust() } }
+
+                // 1b-off. A move done off the Tonal keeps −1 / +1 usable; with no motor no frame redraws them.
+                launch { repo.uiStateFlow.map { repo.offTonalShown(it) }.distinctUntilChanged().collect { renderRepAdjust() } }
 
                 // 1c. "Last time" line under the exercise: looked up off the main thread when the
                 // lifter, exercise, workout or logged-set count changes; a newer lookup drops an older one.
@@ -1692,7 +1795,8 @@ class MainActivity : AppCompatActivity() {
                             frame.modifierPct,
                             frame.targetWeightLb,
                             ui.activeUnit,
-                            ui.experimentalModesEnabled
+                            ui.experimentalModesEnabled,
+                            ui.activeBarMove
                         )
                         if (lastObservedAuthRequired && !ui.authRequired) {
                             if (!app.prefs.hasAcceptedSafetyDisclaimer) {
@@ -1736,7 +1840,7 @@ class MainActivity : AppCompatActivity() {
                                     repo.closeRepPrompt(effect.promptId)
                                 } else {
                                     showDialogOnce("rep_count") {
-                                        RepCountDialog.newInstance(effect.suggestedReps, effect.promptId)
+                                        RepCountDialog.newInstance(effect.suggestedReps, effect.promptId, effect.offTonal)
                                     }
                                 }
                             }
@@ -1831,20 +1935,33 @@ class MainActivity : AppCompatActivity() {
     /**
      * Shows or hides the "motor software not responding" banner, switches the dial's no-status look
      * ([LoadDialView.setMotorStatusUnknown]) and the hardware status pill's "NO TELEMETRY". The
-     * banner only adds itself above the load stage, which shrinks to fit: the WEIGHT OFF dial and
-     * rest timer stay uncovered and tappable.
+     * banner floats over the exercise and setup cards (warningStack): the WEIGHT OFF dial and rest
+     * timer keep their size and stay uncovered and tappable.
      */
     private fun renderMotorUnreachable(unreachable: Boolean) {
         binding.motorUnreachableBanner.visibility = if (unreachable) View.VISIBLE else View.GONE
         binding.loadDialView.setMotorStatusUnknown(unreachable)
         // The hardware status pill reads this state too (its key changes, so it redraws).
         renderHardwareStatusPill(app.repository.uiStateFlow.value)
+        renderStartPointNotice(app.repository.telemetryFlow.value)
+    }
+
+    /**
+     * Shows or hides the "start point moved" notice ([StartPointNotice]). Information only: no sound, nothing to tap,
+     * and like the warnings it floats over the exercise and setup cards (warningStack), so the WEIGHT OFF dial stays
+     * uncovered. Runs on every telemetry frame; does nothing unless it changed.
+     */
+    private fun renderStartPointNotice(frame: TelemetryFrame) {
+        val shown = StartPointNotice.isShown(frame, app.repository.motorUnreachableFlow.value)
+        val visibility = if (shown) View.VISIBLE else View.GONE
+        if (binding.startPointBanner.visibility != visibility) binding.startPointBanner.visibility = visibility
     }
 
     /** The hardware status pill and its pulsing dot; redraws only when what it shows changed. */
     private fun renderSafetyAndFaultBanner(ui: KioskUiState, frame: TelemetryFrame) {
         val safety = ui.safetyEvent
-        val inFault = frame.motorState == "FAULT"
+        // A refused handle press's provisional FAULT isn't shown: its own safety_event follows (TelemetryFrame.faultShown).
+        val inFault = frame.faultShown
         val linkLost = frame.linkLost
         when {
             linkLost -> {
@@ -1939,10 +2056,22 @@ class MainActivity : AppCompatActivity() {
         lastPartnerKey = ""
     }
 
-    private fun renderCompletedReps(reps: Int) {
-        if (reps != lastRepCount) {
-            lastRepCount = reps
-            binding.tvCompletedReps.text = reps.toString()
+    /** The set's full-weight reps; the lighter ones show beside them ([renderLighterReps]). */
+    private fun renderCompletedReps(full: Int) {
+        if (full != lastRepCount) {
+            lastRepCount = full
+            binding.tvCompletedReps.text = full.toString()
+        }
+    }
+
+    /** "+3 Burnout" beside COMPLETED REPS: a fixed-width slot, kept while the mode has an assist or weight is engaged, so the deck never moves. */
+    private fun renderLighterReps(shown: AssistedRepTracker.Shown) {
+        val label = binding.tvLighterReps
+        label.text = shown.text()
+        label.visibility = when {
+            shown.lighterReps > 0 -> View.VISIBLE
+            shown.slot || app.repository.isWeightCurrentlyEngaged() -> View.INVISIBLE
+            else -> View.GONE
         }
     }
 
@@ -1959,7 +2088,8 @@ class MainActivity : AppCompatActivity() {
             weightOn = weightOn,
             setReps = repo.setRepCountFlow.value,
             held = repo.setRepHeldFlow.value,
-            releaseLogPending = repo.setRepReleaseLogPendingFlow.value
+            releaseLogPending = repo.setRepReleaseLogPendingFlow.value,
+            offTonal = repo.offTonalShown(ui)
         )
         if (buttons == lastRepAdjustButtons) return
         lastRepAdjustButtons = buttons
@@ -1978,29 +2108,36 @@ class MainActivity : AppCompatActivity() {
         renderRepAdjust(frame.weightEnabled)
         val faultBannerMode = when {
             frame.linkLost -> 2
-            frame.motorState == "FAULT" -> 1
+            frame.faultShown -> 1
             else -> 0
         }
         if (faultBannerMode != lastMotorFaultBannerMode) {
             lastMotorFaultBannerMode = faultBannerMode
             renderSafetyAndFaultBanner(ui, frame)
         }
+        renderStartPointNotice(frame)
         val unit = ui.activeUnit
+        val bar = ui.activeBarMove
         binding.loadDialView.updateTelemetry(
             enabled = frame.weightEnabled,
             targetLb = frame.targetWeightLb,
             appliedLb = frame.appliedResistanceLb,
             unit = unit,
-            maxLb = ui.weightLimits.maxLb
+            // The arc's top: on a bar move the bar's per-cable top (100 lb, 200 shown), as its range label says.
+            maxLb = BarWeight.perArmLimits(ui.weightLimits, bar).maxLb,
+            barTotal = bar
         )
         binding.leftCableBar.updateCable(frame.leftCable, unit)
         binding.rightCableBar.updateCable(frame.rightCable, unit)
 
         val pr1Rm = ui.activeExercisePr?.oneRepMaxEst
         val centerInfo = when {
+            // Off the Tonal the dial itself says so ([LoadDialView.setOffTonalTarget]); a % of 1RM of the motor's
+            // lowest weight would mean nothing there, so the line under it is the dial's range.
+            OffTonal.isOffTonal(ui.activeExercise) -> ui.weightLimits.rangeLabel(unit)
             pr1Rm != null && pr1Rm > 0 -> "${((frame.targetWeightLb / pr1Rm) * 100.0).roundToInt()}% 1RM"
             frame.modifierPct > 0 -> ModeWording.dialBadge(frame.profileMode, frame.modifierPct)
-            else -> ui.weightLimits.rangeLabel(unit)
+            else -> if (bar) ui.weightLimits.barTotalDialLabel(unit) else ui.weightLimits.rangeLabel(unit)
         }
         if (centerInfo != lastWeightCenterInfo) {
             lastWeightCenterInfo = centerInfo
@@ -2010,7 +2147,12 @@ class MainActivity : AppCompatActivity() {
         // Kiosk-wide VBT & Symmetry switch, then the lifter's layout (both halves hidden = no strip)
         val showTelemetry = ui.telemetryDisplayMode == TelemetryDisplayMode.ALWAYS &&
             (layoutShowsSymmetry || layoutShowsVelocity)
-        val targetVis = if (showTelemetry) View.VISIBLE else View.GONE
+        // The rest timer takes the strip's place, except once the weight is on again (the timer still counts)
+        val showRest = ui.restSecondsRemaining > 0 && !(frame.weightEnabled && showTelemetry)
+        val restVis = if (showRest) View.VISIBLE else View.GONE
+        if (binding.restTimerOverlay.visibility != restVis) binding.restTimerOverlay.visibility = restVis
+        // INVISIBLE keeps the strip's height, so the dial below stays put
+        val targetVis = if (!showTelemetry) View.GONE else if (showRest) View.INVISIBLE else View.VISIBLE
         if (binding.telemetryStrip.visibility != targetVis) {
             binding.telemetryStrip.visibility = targetVis
             if (targetVis == View.VISIBLE) {
@@ -2025,7 +2167,8 @@ class MainActivity : AppCompatActivity() {
             frame.modifierPct,
             frame.targetWeightLb,
             unit,
-            ui.experimentalModesEnabled
+            ui.experimentalModesEnabled,
+            bar
         )
         renderAutoCompleteCountdown(ui)
         renderOverloadPillVisibility(ui, frame)
@@ -2211,12 +2354,12 @@ class MainActivity : AppCompatActivity() {
             showDialogOnce("auth_lock") { AuthLockDialog() }
         }
 
-        // 2. Theme & Accent Palette (honors "dark" | "light" | "system")
+        // 2. Theme, Accent & Theme Pack Palette (honors "dark" | "light" | "system")
         val sysNight = SwonalThemeTokens.isSystemNight(this)
-        val paletteKey = "${ui.activeThemeMode}|${ui.activeAccentHex}|$sysNight"
+        val paletteKey = "${ui.activeThemeMode}|${ui.activeAccentHex}|$sysNight|${ui.activeThemePackId}"
         if (paletteKey != lastPaletteKey) {
             lastPaletteKey = paletteKey
-            currentPalette = SwonalThemeTokens.resolve(ui.activeThemeMode, ui.activeAccentHex, sysNight)
+            currentPalette = ui.palette(sysNight)
             resetHotPathCaches()
             applyPaletteToAllViews(currentPalette)
         }
@@ -2302,10 +2445,10 @@ class MainActivity : AppCompatActivity() {
             ex?.notes ?: "Tap weight gauge or use handle click to engage"
         }
 
-        // 8. Docked Stepper & Form Demo Row (Fixed height = zero layout jump)
+        // 8. Prev / Next & Form Demo (fixed-size slot = zero layout jump)
         val inRoutine = ui.routineSteps.isNotEmpty()
-        binding.tvPrevLabel.text = if (inRoutine) "Prev Step" else "Prev Exercise"
-        binding.tvNextLabel.text = if (inRoutine) "Next Step" else "Next Exercise"
+        binding.btnPrevExercise.contentDescription = if (inRoutine) "Previous step" else "Previous exercise"
+        binding.btnNextExercise.contentDescription = if (inRoutine) "Next step" else "Next exercise"
 
         val mediaUrl = resolveMediaUrl(ui.serverUrl, ex?.mediaUrl)
         if (ui.showDemoPip && !mediaUrl.isNullOrBlank() && ex != null) {
@@ -2319,7 +2462,7 @@ class MainActivity : AppCompatActivity() {
             releaseFormDemoVideo()
             if (ui.activeTemplateName != null && ui.routineSteps.isNotEmpty()) {
                 binding.tvCenteredStepStatus.visibility = View.VISIBLE
-                binding.tvCenteredStepStatus.text = "${ui.activeTemplateName} • Step ${ui.currentStepIdx + 1} / ${ui.routineSteps.size}"
+                binding.tvCenteredStepStatus.text = "${ui.currentStep?.note ?: ui.currentStep?.sourceSet ?: ui.activeTemplateName} • Step ${ui.currentStepIdx + 1} / ${ui.routineSteps.size}"
             } else {
                 binding.tvCenteredStepStatus.visibility = View.GONE
             }
@@ -2340,22 +2483,22 @@ class MainActivity : AppCompatActivity() {
             binding.btnStepPlusLarge.text = "+5"
         }
 
-        // 10. Rest Timer Overlay & Atmospheric Edge Glow
+        // 10. Rest Timer countdown & Atmospheric Edge Glow (shown or hidden by renderTelemetryHotPath, below)
         val restSec = ui.restSecondsRemaining
         binding.backdropView.setRestTimerActive(restSec > 0)
         if (restSec > 0) {
-            binding.restTimerOverlay.visibility = View.VISIBLE
-            binding.tvRestCountdown.text = Units.formatCountdown(restSec)
-        } else {
-            binding.restTimerOverlay.visibility = View.GONE
+            binding.tvRestCountdown.text = (if(ui.restPaused) "▶ " else "Ⅱ ") + Units.formatCountdown(restSec)
         }
 
         // 11. PR 1RM, PR Celebration & Progressive Overload Badges
         val pr = ui.activeExercisePr
         if (pr != null && pr.oneRepMaxEst > 0) {
-            val est = Units.formatCompactWeight(pr.oneRepMaxEst, ui.activeUnit)
-            val maxW = Units.formatCompactWeight(pr.maxWeightLb, ui.activeUnit)
-            binding.tvPrBadge.text = "PR 1RM: $est ${ui.activeUnit} (Max $maxW ${ui.activeUnit})"
+            // Records are per arm; a bar move shows them as bar totals, like its dial.
+            val bar = ui.activeBarMove
+            val est = BarWeight.compact(pr.oneRepMaxEst, ui.activeUnit, bar)
+            val maxW = BarWeight.compact(pr.maxWeightLb, ui.activeUnit, bar)
+            val u = BarWeight.unitLabel(ui.activeUnit, bar)
+            binding.tvPrBadge.text = "PR 1RM: $est $u (Max $maxW $u)"
             binding.tvPrBadge.setTextColor(p.accentInk)
             binding.ivPrTrophy.setColorFilter(p.accentInk)
         } else {
@@ -2373,15 +2516,21 @@ class MainActivity : AppCompatActivity() {
 
         val overload = ui.overloadSuggestion
         if (overload != null && overload.ready) {
-            val bump = Units.formatCompactWeight(overload.recommendedBumpLb, ui.activeUnit)
-            binding.tvOverloadReady.text = "+$bump ${ui.activeUnit} Ready"
+            val bar = ui.activeBarMove
+            val bump = BarWeight.compact(overload.recommendedBumpLb, ui.activeUnit, bar)
+            binding.tvOverloadReady.text = "+$bump ${BarWeight.unitLabel(ui.activeUnit, bar)} Ready"
         }
         // Its visibility follows the dial: renderTelemetryHotPath (also re-run below)
 
         // 12. Set Control Deck
         if (step != null) {
             binding.tvTargetReps.visibility = View.VISIBLE
-            binding.tvTargetReps.text = "/ ${step.targetReps}"
+            binding.tvTargetReps.text = when {
+                step.targetSeconds == null -> "/ ${step.targetReps}"
+                ui.intervalSeconds==null -> "▶ ${step.targetLabel()}"
+                ui.intervalSeconds==0 -> "Time · Release"
+                else -> (if(ui.intervalPaused) "▶ " else "Ⅱ ") + Units.formatCountdown(ui.intervalSeconds)
+            }
         } else {
             binding.tvTargetReps.visibility = View.GONE
         }
@@ -2403,7 +2552,7 @@ class MainActivity : AppCompatActivity() {
                 if (upNextMode == CardMode.COMPACT) SidesLabel.compactUpNextTitle(nextEx.name, nextSides) else nextEx.name
             binding.tvUpNextMeta.visibility = if (upNextMode == CardMode.SHOWN) View.VISIBLE else View.GONE
             binding.tvUpNextMeta.text =
-                "${nextEx.accessory} • ${ArmPositionSets.targetCoords(nextEx)} • ${nextStep.targetReps} reps"
+                "${nextEx.accessory} • ${ArmPositionSets.targetCoords(nextEx)} • ${nextStep.targetLabel()}"
         } else {
             binding.tvUpNextLabel.text = SidesLabel.upNextLabel(null)
             binding.tvUpNextMeta.visibility = View.GONE
@@ -2436,7 +2585,18 @@ class MainActivity : AppCompatActivity() {
         // 13. Music Dock
         renderMusicDock(ui)
 
-        // 14. Re-sync telemetry & VBT-coupled highlights (cheap due to diff caches)
+        // 14. Off the Tonal: the dial shows the move's target and an OFF THE TONAL badge while the weight is off
+        // (diffed in the view). Its attachment comes from the card's own resolver, so a lifter's pick (HANDLES on a
+        // Bodyweight move) changes both the same way. Then re-sync telemetry & VBT-coupled highlights (cheap due to diff caches)
+        binding.loadDialView.setOffTonalTarget(
+            OffTonal.dialTarget(
+                ui.activeExercise,
+                ui.currentStep,
+                ui.activeExercise?.let { app.repository.shownAttachmentFor(it, ui) },
+                ui.activeUnit,
+                ui.activeAutoAdjustSetting
+            )
+        )
         renderTelemetryHotPath(telemetry, ui)
         renderVbtHotPath(app.repository.vbtFlow.value, ui)
     }
@@ -2458,6 +2618,7 @@ class MainActivity : AppCompatActivity() {
      * coach bar change) once live telemetry confirms the weight off ([com.swonal.kiosk.net.SwonalRepository.workoutScreenMayChange]).
      */
     private fun onWeightObserved(engagedNow: Boolean) {
+        if (!engagedNow && programStrip.pending) programStrip.applyDeferred()
         if (!engagedNow) floatingTrainerCamera.reconcile()
         if (engagedNow) {
             if (audioPopup?.isShowing == true) audioPopup?.dismiss()
@@ -2649,7 +2810,8 @@ class MainActivity : AppCompatActivity() {
         // No exercise (e.g. a routine step whose exercise is missing): the diagram drops the previous
         // movement's target and shows the live arms in neutral colours.
         // Judge the attachment against the routine item's / lifter's pick, not just the catalog default.
-        val ex = ui.activeExercise?.let { it.copy(accessory = ui.accessoryFor(it, ui.currentStep)) }
+        // A move done off the Tonal has no arm target: treated as none (no badge colour, no chime).
+        val ex = ui.activeExercise?.takeUnless { OffTonal.isOffTonal(it) }?.let { it.copy(accessory = ui.accessoryFor(it, ui.currentStep)) }
         val alignment = ex?.let { ArmAlignmentHelper.evaluate(frame, it) }
         val arms = frame.armPositions
 
@@ -2762,11 +2924,12 @@ class MainActivity : AppCompatActivity() {
         modifierPct: Int,
         targetWeightLb: Double,
         unit: String,
-        experimentalEnabled: Boolean
+        experimentalEnabled: Boolean,
+        barTotal: Boolean
     ) {
         val norm = activeMode.lowercase(Locale.US)
         val effPct = Units.effectiveModifierPct(norm, modifierPct)
-        val key = "$norm|$effPct|$targetWeightLb|$unit|$experimentalEnabled"
+        val key = "$norm|$effPct|$targetWeightLb|$unit|$experimentalEnabled|$barTotal"
         if (key == lastModeKey) return
         lastModeKey = key
 
@@ -2823,9 +2986,10 @@ class MainActivity : AppCompatActivity() {
         if (showModifierRow) {
             // The load the modifier % adds (or, for Eccentric Reduction, takes off the lowering phase).
             val modifierLb = Units.calculateDynamicAddedWeightLb(targetWeightLb, norm, effPct)
-            val modifierDisp = Units.formatCompactWeight(modifierLb, unit)
+            // On a bar move the added load is shown on the bar too: twice the per-arm amount, "LB TOTAL".
+            val modifierDisp = BarWeight.compact(modifierLb, unit, barTotal)
             binding.tvModifierModeLabel.text = ModeWording.modifierLabel(norm)
-            binding.tvModifierValue.text = ModeWording.modifierValue(norm, effPct, modifierDisp, unit)
+            binding.tvModifierValue.text = ModeWording.modifierValue(norm, effPct, modifierDisp, BarWeight.unitLabel(unit, barTotal))
         }
         binding.tvModeDescription.text = ModeWording.description(norm, effPct)
     }
@@ -2844,6 +3008,20 @@ class MainActivity : AppCompatActivity() {
                 container.addView(profilePill(user, user.id == ui.activeUser?.id) { app.repository.switchUser(user.id) })
             }
         }
+        binding.btnCalendar.visibility = if (ui.activeUser == null) View.GONE else View.VISIBLE
+        binding.btnCalendar.setTextColor(currentPalette.textPrimary)
+    }
+
+    private fun showProgram(planId: String?, date: Long?) {
+        val r = app.repository
+        if (r.isWeightCurrentlyEngaged() || r.uiStateFlow.value.authRequired) return
+        showDialogOnce("library") { WorkoutLibraryDialog().apply {
+            arguments = android.os.Bundle().apply {
+                putBoolean("calendar", true)
+                putString("planId", planId)
+                if (date != null) putLong("date", date)
+            }
+        } }
     }
 
     private fun profilePill(user: User, isActive: Boolean, isTrigger: Boolean = false, onClick: (View) -> Unit): View {
@@ -2951,7 +3129,6 @@ class MainActivity : AppCompatActivity() {
         // Surface Cards + Material Elevations (gives Light Mode crisp diffused depth)
         // Zero elevation on translucent cards prevents Android 6.0 (API 23) Mali-T860 sharp rectangular
         // shadow bleed behind rounded corners (especially visible in Light mode).
-        val floatElev = 14f * d
         binding.topStatusBar.background = p.surfaceCardDrawable(d, 18f)
         binding.exerciseHeaderCard.background = p.surfaceCardDrawable(d, 18f)
         binding.formDemoCard.background = p.surfaceCardDrawable(d, 14f)
@@ -2990,6 +3167,7 @@ class MainActivity : AppCompatActivity() {
             it.setTextColor(pillColors)
             it.compoundDrawableTintList = pillColors
         }
+        binding.setupCard.background = p.surfaceCardDrawable(d, 18f)
         binding.setControlDeck.background = p.surfaceCardDrawable(d, 18f)
         binding.musicDock.background = p.secondaryBarDrawable(d, 18f)
         binding.telemetryStrip.background = p.recessedStripDrawable(d, 18f)
@@ -2999,10 +3177,10 @@ class MainActivity : AppCompatActivity() {
             binding.topStatusBar,
             binding.exerciseHeaderCard,
             binding.formDemoCard,
+            binding.setupCard,
             binding.setControlDeck,
             binding.musicDock
         ).forEach { ViewCompat.setElevation(it, 0f) }
-        ViewCompat.setElevation(binding.restTimerOverlay, floatElev)
 
         // Banners
         binding.queuedWorkoutBanner.background = p.surfaceCardDrawable(d, 14f, p.accentPrimary, 2f)
@@ -3014,24 +3192,39 @@ class MainActivity : AppCompatActivity() {
         binding.btnStartQueued.background = p.accentPillDrawable(d, 10f)
         binding.btnStartQueued.setTextColor(p.accentTextColor)
 
-        binding.safetyCutoutBanner.background = p.criticalBannerDrawable(d, 14f)
+        // The warnings float over the cards and their fills are see-through: an opaque surface goes behind
+        fun overCards(fill: Drawable): Drawable {
+            val opaque = GradientDrawable().apply {
+                setColor(p.bgSurfaceSolid or 0xFF000000.toInt())
+                cornerRadius = 14f * d
+            }
+            return LayerDrawable(arrayOf(opaque, fill))
+        }
+        binding.safetyCutoutBanner.background = overCards(p.criticalBannerDrawable(d, 14f))
         binding.ivSafetyIcon.setColorFilter(p.criticalBorder)
         binding.tvSafetyTitle.setTextColor(p.criticalText)
         binding.tvSafetyBody.setTextColor(p.criticalText)
         binding.btnAckSafety.background = p.criticalBannerDrawable(d, 10f, interactive = true)
         binding.btnAckSafety.setTextColor(p.textPrimary)
 
-        binding.motorUnreachableBanner.background = p.criticalBannerDrawable(d, 14f)
+        binding.motorUnreachableBanner.background = overCards(p.criticalBannerDrawable(d, 14f))
         binding.ivMotorUnreachableIcon.setColorFilter(p.criticalBorder)
         binding.tvMotorUnreachableTitle.setTextColor(p.criticalText)
         binding.tvMotorUnreachableBody.setTextColor(p.criticalText)
 
-        binding.bootMotorNoticeBanner.background = p.warningPillDrawable(d, 14f)
+        binding.bootMotorNoticeBanner.background = overCards(p.warningPillDrawable(d, 14f))
         binding.ivBootMotorNoticeIcon.setColorFilter(p.warningText)
         binding.tvBootMotorNoticeTitle.setTextColor(p.warningText)
         binding.tvBootMotorNoticeBody.setTextColor(p.textPrimary)
         binding.btnDismissBootMotorNotice.background = p.elevatedPillDrawable(d, 10f)
         binding.btnDismissBootMotorNotice.setTextColor(p.textPrimary)
+
+        binding.startPointBanner.background = overCards(p.accentMutedDrawable(d, 14f, 1f, interactive = false))
+        (binding.startPointBanner.getChildAt(0) as? android.widget.ImageView)?.setColorFilter(p.accentInk)
+        (binding.startPointBanner.getChildAt(1) as? LinearLayout)?.let { textCol ->
+            (textCol.getChildAt(0) as? TextView)?.setTextColor(p.accentInk)
+            (textCol.getChildAt(1) as? TextView)?.setTextColor(p.textPrimary)
+        }
 
         // Top Bar Icon Pills
         binding.btnCompanionQr.background = p.elevatedPillDrawable(d, 12f)
@@ -3060,7 +3253,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnTodayRoutine.background = p.accentPillDrawable(d, 10f)
         binding.tvTodayRoutine.setTextColor(p.accentTextColor)
 
-        // Stepper & Form Demo Row
+        // Prev / Next & Form Demo
         binding.btnPrevExercise.background = p.elevatedPillDrawable(d, 12f)
         binding.ivPrev.setColorFilter(p.accentInk)
         binding.tvPrevLabel.setTextColor(p.textPrimary)
@@ -3069,7 +3262,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvNextLabel.setTextColor(p.textPrimary)
         binding.tvFormDemoLabel.setTextColor(p.textMuted)
         binding.tvFormDemoName.setTextColor(p.textPrimary)
-        binding.btnCloseFormDemo.setColorFilter(p.textMuted)
+        binding.btnCloseFormDemo.setColorFilter(0xFFCBD5E1.toInt()) // over the demo's dark frame in both themes
         binding.tvCenteredStepStatus.setTextColor(p.textMuted)
         binding.btnRestoreFormDemo.background = p.elevatedPillDrawable(d, 10f)
         binding.btnRestoreFormDemo.setTextColor(p.accentInk)
@@ -3124,6 +3317,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvRepsLabel.setTextColor(p.textMuted)
         binding.tvCompletedReps.setTextColor(p.textPrimary)
         binding.tvTargetReps.setTextColor(p.textMuted)
+        binding.tvLighterReps.setTextColor(p.textMuted)
         binding.btnRepMinus.background = p.elevatedPillDrawable(d, 12f)
         binding.btnRepPlus.background = p.elevatedPillDrawable(d, 12f)
         lastRepAdjustButtons = null
@@ -3142,6 +3336,8 @@ class MainActivity : AppCompatActivity() {
         binding.tvUpNextTitle.setTextColor(p.textPrimary)
         binding.tvUpNextMeta.setTextColor(p.accentInk)
         binding.deckDivider.setBackgroundColor(p.borderSubtle)
+        binding.tvModeHeader.setTextColor(p.textMuted)
+        binding.tvAssistHeader.setTextColor(p.textMuted)
         binding.tvModeDescription.setTextColor(p.textMuted)
         binding.tvModifierModeLabel.setTextColor(p.textMuted)
         binding.btnModifierMinus.background = p.elevatedPillDrawable(d, 9f)
@@ -3203,7 +3399,8 @@ class MainActivity : AppCompatActivity() {
         binding.tvSpeakerChevron.setTextColor(p.accentInk)
 
         binding.deviceVolumePill.background = p.elevatedPillDrawable(d, 10f, interactive = false)
-        renderDeviceVolumeIcon(app.deviceVolume.state.value.isSilent, p)
+        val volumeState = app.deviceVolume.state.value
+        renderDeviceVolumeIcon(volumeState.isSilent, volumeState.silentHold, p)
         binding.tvDeviceVolLabel.setTextColor(p.textMuted)
         binding.tvDeviceVolumePct.setTextColor(p.textPrimary)
 
@@ -3850,3 +4047,12 @@ class MainActivity : AppCompatActivity() {
         const val AUTO_COMPLETE_REFRESH_MS = 100L
     }
 }
+
+/** What the one-time Smart Bar note depends on (MainActivity's 0b collector). */
+private data class BarNoticeKey(
+    val userId: String?,
+    val exerciseId: String?,
+    val bar: Boolean,
+    val locked: Boolean,
+    val unit: String
+)

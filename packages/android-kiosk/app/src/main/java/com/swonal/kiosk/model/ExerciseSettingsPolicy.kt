@@ -29,6 +29,7 @@ data class SetOutcome(
 )
 
 /**
+ * Imported steps use the lifter’s baseline regardless of Auto-Adjust. Only progression is optional.
  * Pure decision rules for remembered settings and Auto-Adjust Weights (no I/O, unit-testable).
  *
  * - A routine step's own prescription wins: its mode and modifier always load, and so does its weight
@@ -160,6 +161,19 @@ object ExerciseSettingsPolicy {
         prMaxWeightLb: Double?,
         prOneRepMaxLb: Double? = null
     ): Double {
+        // Imported programs recall weights even with progression disabled. Never use the
+        // generic first-time AUTO weight for an exercise with no personal history.
+        if (step.autoWeight && step.programLoadPct != null) {
+            val pct = step.programLoadPct.takeIf { it.isFinite() && it in 1.0..100.0 } ?: return Units.MIN_WEIGHT_LB
+            val saved = pref?.takeIf { it.exerciseId == step.exerciseId &&
+                (it.scope == ExercisePref.routineScope(step.targetReps) || it.scope == ExercisePref.SCOPE_FREE_LIFT) }
+                ?.weightLb?.takeIf { it.isFinite() && it > 0 }
+            val base = saved ?: prMaxWeightLb?.takeIf { it.isFinite() && it > 0 }?.let {
+                AutoAdjust.firstTimeWeightLb(Units.MIN_WEIGHT_LB, true, true, it, prOneRepMaxLb, step.targetReps)
+            } ?: Units.MIN_WEIGHT_LB
+            val scaled = if (pct == 100.0) base else kotlin.math.floor(base.coerceAtMost(Units.MAX_WEIGHT_LB) * pct / 100.0)
+            return scaled.coerceIn(Units.MIN_WEIGHT_LB, Units.MAX_WEIGHT_LB)
+        }
         val autoStep = step.autoWeight && autoAdjustOn
         val remembered = pref?.takeIf { autoStep && it.scope == ExercisePref.routineScope(step.targetReps) }
         if (remembered != null) return remembered.weightLb.coerceIn(Units.MIN_WEIGHT_LB, Units.MAX_WEIGHT_LB)
@@ -256,7 +270,7 @@ object ExerciseSettingsPolicy {
         val next = nextStep ?: return false
         return sameLifterNext &&
             next.exerciseId == exerciseId &&
-            next.autoWeight &&
+            next.progressionEligible &&
             next.targetReps == routineTargetReps &&
             liftedStepMode != null && next.mode.equals(liftedStepMode, ignoreCase = true) &&
             next.modifierPct == (liftedStepModifierPct ?: 0)
@@ -265,32 +279,34 @@ object ExerciseSettingsPolicy {
     /**
      * Message for a weight change. [exerciseName] is shown when the next set isn't this exercise's AUTO set
      * (superset, last set, end of workout), so the lifter never mistakes it for the weight that loads next.
-     * [lifterName] prefixes it when someone else lifts next.
+     * [lifterName] prefixes it when someone else lifts next. On a Smart Bar move ([barTotal]) the weights are bar
+     * totals ([BarWeight]).
      */
     fun changeMessage(
         change: WeightChange,
         unit: String,
         exerciseName: String?,
         nextSetIsSameExercise: Boolean,
-        lifterName: String? = null
+        lifterName: String? = null,
+        barTotal: Boolean = false
     ): String {
         val prefix = if (nextSetIsSameExercise || exerciseName == null) null else exerciseName
         val text = when (change) {
             is WeightChange.Adjusted -> {
                 val reason = AutoAdjust.describe(AutoAdjust.Result(change.newWeightLb, change.pctChange, change.repDelta))
                 val head = if (prefix != null) "$prefix next time" else "Next set"
-                "$head: ${format(change.newWeightLb, unit)} ($reason)"
+                "$head: ${format(change.newWeightLb, unit, barTotal)} ($reason)"
             }
             is WeightChange.AtMaximum ->
-                (if (prefix != null) "$prefix: m" else "M") + "aximum weight reached (${format(change.weightLb, unit)})"
+                (if (prefix != null) "$prefix: m" else "M") + "aximum weight reached (${format(change.weightLb, unit, barTotal)})"
             is WeightChange.AtMinimum ->
-                (if (prefix != null) "$prefix: m" else "M") + "inimum weight reached (${format(change.weightLb, unit)})"
+                (if (prefix != null) "$prefix: m" else "M") + "inimum weight reached (${format(change.weightLb, unit, barTotal)})"
         }
         return if (lifterName != null) "$lifterName: $text" else text
     }
 
-    fun format(weightLb: Double, unit: String): String =
-        "${Units.formatCompactWeight(weightLb, unit)} ${if (Units.isKg(unit)) "kg" else "lb"}"
+    fun format(weightLb: Double, unit: String, barTotal: Boolean = false): String =
+        "${BarWeight.compact(weightLb, unit, barTotal)} ${BarWeight.unitWord(unit, barTotal)}"
 
     /** 85% of a best weight, rounded to 5 lb (the existing Work-In / profile-switch suggestion). */
     fun prBasedStartLb(prMaxWeightLb: Double): Double =

@@ -1,3 +1,4 @@
+import { requiresProgramTargets } from '../routineCompatibility';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import cors from 'cors';
@@ -28,11 +29,12 @@ import { ZodError } from 'zod';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { prisma } from './db';
-import { reconcileExerciseCatalog } from './services/exerciseCatalog';
+import { CORE_CATALOG_EXERCISES, reconcileExerciseCatalog } from './services/exerciseCatalog';
 import { runStartupSchemaUpgrades } from './services/schemaUpgrade';
 import { LiveHeartRateStore } from './services/heartRate';
 import { createSwonalMcpServer, clearPendingQueuedWorkout, getPendingQueuedWorkout } from './mcp/mcpServer';
 import { UnknownExerciseError, unknownExerciseErrorBody } from './services/exerciseValidation';
+import { SqliteBackupImportError } from './services/sqliteBackupImport';
 import { musicRegistry } from './music/Registry';
 import { createApiRouter } from './routes/apiRoutes';
 import { importExerciseVideos, recoverExerciseVideoImports } from './services/exerciseVideoImport';
@@ -98,10 +100,17 @@ export const LOAD_ACK_ROUTE_MS = 60_000;
 /**
  * safety_event reasons for a Smart Handle / Bar engage the daemon held instead of a cutout: ACCESSORY_PENDING (an
  * app's declared attachment isn't active, `expect_accessory`), STEP_LOAD_PENDING (a kiosk holds button engages
- * while a step load waits) and MODE_SWITCH_IN_PROGRESS (a switch to Custom or Stock holds every engage until it
- * finishes). The engage is held, not cut: the daemon answers the press with a weight off, best effort.
+ * while a step load waits), OFF_TONAL_STEP (a kiosk shows a move done off the Tonal, `off_tonal_step`) and
+ * MODE_SWITCH_IN_PROGRESS (a switch to Custom or Stock holds every engage until it finishes). The engage is held, not
+ * cut. A held press whose weight off the daemon couldn't confirm comes as HELD_PRESS_NOT_CONFIRMED_OFF instead, which
+ * is not listed here: a cutout.
  */
-const HELD_BUTTON_ENGAGE_REASONS = new Set(['ACCESSORY_PENDING', 'STEP_LOAD_PENDING', 'MODE_SWITCH_IN_PROGRESS']);
+const HELD_BUTTON_ENGAGE_REASONS = new Set([
+  'ACCESSORY_PENDING',
+  'STEP_LOAD_PENDING',
+  'OFF_TONAL_STEP',
+  'MODE_SWITCH_IN_PROGRESS',
+]);
 
 const DAEMON_FORWARD_TYPES = new Set([
   'set_weight',
@@ -127,7 +136,7 @@ export async function createSwonalServer(
   // Bring built-in exercises up to date with packages/catalog on every start (idempotent).
   // A failure is logged, not fatal: the server still runs on the exercises it already has.
   try {
-    await reconcileExerciseCatalog(prisma);
+    await reconcileExerciseCatalog(prisma, { entries: CORE_CATALOG_EXERCISES });
   } catch (err) {
     console.error('[catalog] exercise catalog reconcile failed:', err);
   }
@@ -187,7 +196,16 @@ export async function createSwonalServer(
       },
     })
   );
-  app.use(express.json({ limit: '2mb' }));
+  const jsonParserDefault = express.json({ limit: '2mb' });
+  app.use((req, res, next) => {
+    // /api/admin/restore/* uses route-specific larger body parsers mounted after /api auth.
+    const restorePath = req.path.replace(/\/+$/, '').toLowerCase();
+    if (restorePath === '/api/admin/restore/json' || restorePath === '/api/admin/restore/db') {
+      next();
+      return;
+    }
+    jsonParserDefault(req, res, next);
+  });
 
   homeAssistantBus.init();
 
@@ -206,6 +224,7 @@ export async function createSwonalServer(
   const syncWss = new WebSocketServer({ noServer: true });
   const browserClients = new Set<WebSocket>();
   const tonalSyncClients = new Set<WebSocket>();
+  const programTargetSyncClients = new WeakSet<WebSocket>();
 
   httpServer.on('upgrade', (req, socket, head) => {
     const origin = req.headers.origin;
@@ -313,8 +332,10 @@ export async function createSwonalServer(
 
   const broadcastToSyncClients = (payload: Record<string, unknown>) => {
     const serialized = JSON.stringify(payload);
+    const workout = payload.workout as { blocks?: unknown } | undefined;
+    const nativeTargets = payload.type === 'workout_queued' && requiresProgramTargets(workout?.blocks);
     for (const client of tonalSyncClients) {
-      if (client.readyState === WebSocket.OPEN) {
+      if (client.readyState === WebSocket.OPEN && (!nativeTargets || programTargetSyncClients.has(client))) {
         client.send(serialized);
       }
     }
@@ -1095,11 +1116,13 @@ export async function createSwonalServer(
       return;
     }
     tonalSyncClients.add(client);
+    if (req.headers['x-swonal-program-targets'] === '1') programTargetSyncClients.add(client);
     broadcastToClients({ type: 'tonal_sync_status', connected: tonalSyncClients.size > 0 });
     client.send(JSON.stringify({ type: 'sync_hello', serverTimeMs: Date.now() }));
     void getPendingQueuedWorkout()
       .then((pending) => {
-        if (pending && client.readyState === WebSocket.OPEN) {
+        if (pending && client.readyState === WebSocket.OPEN &&
+            (programTargetSyncClients.has(client) || !requiresProgramTargets(pending.blocks))) {
           client.send(JSON.stringify({ type: 'workout_queued', workout: pending }));
         }
       })
@@ -1205,6 +1228,7 @@ export async function createSwonalServer(
       {
         sendToDaemon,
         broadcastToClients,
+        notifyTonalSyncPoke: () => broadcastToSyncClients({ type: 'sync_poke' }),
         isDaemonConnected: () => daemonConnected,
         isTonalSyncConnected: () => tonalSyncClients.size > 0,
         disableResistance,
@@ -1363,6 +1387,18 @@ export async function createSwonalServer(
     }
     if (err instanceof UnknownExerciseError) {
       res.status(400).json(unknownExerciseErrorBody(err));
+      return;
+    }
+    if (err instanceof SqliteBackupImportError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    if (err instanceof SyntaxError && 'status' in err && typeof err.status === 'number') {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    if (typeof err === 'object' && err !== null && 'status' in err && (err as { status?: unknown }).status === 413) {
+      res.status(413).json({ error: 'Payload too large' });
       return;
     }
     const message = err instanceof Error ? err.message : 'Internal server error';

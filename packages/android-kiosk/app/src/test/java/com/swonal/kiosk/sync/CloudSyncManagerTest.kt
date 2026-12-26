@@ -3,11 +3,20 @@ package com.swonal.kiosk.sync
 import com.swonal.kiosk.net.useLegacyWeightRangeForTest
 import android.content.Context
 import android.content.SharedPreferences
+import com.swonal.kiosk.db.SyncPushRequest
+import com.swonal.kiosk.db.TrainingProgram
+import com.swonal.kiosk.db.ProgramChange
+import com.swonal.kiosk.db.collectSyncPushRequest
+import com.swonal.kiosk.db.createProgram
+import com.swonal.kiosk.db.deleteProgram
+import com.swonal.kiosk.db.listPrograms
 import com.swonal.kiosk.db.StoredExerciseSyncRecord
 import com.swonal.kiosk.db.StoredPrSyncRecord
 import com.swonal.kiosk.db.StoredSessionSyncRecord
 import com.swonal.kiosk.db.StoredSetLogSyncRecord
 import com.swonal.kiosk.db.StoredUserSyncRecord
+import com.swonal.kiosk.db.StoredTemplateSyncRecord
+import com.swonal.kiosk.db.exportRestoreBundle
 import com.swonal.kiosk.db.SwonalDatabase
 import com.swonal.kiosk.db.SyncPullResponse
 import com.swonal.kiosk.db.applyPulledSync
@@ -15,6 +24,9 @@ import com.swonal.kiosk.db.countDirtySyncRows
 import com.swonal.kiosk.engine.LocalWorkoutEngine
 import com.swonal.kiosk.model.QueuedWorkoutPayload
 import com.swonal.kiosk.model.SwonalJson
+import com.swonal.kiosk.model.WorkoutBlock
+import com.swonal.kiosk.model.WorkoutBlockItem
+import com.swonal.kiosk.model.SetTarget
 import com.swonal.kiosk.net.SwonalPreferences
 import com.swonal.kiosk.net.SyncMode
 import com.swonal.kiosk.util.PlaintextTestCipher
@@ -185,6 +197,12 @@ class CloudSyncManagerTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val callOrder = java.util.Collections.synchronizedList(mutableListOf<String>())
         val pushedBody = java.util.concurrent.atomic.AtomicReference("")
+        val capable = AtomicBoolean(false)
+        val programHeader = java.util.concurrent.atomic.AtomicReference("")
+        val pulledCursor = java.util.concurrent.atomic.AtomicReference("")
+        val restoreSupportsPrograms = AtomicBoolean(false)
+        val beforePull = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null)
+        val remoteTemplate = java.util.concurrent.atomic.AtomicReference<StoredTemplateSyncRecord?>(null)
 
         val mockServer = object : NanoHTTPD("127.0.0.1", 0) {
             override fun serve(session: IHTTPSession): Response {
@@ -192,10 +210,11 @@ class CloudSyncManagerTest {
                     "/api/health" -> newFixedLengthResponse(
                         Response.Status.OK,
                         "application/json",
-                        """{"status":"ok","syncProtocolVersion":${CloudSyncManager.SYNC_PROTOCOL_VERSION}}"""
+                        """{"status":"ok","syncProtocolVersion":${CloudSyncManager.SYNC_PROTOCOL_VERSION},"programTargetsSync":${capable.get()}}"""
                     )
                     "/api/sync/push" -> {
                         callOrder.add("push")
+                        programHeader.set(session.headers["x-swonal-program-targets"].orEmpty())
                         val files = HashMap<String, String>()
                         runCatching { session.parseBody(files) }
                         pushedBody.set(files["postData"].orEmpty())
@@ -207,12 +226,22 @@ class CloudSyncManagerTest {
                     }
                     "/api/sync/pull" -> {
                         callOrder.add("pull")
+                        pulledCursor.set(session.parms["since"].orEmpty())
+                        beforePull.getAndSet(null)?.invoke()
+                        val update = remoteTemplate.get()
+                        if (update != null) return newFixedLengthResponse(Response.Status.OK, "application/json",
+                            SwonalJson.encodeToString(SyncPullResponse.serializer(), SyncPullResponse(serverTimeMs = 3000500, templates = listOf(update))))
                         // Even if a legacy server returns an untouched dummy user, it must be ignored
                         newFixedLengthResponse(
                             Response.Status.OK,
                             "application/json",
                             """{"serverTimeMs":3000500,"users":[{"id":"11111111-1111-4111-8111-111111111111","name":"Alex","avatarColor":"#3B82F6","preferredMusicProvider":"spotify","themeMode":"dark","accentColor":"#00F0FF","weightUnit":"LB","createdAt":"1970-01-01T00:00:00Z","updatedAt":"1970-01-01T00:00:00Z","updatedAtMs":0}],"exercises":[],"templates":[],"sessions":[],"setLogs":[],"personalRecords":[],"friends":[]}"""
                         )
+                    }
+                    "/api/sync/restore-bundle" -> {
+                        val programFields = if (restoreSupportsPrograms.get()) ",\"programs\":[],\"programShelves\":[]" else ""
+                        newFixedLengthResponse(Response.Status.OK, "application/json",
+                            "{\"version\":1,\"users\":[],\"exercises\":[],\"templates\":[],\"sessions\":[],\"setLogs\":[],\"personalRecords\":[],\"friends\":[]$programFields}")
                     }
                     else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "application/json", "{}")
                 }
@@ -228,13 +257,117 @@ class CloudSyncManagerTest {
             val syncManager = CloudSyncManager(db = db, engine = engine, prefs = prefs, scope = scope)
 
             runBlocking {
-                engine.createUser("Rob", "#FF007A", "LB")
+                val user = engine.createUser("Rob", "#FF007A", "LB")
+                val exercise = db.createExercise("Press", "Chest")
+                val native = db.createTemplate(user.id, "Native program", null, listOf(WorkoutBlock(items = listOf(
+                    WorkoutBlockItem(exercise.id, sets = 2, setTargets = listOf(SetTarget(reps = 12), SetTarget(reps = 10)))
+                ))))
+                val session = db.createSession(user.id, native.id)
+                db.insertSetAndEvaluatePr(session.id, user.id, exercise.id, 1, "standard", 0, 20.0, 8, 160.0, null, 25.0)
                 val res = syncManager.syncNow()
                 assertTrue(res.isSuccess) { "Expected syncNow() to succeed, got: ${res.exceptionOrNull()}" }
                 assertEquals(listOf("push", "pull"), callOrder)
                 assertTrue(pushedBody.get().contains("\"Rob\""), "Expected local profile Rob in initial push")
                 val users = db.listUsers()
                 assertEquals(listOf("Rob"), users.map { it.name })
+                assertTrue(!pushedBody.get().contains(native.id), "Legacy server must not receive native set targets")
+                assertEquals("1", programHeader.get())
+                assertTrue(pushedBody.get().contains(session.id), "Legacy history still syncs")
+                assertEquals(native.id, db.getSessionWithLogs(session.id)?.templateId)
+                capable.set(true)
+                assertTrue(syncManager.syncNow().isSuccess)
+                assertTrue(pushedBody.get().contains(native.id))
+                assertTrue(pushedBody.get().contains("setTargets"))
+                assertTrue(pushedBody.get().contains(session.id), "Recovered server receives the native link")
+                assertEquals("0", pulledCursor.get())
+                capable.set(false)
+                assertTrue(syncManager.syncNow().isSuccess)
+                assertEquals(null, db.getSetting("program_targets_sync_base"))
+                assertEquals("3000500", pulledCursor.get())
+                capable.set(true)
+                val wire = db.exportRestoreBundle().templates.single { it.id == native.id }
+                remoteTemplate.set(wire.copy(name = "Updated during full pull", updatedAtMs = wire.updatedAtMs + 1))
+                beforePull.set { syncManager.stop() } // Reconfiguration while the HTTP pull is pending.
+                assertTrue(syncManager.syncNow().isSuccess)
+                assertEquals("0", pulledCursor.get())
+                assertEquals("Updated during full pull", db.getTemplateById(native.id)?.name)
+                assertEquals(prefs.syncServerUrl, db.getSetting("program_targets_sync_base"))
+                remoteTemplate.set(null)
+                assertEquals(false, syncManager.restoreFromServer().getOrThrow().includesProgramState)
+                restoreSupportsPrograms.set(true)
+                assertEquals(true, syncManager.restoreFromServer().getOrThrow().includesProgramState)
+            }
+            syncManager.stop()
+        } finally {
+            scope.cancel()
+            mockServer.stop()
+            dir.deleteRecursively()
+        }
+    }
+
+    /** A server that ignores deletions and keeps sending the program, then one that stores them. */
+    @Test
+    fun `a program deletion stays queued until a server confirms it`() {
+        val dir = Files.createTempDirectory("swonal-sync-program-delete").toFile()
+        val memPrefs = MemoryPrefs()
+        val ctx = object : android.content.ContextWrapper(null) {
+            override fun getFilesDir(): File = dir
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = memPrefs
+            override fun getApplicationContext(): Context = this
+        }
+        val prefs = SwonalPreferences(ctx)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val storesDeletions = AtomicBoolean(false)
+        val pushed = java.util.concurrent.atomic.AtomicReference(SyncPushRequest())
+        val remote = java.util.concurrent.atomic.AtomicReference<TrainingProgram?>(null)
+        val mockServer = object : NanoHTTPD("127.0.0.1", 0) {
+            private fun json(body: String) = newFixedLengthResponse(Response.Status.OK, "application/json", body)
+            override fun serve(session: IHTTPSession): Response = when (session.uri) {
+                "/api/health" -> json("""{"status":"ok","programTargetsSync":true}""")
+                "/api/sync/push" -> {
+                    val files = HashMap<String, String>()
+                    session.parseBody(files)
+                    pushed.set(SwonalJson.decodeFromString(SyncPushRequest.serializer(), files["postData"].orEmpty()))
+                    val stored = if (storesDeletions.get()) ",\"programDeletions\":1" else ""
+                    json("""{"ok":true,"serverTimeMs":3000000,"acceptedCounts":{"programs":1$stored}}""")
+                }
+                "/api/sync/pull" -> json(SwonalJson.encodeToString(SyncPullResponse.serializer(),
+                    SyncPullResponse(serverTimeMs = 3000500, programs = listOfNotNull(remote.get()))))
+                else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "application/json", "{}")
+            }
+        }
+        mockServer.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+        try {
+            prefs.syncMode = SyncMode.SERVER_SYNC
+            prefs.syncServerUrl = "http://127.0.0.1:${mockServer.listeningPort}"
+            val db = SwonalDatabase(":memory:", PlaintextTestCipher)
+            val syncManager = CloudSyncManager(db = db, engine = LocalWorkoutEngine(db), prefs = prefs, scope = scope)
+            fun sync() = runBlocking { syncManager.syncNow().getOrThrow() }
+            runBlocking {
+                val user = db.createUser("Rob")
+                val routine = db.createTemplate(user.id, "Upper", null, emptyList())
+                val plan = db.createProgram(TrainingProgram(user.id, "Build", listOf(listOf(routine.id))))
+                sync()
+                val reply = plan.copy(run = plan.run!!.copy(revision = plan.run!!.revision + 1_000_000))
+                db.deleteProgram(ProgramChange(user.id, plan.id, "delete"))
+                // Ignored, with nothing sent back: only the missing count keeps it queued.
+                repeat(2) {
+                    sync()
+                    assertEquals(listOf(plan.id), pushed.get().programDeletions.map { it.id })
+                }
+                assertEquals(1, db.collectSyncPushRequest().programDeletions.size)
+                remote.set(reply)
+                repeat(2) {
+                    sync()
+                    assertEquals(listOf(plan.id), pushed.get().programDeletions.map { it.id })
+                    assertTrue(db.listPrograms(user.id).isEmpty())
+                }
+                storesDeletions.set(true)
+                remote.set(null)
+                sync()
+                assertEquals(listOf(plan.id), pushed.get().programDeletions.map { it.id })
+                sync()
+                assertTrue(pushed.get().programDeletions.isEmpty())
             }
             syncManager.stop()
         } finally {
@@ -593,7 +726,9 @@ class CloudSyncManagerTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val catalogJson = File("../../catalog/exercises.json").readText()
         val legacyJson = File("../../catalog/legacy-seed.json").readText()
-        val expectedCatalogCount = com.swonal.kiosk.db.ExerciseCatalog.load(catalogJson, legacyJson).entries.size
+        val coreIds = com.swonal.kiosk.db.ExerciseCatalog.load(catalogJson, legacyJson).entries
+            .filterNot { it.key in com.swonal.kiosk.db.ProgramImport.rules.programKeys }
+            .map { it.id }.toSet()
         val repo = com.swonal.kiosk.net.SwonalRepository(
             prefs = prefs,
             scope = scope,
@@ -615,7 +750,7 @@ class CloudSyncManagerTest {
                 val ui = repo.uiStateFlow.value
                 assertTrue(ui.users.isEmpty(), "Expected no auto-seeded dummy users, got: ${ui.users.map { it.name }}")
                 assertTrue(ui.templates.isEmpty(), "Expected no auto-seeded demo templates")
-                assertEquals(expectedCatalogCount, ui.exercises.size)
+                assertEquals(coreIds, ui.exercises.map { it.id }.toSet())
             }
         } finally {
             scope.cancel()
