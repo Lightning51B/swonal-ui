@@ -164,9 +164,10 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         outState.putBoolean("profiles", section != Section.HOME)
     }
 
-    private enum class Section { WAKE, SWITCH, MANAGE, SIGN_IN, EDIT, PHOTO, HOME }
+    private enum class Section { WAKE, SWITCH, MANAGE, EDIT, PHOTO, HOME }
     private var section = Section.HOME
-    private var origin = Section.WAKE
+    private var manageOrigin = Section.WAKE
+    private var editOrigin = Section.WAKE
     private var editing: User? = null
     private var name = ""
     private var color = "#00E7EF"
@@ -203,15 +204,15 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     private fun back() {
         when (section) {
             Section.PHOTO -> go(Section.EDIT)
-            Section.EDIT -> go(if (editing != null) Section.MANAGE else origin)
-            Section.SIGN_IN, Section.MANAGE -> go(origin)
+            Section.EDIT -> go(editOrigin)
+            Section.MANAGE -> go(manageOrigin)
             Section.SWITCH -> go(Section.HOME)
             Section.HOME -> if (state().canBrowse) go(Section.WAKE) else dismiss()
             Section.WAKE -> Unit
         }
     }
     private fun edit(user: User?) {
-        if (user == null && section != Section.MANAGE && section != Section.SIGN_IN) origin = section
+        editOrigin = section
         editing = user
         name = user?.name.orEmpty()
         color = user?.accentColor ?: "#00E7EF"
@@ -288,11 +289,11 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             setOnClickListener { edit(null) }
         },44)
         val links = row().apply { gravity = Gravity.CENTER }
-        links.addView(makePillButton("Manage profiles") { origin = section; go(Section.MANAGE) }.apply { textSize = 23f }, dp(290),dp(72))
-        links.addView(makePillButton(if (wake) "Sign in" else "Return to selector") {
-            origin = section
-            go(if (wake) Section.SIGN_IN else Section.WAKE)
-        }.apply { textSize = 23f; setTextColor(palette.accentInk) },dp(272),dp(72))
+        links.addView(makePillButton("Manage profiles") { manageOrigin = section; go(Section.MANAGE) }.apply { textSize = 23f }, dp(290),dp(72))
+        if (!wake) links.addView(makePillButton("Return to selector") { go(Section.WAKE) }.apply {
+            textSize = 23f
+            setTextColor(palette.accentInk)
+        },dp(272),dp(72))
         body.block(links,48)
     }
 
@@ -302,10 +303,8 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     }
 
     private fun profileList() {
-        val manage = section == Section.MANAGE
-        body.block(label(if (manage) "Manage profiles" else "Welcome back",44),36)
-        body.block(label(if (manage) "Choose a profile to edit its name, photo or color." else
-            "This gym is unlocked. Choose your household profile to continue.",23,palette.textMuted))
+        body.block(label("Manage profiles",44),36)
+        body.block(label("Choose a profile to edit its name, photo or color.",23,palette.textMuted))
         repo.uiStateFlow.value.users.forEach { user ->
             val item = row().apply {
                 background = palette.elevatedPillDrawable(scale,18f)
@@ -313,12 +312,12 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                 addView(avatar(user,112),dp(112),dp(112))
                 val copy = column().apply {
                     addView(label(user.name,32))
-                    block(label(if (manage) "Edit profile · Change photo" else "Sign in",21,palette.textMuted),4)
+                    block(label("Edit profile · Change photo",21,palette.textMuted),4)
                 }
                 addView(copy,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart = dp(24) })
                 addView(label("›",38,palette.accentInk))
                 isFocusable = true
-                setOnClickListener { if (manage) edit(user) else select(user.id) }
+                setOnClickListener { edit(user) }
             }
             body.block(item,22)
         }
@@ -414,7 +413,6 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         (header.getChildAt(1) as TextView).text = when (section) {
             Section.SWITCH -> "Profiles"
             Section.MANAGE -> "Manage profiles"
-            Section.SIGN_IN -> "Sign in"
             Section.EDIT -> if (editing == null) "Create profile" else "Edit profile"
             Section.PHOTO -> "Profile photo"
             else -> "Home"
@@ -422,7 +420,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         header.getChildAt(2).visibility = if (section == Section.HOME) View.VISIBLE else View.INVISIBLE
         when (section) {
             Section.WAKE, Section.SWITCH -> return showProfiles()
-            Section.SIGN_IN, Section.MANAGE -> return profileList()
+            Section.MANAGE -> return profileList()
             Section.EDIT, Section.PHOTO -> return editor()
             Section.HOME -> Unit
         }

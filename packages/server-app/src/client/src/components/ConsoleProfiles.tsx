@@ -4,7 +4,7 @@ import type { UserProfile } from '../types';
 import type { useSwonalState } from '../hooks/useSwonalState';
 
 type State = ReturnType<typeof useSwonalState>;
-type Page = 'wake' | 'switch' | 'manage' | 'edit' | 'create' | 'photo' | 'signin';
+type Page = 'wake' | 'switch' | 'manage' | 'edit' | 'create' | 'photo';
 const colors = ['#00e7ef','#ec0074','#44d6b0','#ffc54a','#b366fa'];
 const photoKey = (id: string) => 'swonal.kiosk.portrait.' + id;
 
@@ -93,7 +93,7 @@ export function ProfilePage({ users, choose, swonal, account, back, allowed }: {
     finally { if (mounted.current) setBusy(false); }
   }
   const wake = page === 'wake';
-  const title = {wake:'Who’s training?', switch:'Switch profile', manage:'Manage profiles', signin:'Sign in', edit:'Edit profile',create:'Create profile',photo:'Profile photo'}[page];
+  const title = {wake:'Who’s training?', switch:'Switch profile', manage:'Manage profiles', edit:'Edit profile',create:'Create profile',photo:'Profile photo'}[page];
   const draftUser = {id:userId,name,accentColor:accent};
   const add = <button className="console-add" onClick={() => edit()}><span>＋</span>Add profile</button>;
   return <section className="console-page">
@@ -108,14 +108,13 @@ export function ProfilePage({ users, choose, swonal, account, back, allowed }: {
       {users.length <= 4 && add}
       <div className={wake ? "flex justify-center gap-16 mt-20" : "grid gap-5 mt-8 [&_button]:min-h-24 [&_button]:rounded-2xl [&_button]:bg-[var(--bg-surface-solid)]"}>
         <button onClick={() => {setFrom(page);go('manage');}}>Manage profiles</button>
-        {wake ? <button className="text-[var(--accent-ink)]" onClick={() => {setFrom(page);go('signin');}}>Sign in</button>
-          : <button onClick={() => go('wake')}>Return to selector</button>}
+        {!wake && <button onClick={() => go('wake')}>Return to selector</button>}
       </div>
-    </> : page === 'manage' || page === 'signin' ? <>
-      <h1>{page === 'manage' ? title : 'Welcome back'}</h1>
-      <p>{page === 'manage' ? 'Choose a profile to edit its name, photo or color.' : 'This gym is unlocked. Choose your household profile to continue.'}</p>
-      {users.map(user => <button className="console-row" key={user.id} onClick={() => page === 'manage' ? edit(user) : choose(user.id)}>
-        <Avatar user={user}/><span>{user.name}<small>{page === 'manage' ? 'Edit profile · Change photo' : 'Sign in'}</small></span>›</button>)}
+    </> : page === 'manage' ? <>
+      <h1>{title}</h1>
+      <p>Choose a profile to edit its name, photo or color.</p>
+      {users.map(user => <button className="console-row" key={user.id} onClick={() => edit(user)}>
+        <Avatar user={user}/><span>{user.name}<small>Edit profile · Change photo</small></span>›</button>)}
       <button className="console-action" onClick={() => edit()}>＋ Add profile</button>
     </> : page === 'photo' ? <>
       <h1>Choose your photo</h1><p>Stored in this browser for this profile only.</p>

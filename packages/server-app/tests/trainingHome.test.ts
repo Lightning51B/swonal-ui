@@ -14,6 +14,9 @@ describe('Kiosk training home', () => {
     }));
     expect(html).toContain('Who’s training?');
     expect(html).toContain('Taylor');
+    expect(html).toContain('Manage profiles');
+    expect(html).toContain('Add profile');
+    expect(html).not.toMatch(/sign in|password|passcode|profile pin/i);
     expect(html).not.toContain('Free Lift');
     expect(render()).toContain('Profiles');
     expect(render({activeSessionId:'s'})).not.toContain('Profiles');
