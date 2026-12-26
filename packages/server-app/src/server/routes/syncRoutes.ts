@@ -12,6 +12,7 @@ import { prisma } from '../db';
 import { SetPlanSchema, setPlanColumns } from '../setPlan';
 import { setVolumeLb, syncedAssistedColumns } from '../setVolume';
 import { exerciseIdsInBlocks, findUnknownExerciseIds } from '../services/exerciseValidation';
+import { isVideoPackMedia } from '../services/exerciseVideoImport';
 import {
   clearPendingQueuedWorkout,
   getPendingQueuedWorkout,
@@ -567,7 +568,7 @@ export async function applySyncBundle(
               ...normalizeSyncedAllowedPositions(ex),
               ...syncedExerciseFields(ex),
               notes: ex.notes ?? null,
-              mediaUrl: ex.mediaUrl ?? null,
+              mediaUrl: isVideoPackMedia(ex.mediaUrl) ? null : ex.mediaUrl ?? null,
               ...syncedCatalogFields(ex),
               deletedAt,
             },
@@ -589,7 +590,7 @@ export async function applySyncBundle(
               ...normalizeSyncedAllowedPositions(ex, existing),
               ...syncedExerciseFields(ex, existing),
               notes: ex.notes ?? null,
-              mediaUrl: ex.mediaUrl ?? null,
+              mediaUrl: isVideoPackMedia(ex.mediaUrl) ? existing.mediaUrl : ex.mediaUrl ?? null,
               ...syncedCatalogFields(ex, existing, existing.id === ex.id),
               deletedAt,
             },

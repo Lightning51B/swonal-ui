@@ -12,7 +12,7 @@ import {
 } from '../src/server/services/schemaUpgrade';
 import { runPrisma } from './setup/prismaCli';
 
-const ADDED = ['catalogKey', 'catalogRev', 'catalogHash', 'catalogAppliedAt', 'muscleGroups', 'place', 'sides', 'tracking'];
+const ADDED = ['videoPackMediaUrl', 'catalogKey', 'catalogRev', 'catalogHash', 'catalogAppliedAt', 'muscleGroups', 'place', 'sides', 'tracking'];
 const SET_LOG_ADDED = ['userId', 'deletedAtMs', 'revisionMs', 'assistedReps', 'assistedVolumeLb'];
 
 // An install made before the catalog columns, updated without `prisma db push`.

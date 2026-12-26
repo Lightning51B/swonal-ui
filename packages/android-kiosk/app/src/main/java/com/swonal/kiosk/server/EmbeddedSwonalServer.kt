@@ -568,6 +568,15 @@ class EmbeddedSwonalServer(
         )
     }
 
+    internal fun isRequestStillAuthenticated(session: IHTTPSession): Boolean {
+        val cookie = extractSessionCookie(session)?.let { authSessions[it] }
+        val validCookie = cookie != null && cookie.expiresAt > System.currentTimeMillis() &&
+            cookie.generation == repo.localEngine.authSessionGeneration
+        return repo.localEngine.authenticateCachedRequest(
+            isLoopbackClient(session), validCookie, extractBearerToken(session)
+        )
+    }
+
     fun issueAuthSessionCookie(generation: Long = repo.localEngine.authSessionGeneration): String {
         val sid = CryptoCompat.randomHex(24)
         authSessions[sid] = AuthSession(System.currentTimeMillis() + SESSION_TTL_MS, generation)

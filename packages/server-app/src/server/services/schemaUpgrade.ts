@@ -8,6 +8,7 @@ import { ensureSetLogPlanColumns } from '../setPlan';
  * columns (ensureColumnUnlocked). Adding them first keeps a later `db push` a no-op.
  */
 const EXERCISE_COLUMNS: ReadonlyArray<readonly [name: string, sqlType: string]> = [
+  ['videoPackMediaUrl', 'TEXT'],
   ['catalogKey', 'TEXT'],
   ['catalogRev', 'INTEGER'],
   ['catalogHash', 'TEXT'],

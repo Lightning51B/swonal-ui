@@ -92,6 +92,8 @@ model Exercise {
   unilateral         Boolean          @default(false)
   notes               String?
   mediaUrl            String?
+  // The optional imported video is installed on this device; never propagate it through exercise sync.
+  videoPackMediaUrl   String?
   // Catalog fields (packages/catalog). null = no value yet (written before these fields existed, or
   // by an older peer); reads use the default shown. Every writer on this version sets all four.
   muscleGroups        String? // JSON array; null or "[]" = [muscleGroup]. muscleGroup stays the first one
