@@ -1013,7 +1013,10 @@ class CloudSyncManager(
      * exercise form media assets into `<rootDir>/media/<filename>` atomically on [Dispatchers.IO].
      */
     internal suspend fun syncMediaFromServer(base: String, rootDir: java.io.File): Int = withContext(Dispatchers.IO) {
-        val manifestReq = buildAuthedRequest("$base/api/media/manifest").get().build()
+        val peer = capturePeer()
+        if (!peer.current() || peer.base != base.trim().removeSuffix("/")) return@withContext 0
+        val manifestReq = runCatching { peer.request("/api/media/manifest").get().build() }
+            .getOrElse { return@withContext 0 }
         val manifestBody = client.newCall(manifestReq).execute().use { resp ->
             if (resp.code == 404) return@withContext 0 // older server without media manifest
             if (!resp.isSuccessful) return@withContext 0
@@ -1037,7 +1040,8 @@ class CloudSyncManager(
             if (dest.isFile && expectedSha.isNotEmpty() && sha256Hex(dest) == expectedSha) {
                 continue
             }
-            val dlReq = buildAuthedRequest("$base/$relPath").get().build()
+            val dlReq = runCatching { peer.request("/$relPath").get().build() }
+                .getOrElse { return@withContext downloaded }
             val tmp = java.io.File(mediaDir, ".sync-${System.nanoTime()}-$fileName.tmp")
             try {
                 val ok = client.newCall(dlReq).execute().use { resp ->
