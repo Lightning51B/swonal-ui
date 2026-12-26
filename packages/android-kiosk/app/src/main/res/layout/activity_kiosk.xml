@@ -373,7 +373,9 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
+                            android:ellipsize="end"
                             android:lineSpacingMultiplier="0.96"
+                            android:maxLines="2"
                             android:text="Select Movement"
                             android:textSize="27sp"
                             android:textStyle="bold" />
