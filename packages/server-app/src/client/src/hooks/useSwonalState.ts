@@ -337,7 +337,7 @@ function createAccessoryDeclaration(daemonLinkId: () => string | null): Declarat
   return { declaration, ownerId };
 }
 
-export function useSwonalState() {
+export function useSwonalState(kioskRoute = false) {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [serverMode, setServerMode] = useState<'sync-hub' | 'kiosk'>('kiosk');
   const [exercises, setExercises] = useState<Exercise[]>([]);
@@ -2702,6 +2702,7 @@ export function useSwonalState() {
       // Off the Tonal: the step's own weight (the one picked up); the motor only had its lowest. Worked out once, for
       // the log and the workout summary's PR alike.
       const loggedWeight = loggedWeightLb(activeExercise, currentStep, telemetry.target_weight_lb);
+      const rest = restFieldForStep(currentStep, kioskRoute && serverMode === 'kiosk' ? routineSteps : undefined);
       const resp = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/sets`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2716,7 +2717,7 @@ export function useSwonalState() {
           repsCompleted,
           rpe: rpe ?? null,
           // The step's rest; left out in a free lift (the kiosk then uses the lifter's Default Rest).
-          ...restFieldForStep(currentStep),
+          ...rest,
           // The routine's plan for this set (all null in a free lift).
           ...setPlanForStep(currentStep, activeExercise.id),
           // The step this set is followed by, for a Work-In partner's load (none on the last step or in a free lift).
@@ -2777,7 +2778,7 @@ export function useSwonalState() {
           workoutStartSeqRef.current += 1;
           setCurrentStepIdx(nextIdx);
           const nextStep = routineSteps[nextIdx];
-          setPreviewStep(currentStep?.restSeconds === 0 && !result.partnerRotation ? nextStep : null);
+          setPreviewStep(rest.restSeconds === 0 && !result.partnerRotation ? nextStep : null);
           setSelectedExerciseId(nextStep.exerciseId);
           // The next step's load is asked for even with the weight on: a kiosk owes it until the weight is off,
           // server-app refuses it and this client owes it until then. On a partner rotation nothing is asked for,
@@ -2820,6 +2821,8 @@ export function useSwonalState() {
       activeProviderId,
       routineSteps,
       currentStepIdx,
+      kioskRoute,
+      serverMode,
       exercises,
       sendStepIntent,
       showMotorNotice,

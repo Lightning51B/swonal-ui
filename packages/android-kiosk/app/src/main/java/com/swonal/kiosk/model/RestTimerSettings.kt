@@ -45,6 +45,15 @@ object RestTimerSettings {
         else -> normalizeSeconds(prefs.defaultSec)
     }
 
+    /** Catalog imports with no rest intervals use the lifter's timer between steps.
+     * A mixed schedule can include intentional zero-rest transitions. Preserve those. */
+    internal fun restForLog(steps: List<RoutineStep>, index: Int): Int? {
+        val step = steps.getOrNull(index) ?: return null
+        val useDefault = index < steps.lastIndex && steps.all { it.restSeconds == 0 } &&
+            steps.any { !it.sourceSet.isNullOrBlank() }
+        return if (useDefault) null else step.restSeconds
+    }
+
     /** The Default Rest row: "None" for 0 (the timer's own On/Off is a separate row), otherwise "N sec". */
     fun label(seconds: Int): String {
         val s = normalizeSeconds(seconds)

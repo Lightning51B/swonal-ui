@@ -6,6 +6,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class RestTimerSettingsTest {
+    @Test fun catalogFallbackPreservesMixedBreaksAndTheLastStep() {
+        val step = RoutineStep(0, "STRAIGHT_SET", 0, "curl", 1, 1, 12, 10.0, "standard", 0, 0, sourceSet = "Block 1")
+        val catalog = listOf(step, step.copy(exerciseId = "press"))
+        val rest = RestTimerSettings.restForLog(catalog, 0)
+        assertEquals(35, RestTimerSettings.restAfterSet(RestTimerPrefs(defaultSec = 35), rest))
+        assertEquals(0, RestTimerSettings.restAfterSet(RestTimerPrefs(enabled = false), rest))
+        assertEquals(0, RestTimerSettings.restForLog(catalog, 1))
+        val mixed = catalog + step.copy(restSeconds = 45)
+        assertEquals(0, RestTimerSettings.restForLog(mixed, 0))
+        assertEquals(45, RestTimerSettings.restForLog(mixed, 2))
+    }
+
 
     @Test
     fun `defaults are today's behaviour - On, 60 s`() {

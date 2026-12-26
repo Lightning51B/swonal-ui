@@ -119,7 +119,6 @@ function BootstrapStatusScreen({
 }
 
 function AuthenticatedApp({ onAuthLock }: { onAuthLock: () => void }) {
-  const swonal = useSwonalState();
   const [pathname] = useState(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
@@ -127,6 +126,7 @@ function AuthenticatedApp({ onAuthLock }: { onAuthLock: () => void }) {
 
   const isCompanion = pathname.startsWith('/companion');
   const isExplicitKiosk = pathname.startsWith('/kiosk');
+  const swonal = useSwonalState(isExplicitKiosk || pathname === '/');
   const isSettings = pathname.startsWith('/settings');
   const isAdmin = pathname.startsWith('/admin');
   const isHistory = pathname.startsWith('/history');

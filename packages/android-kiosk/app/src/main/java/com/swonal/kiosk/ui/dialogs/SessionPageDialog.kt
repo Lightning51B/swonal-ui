@@ -190,7 +190,20 @@ class SessionPageDialog : BaseSwonalDialog() {
             card().apply {
                 if (rest) addView(label("PREVIOUS SET",19,true))
                 block(label(name,29),6)
-                block(label("$reps reps   ·   $weight",24,true),6)
+                if (rest) {
+                    val stats = LinearLayout(context)
+                    fun metric(value: String, caption: String) {
+                        stats.addView(LinearLayout(context).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(label(value, 38))
+                            addView(label(caption, 19, true))
+                        }, LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                    metric(reps.toString(), "Reps")
+                    metric(BarWeight.compact(log.weightLb,ui.activeUnit,bar), BarWeight.unitLabel(ui.activeUnit,bar))
+                    block(stats, 8)
+                    block(label("✓  Set logged", 19).apply { setTextColor(palette.accentInk) }, 8)
+                } else block(label("$reps reps   ·   $weight",24,true),6)
                 if (selected == log.id) block(label("Set ${log.setNumber}   ·   ${log.mode}",22))
                 isFocusable = true
                 setOnClickListener {

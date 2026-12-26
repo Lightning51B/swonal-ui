@@ -201,7 +201,7 @@ class RepAdjustRepositoryTest {
     }
 
     /** Starts a calf raise routine of two sets of [targetReps], weight off, and clears the start's motor commands. */
-    private suspend fun Harness.startRoutine(targetReps: Int, duration: Int? = null, rest: Int = 60) {
+    private suspend fun Harness.startRoutine(targetReps: Int, duration: Int? = null, rest: Int = 60, source: String? = null) {
         val ui = repo.uiStateFlow.value
         repo.startWorkoutTemplate(
             WorkoutTemplate(
@@ -216,7 +216,7 @@ class RepAdjustRepositoryTest {
                             WorkoutBlockItem(
                                 exerciseId = ui.exercises.first { it.name == "Resisted Calf Raise" }.id,
                                 sets = 2,
-                                targetReps = targetReps, targetSeconds = duration,
+                                targetReps = targetReps, targetSeconds = duration, sourceSet = source,
                                 targetWeightLb = 20.0
                             )
                         )
@@ -257,6 +257,18 @@ class RepAdjustRepositoryTest {
 
     /** The V1 board zeroes its counter in the frame that turns the weight off. */
     private fun Harness.weightOff() = repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = false, repCount = 0))
+
+    @Test
+    fun `catalog workout without timed breaks uses profile rest after the logged set`() = withRepo {
+        startRoutine(targetReps = 5, rest = 0, source = "Block 1 · Round 1")
+        repo.logCompletedSet(5)
+        withTimeout(5000) {
+            while (repo.uiStateFlow.value.currentStepIdx != 1 || repo.uiStateFlow.value.restSecondsRemaining <= 0) delay(20)
+        }
+        assertNull(repo.uiStateFlow.value.previewLogId)
+        assertNotNull(repo.uiStateFlow.value.sessionState.restTimerEndsAt)
+        assertEquals(listOf(5), loggedReps())
+    }
 
     @Test
     fun `zero rest advances with a preview only for a logged set`() = withRepo {
