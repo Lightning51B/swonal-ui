@@ -349,6 +349,30 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       setPage('home');
     }
   }, [homeOwner, inTraining]);
+  const returnFromPage = useCallback((dialog: HTMLDialogElement) => {
+    // Follow the visible header, including nested photo and setup pages.
+    const back = dialog.querySelector<HTMLButtonElement>(
+      ':scope > .console-page > header button[aria-label="Back"], :scope > div:not([hidden]) > .console-page > header button[aria-label="Back"], .console-library:not([hidden]) [data-program-back]'
+    );
+    if (back) back.click();
+    else if (page === 'profiles' || page === 'switch') return true;
+    else if (page === 'home' && !inTraining) setPage('profiles');
+    else if (page === 'library' && !fromLift) setPage('home');
+    else return false;
+    return true;
+  }, [page,inTraining,fromLift]);
+  useEffect(()=>{
+    if (!libraryOpen) return;
+    // Changing pages can detach the focused button. Escape then targets the document.
+    function escape(event: KeyboardEvent) {
+      const dialog = libraryDialogRef.current;
+      if (event.key !== 'Escape' || event.defaultPrevented || !dialog?.open ||
+          document.querySelector('dialog[open]:not(.console-window)')) return;
+      if (returnFromPage(dialog)) event.preventDefault();
+    }
+    window.addEventListener('keydown',escape);
+    return ()=>window.removeEventListener('keydown',escape);
+  },[libraryOpen,returnFromPage]);
   const openSession = (finish = false) => {
     if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
     openLibrary('routines');
@@ -2834,24 +2858,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       <dialog
         ref={libraryDialogRef}
         closedby="any"
-        onCancel={event=>{
-          // Use the visible page's own return action, including nested photo and setup pages.
-          const back = event.currentTarget.querySelector<HTMLButtonElement>(
-            ':scope > .console-page > header button[aria-label="Back"], :scope > div:not([hidden]) > .console-page > header button[aria-label="Back"], .console-library:not([hidden]) [data-program-back]'
-          );
-          if (back) {
-            event.preventDefault();
-            back.click();
-          } else if (page === 'profiles' || page === 'switch') {
-            event.preventDefault();
-          } else if (page === 'home' && !inTraining) {
-            event.preventDefault();
-            setPage('profiles');
-          } else if (page === 'library' && !fromLift) {
-            event.preventDefault();
-            setPage('home');
-          }
-        }}
+        onCancel={event=>{if (returnFromPage(event.currentTarget)) event.preventDefault();}}
         onClose={() => { setLibraryOpen(false); setHomeOwner(undefined); setPage('library'); setSetupId(undefined); setSelection(undefined); setFromLift(false); }}
         style={homeOwner || fromLift ? { width: '100%', maxWidth: '100%', height: '100%', maxHeight: '100%', borderRadius: 0,
           background: 'radial-gradient(ellipse at top right, var(--accent-muted), transparent 50%), var(--bg-canvas)' } : undefined}
