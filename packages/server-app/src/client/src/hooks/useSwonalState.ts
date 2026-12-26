@@ -76,7 +76,7 @@ import { nextFreeLiftExercise } from '../utils/freeLiftNavigation';
 import { findMissingExerciseId } from '../utils/missingExercise';
 import { endOfSetCueDelayMs, type LoggedSetMark, repCueFor, repCueTarget } from '../utils/repCues';
 import { applyCompletedSession } from '../utils/routineList';
-import { canCombineModes, coachModePick, freeLiftMode, type ModePick, pillModePick } from '../utils/modePicks';
+import { assistAddsToMode, canCombineModes, coachModePick, freeLiftMode, type ModePick, pillModePick } from '../utils/modePicks';
 import { parseRoutineModes } from '../utils/routineModes';
 import { autoStepFieldForLog, nextStepFieldForLog, restFieldForStep, isTimedOnly, setPlanForStep } from '../utils/setPlan';
 import {
@@ -448,6 +448,8 @@ export function useSwonalState() {
   const [lastPrBanner, setLastPrBanner] = useState<string | null>(null);
   const [soundMuted, setSoundMuted] = useState(false);
   const [demoPipMap, setDemoPipMap] = useState<Record<string, boolean>>({});
+  // Bumped on every `themes_updated` broadcast, so the Themes page refetches the household theme library.
+  const [themesRevision, setThemesRevision] = useState(0);
   const [overloadSuggestion, setOverloadSuggestion] = useState<OverloadSuggestion | null>(null);
   const [vbtMetrics, setVbtMetrics] = useState<VbtMetrics>({
     currentVelocity: 0,
@@ -1942,6 +1944,8 @@ export function useSwonalState() {
           ) {
             if (msg.type === 'templates_updated' || msg.type === 'exercises_updated') invalidateWorkoutData();
             void refreshBootstrapRef.current();
+          } else if (msg.type === 'themes_updated') {
+            setThemesRevision((n) => n + 1);
           } else if (msg.type === 'music_updated') {
             if (activeUserIdRef.current) {
               void refreshMusicRef.current(activeUserIdRef.current, activeProviderIdRef.current);
@@ -3355,6 +3359,7 @@ export function useSwonalState() {
     setWeightEnabled,
     setWeightMode,
     tapModePill,
+    assistAdds: assistAddsToMode(telemetry.profile_mode, canCombineModes(daemonCompositeModes, telemetry.profile_mode)),
     setDaemonCompositeModes,
     machineMaxLb,
     machineModel,
@@ -3407,6 +3412,7 @@ export function useSwonalState() {
     exercisesLoaded,
     serverMode,
     isSyncHub: serverMode === 'sync-hub',
+    themesRevision,
     tonalSyncConnected,
     experimentalModesEnabled,
     setExperimentalModesEnabled,
