@@ -1,3 +1,4 @@
+import { CompanionHome, type HomeDestination } from './CompanionHome';
 import { isTimedOnly } from '../utils/setPlan';
 import { shouldQueueAfterStart } from '../utils/workoutStart';
 import { requiresProgramTargets, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../../routineCompatibility';
@@ -140,7 +141,7 @@ const MuscleRecoveryMap = lazy(() =>
 );
 
 type SwonalHookReturn = ReturnType<typeof useSwonalState>;
-type CompanionTab = 'remote' | 'builder' | 'history' | 'friends';
+type CompanionTab = 'home' | 'remote' | 'builder' | 'history' | 'friends';
 
 const BLOCK_TYPES: BlockType[] = ['WARMUP', 'STRAIGHT_SET', 'SUPERSET', 'CIRCUIT'];
 /** The Voice reply line before anything is heard, and again once another lifter is active. */
@@ -324,12 +325,32 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   const musicDialogRef = useRef<HTMLDialogElement>(null);
   const workoutPickerDialogRef = useRef<HTMLDialogElement>(null);
 
-  const beginSelection = useWorkoutSelection(activeUser?.id, tab);
+  const [homeRoute, setHomeRoute] = useState<{ owner: string; destination: HomeDestination }>();
+  const destination = homeRoute?.owner === activeUser?.id ? homeRoute?.destination : undefined;
+  const beginSelection = useWorkoutSelection(activeUser?.id, destination ?? tab);
   const selectTab = useCallback((nextTab: CompanionTab) => {
+    setHomeRoute(undefined);
     setTab(nextTab);
     if (nextTab !== 'remote') setCameraOwner(null);
     scrollContainerRef.current?.scrollTo({ top: 0 });
   }, []);
+
+  function openHomeDestination(target: HomeDestination) {
+    if (!activeUser || (!isSyncHub && telemetry.weight_enabled)) return;
+    if (target === 'remote') { if (!isSyncHub) selectTab('remote'); return; }
+    selectTab(target === 'history' ? 'history' : 'builder');
+    setHomeRoute({ owner: activeUser.id, destination: target });
+  }
+
+  useLayoutEffect(() => {
+    if (homeRoute && !destination) selectTab(isSyncHub ? 'history' : 'remote');
+    if (isSyncHub || (tab !== 'home' && !destination)) return;
+    if (telemetry.weight_enabled || swonal.safetyEvent) {
+      selectTab('remote');
+      return;
+    }
+    return subscribeLiveTelemetry(frame => { if (frame.weight_enabled) selectTab('remote'); });
+  }, [homeRoute, destination, tab, isSyncHub, telemetry.weight_enabled, swonal.safetyEvent, subscribeLiveTelemetry, selectTab]);
 
   const showInitialBootstrapState = shouldShowBootstrapScreen(bootstrapState);
   const cameraProfile = activeUser?.id ?? '';
@@ -2078,6 +2099,18 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
             </section>
           ) : null}
 
+          {!showInitialBootstrapState && activeUser && (isSyncHub || (!telemetry.weight_enabled && !swonal.safetyEvent)) && (
+            <div className="space-y-3">
+              {tab === 'home' ? <CompanionHome name={activeUser.name} syncHub={isSyncHub} programs={swonal.programsAvailable}
+                ongoing={!!sessionState.activeSessionId || !!swonal.routineSteps.length || sessionState.partnerModeEnabled || !!sessionState.queuedWorkout}
+                open={openHomeDestination}/> :
+                <button type="button" className="elevated-pill min-h-12 px-5 rounded-xl font-bold text-[var(--accent-ink)]"
+                  onClick={() => selectTab('home')}>{destination ? '‹ Home' : 'Home'}</button>}
+              {!isSyncHub && (tab === 'home' || destination) && <button type="button"
+                className="min-h-12 px-5 rounded-xl font-bold bg-red-700 text-white" onClick={() => setWeightEnabled(false)}>WEIGHT OFF</button>}
+            </div>
+          )}
+
           {!showInitialBootstrapState && !isSyncHub && tab === 'remote' && (
           <>
             <section className={`surface-card rounded-3xl ${cameraEnabled ? 'p-3 space-y-3' : 'p-5 space-y-5'}`}>
@@ -2737,7 +2770,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
         {!showInitialBootstrapState && tab === 'builder' && (
           <div className="space-y-4">
-            {activeUser && swonal.programsAvailable && <TrainingPrograms beginSelection={beginSelection} sessions={swonal.sessions} companion={!isSyncHub && telemetry.weight_enabled ? 'locked' : 'available'} server={isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
+            {activeUser && destination !== 'routines' && swonal.programsAvailable && <TrainingPrograms initialWorkouts={destination === 'workouts'} beginSelection={beginSelection} sessions={swonal.sessions} companion={!isSyncHub && telemetry.weight_enabled ? 'locked' : 'available'} server={isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
               busy={swonal.busy !== null} onStart={tpl => {
                 const current = beginSelection();
                 void startWorkoutTemplate(tpl, isSyncHub).then(result => {
