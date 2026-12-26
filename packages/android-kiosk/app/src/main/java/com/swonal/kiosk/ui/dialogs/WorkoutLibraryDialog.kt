@@ -29,6 +29,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.swonal.kiosk.R
 import com.swonal.kiosk.ui.ProgramWeekView
+import com.swonal.kiosk.ui.ProgramWeek
 import com.swonal.kiosk.ui.programWorkoutName
 import com.swonal.kiosk.db.ProgramRun
 import com.swonal.kiosk.db.ShelfEdit
@@ -256,7 +257,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         if (isFullScreen) {
             val title = when (initialEntry) {
                 HomeLibrary.WORKOUTS.name -> "Workouts"
-                HomeLibrary.PROGRAMS.name -> "Programs"
+                HomeLibrary.PROGRAMS.name -> if (arguments?.getString("planId") == null) "Programs" else "Program detail"
                 HomeLibrary.EXERCISES.name -> "Exercises"
                 else -> "Saved routines"
             }
@@ -403,6 +404,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         plan: TrainingProgram,
         templates: Map<String, WorkoutTemplate>,
         initialDay: Long? = null,
+        resumeId: String? = null,
         bindPicker: (ProgramWeekView) -> Unit = {}
     ): LinearLayout {
         val panel = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
@@ -415,7 +417,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             exercises.mapValues { it.value.muscleGroup }, initialDay,
             onSelection = { preview.removeAllViews() }
         ) { day ->
-            if (preview.childCount > 0) {
+            val next = templates[plan.nextActiveTemplateId()]
+            if (isFullScreen && initialDay == null && next != null && dates.getOrNull(plan.completed) == day) {
+                preview(next, plan, resumeId)
+            } else if (preview.childCount > 0) {
                 preview.removeAllViews()
             } else {
                 fun show(id: String?, history: List<String>?) {
@@ -659,6 +664,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                if (current() && isFullScreen && arguments?.getString("planId") == activePlan?.id) {
+                    host.programRow(makePillButton("Could not check saved progress. Retry") { renderContent() })
+                    return@launch
+                }
                 null
             }
             if (!current()) return@launch
@@ -699,12 +708,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 val templates = r.uiStateFlow.value.templates.filter { it.userId == user.id }.associateBy { it.id }
                 val date = requireArguments().getLong("date")
                 val next = templates[focus.nextActiveTemplateId()]
-                if (isFullScreen && resumeId == null && next != null &&
+                val interrupted = resumeId.takeIf { focus.id == activePlan?.id }
+                if (isFullScreen && next != null &&
                     focus.calendarDays(localDay(System.currentTimeMillis())).getOrNull(focus.completed) == date) {
                     showingDay = false
                     host.addView(pageTitle(focus.name,38))
-                    host.addView(programCard(focus, plans, templates, true, null))
-                    host.post { if (current() && host.isShown) preview(next,focus) }
+                    host.addView(programCard(focus, plans, templates, true, interrupted))
+                    host.post { if (current() && host.isShown) preview(next,focus,interrupted) }
                     return@launch
                 }
                 renderProgramDay(host, focus, date, templates,
@@ -802,7 +812,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         if (expanded) {
             details.visibility = View.VISIBLE
         }
-        details.programRow(programCalendar(plan, templates))
+        details.programRow(programCalendar(plan, templates, resumeId = resumeId))
         val compact = isFullScreen && expanded
         val management = if (compact) LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
@@ -812,6 +822,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val next = templates[days.getOrNull(plan.completed)]
         if (next != null && plan.state.status=="active") {
             details.programStartActions(plan, next, resumeId)
+            if (compact && resumeId != null) {
+                management.programRow(makePillButton("Start from the beginning") { preview(next, plan) })
+            }
         } else details.addView(makeSectionLabel(if (plan.completed == days.size) "Program complete" else plan.state.status))
         if (compact) {
             details.programRow(makePillButton("Manage program and schedule") {
@@ -838,6 +851,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     private fun LinearLayout.programStartActions(plan: TrainingProgram, next: WorkoutTemplate, resumeId: String?) {
+        if (isFullScreen) {
+            programRow(makeAccentButton("Continue workout") { preview(next, plan, resumeId) }.apply {
+                minimumHeight = dp(76)
+                textSize = 26f
+            })
+            return
+        }
         if (resumeId != null) {
             val button = makeAccentButton("Resume interrupted workout") {
                 if (canRecover(plan.userId)) startCurrentProgramWorkout(plan, next.id, resumeId)
@@ -848,9 +868,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             recoveryAction = plan.userId to button
             programRow(button)
         }
-        programRow(makeAccentButton(if (isFullScreen) "Continue workout" else "Start next · ${next.name}") {
-            if (isFullScreen) preview(next,plan) else startCurrentProgramWorkout(plan, next.id)
-        }.apply { if (isFullScreen) { minimumHeight = dp(76); textSize = 26f } })
+        programRow(makeAccentButton("Start next · ${next.name}") { startCurrentProgramWorkout(plan, next.id) })
     }
 
     private fun startCurrentProgramWorkout(plan: TrainingProgram, expectedId: String, resumeId: String? = null) {
@@ -2554,7 +2572,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             ui.routineSteps.isEmpty() && ui.sessionState.activeSessionId == arguments?.getString("session"))
     }
 
-    private fun preview(template: WorkoutTemplate, plan: TrainingProgram? = null) {
+    private fun preview(template: WorkoutTemplate, plan: TrainingProgram? = null, resumeId: String? = null) {
         if (!isFullScreen) {
             repo.startWorkoutTemplate(template)
             returnToLift()
@@ -2564,16 +2582,38 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val steps = Units.flattenTemplateBlocks(template.blocks)
         val exercises = repo.uiStateFlow.value.exercises.associateBy { it.id }
         val page = createCardRoot(30)
-        page.addView(makePillButton("‹   Workout preview") { closePage() }.apply { minimumHeight = dp(62); textSize = 22f })
+        page.addView(LinearLayout(requireContext()).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(makePillButton("‹") { closePage() }.apply {
+                textSize = 30f
+                contentDescription = "Back"
+            }, dp(68), dp(64))
+            addView(pageTitle("Workout preview", 25).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0,-2,1f))
+            addView(Space(context), dp(68), dp(64))
+        })
         val title = plan?.let { programWorkoutName(it, template, exercises.mapValues { entry -> entry.value.muscleGroup }) }
         page.addView(pageTitle(title ?: template.name,44))
         val moves = steps.indices.filter { i -> i == 0 || steps[i].setNumber == 1 ||
             steps[i].exerciseId != steps[i-1].exerciseId || steps[i].accessory != steps[i-1].accessory }
         page.addView(pageTitle("${moves.size} ${if (moves.size == 1) "movement" else "movements"}  ·  ${steps.size} ${if (steps.size == 1) "set" else "sets"}",24))
-        if (plan != null) page.addView(pageTitle("${plan.name}  ·  Workout ${plan.completed + 1}",24))
+        if (plan != null) {
+            val week = ProgramWeek(plan, plan.calendarDays(localDay(System.currentTimeMillis())))
+            val day = (week.initial - week.start) % 7 + 1
+            page.programRow(previewCard().apply {
+                orientation = LinearLayout.VERTICAL
+                addView(previewText("PROGRAM  ·  WEEK ${week.page(week.initial) + 1}, DAY $day", 18, true))
+                addView(previewText(plan.name, 30))
+            })
+        }
         val first = steps.firstOrNull()
         val movement = exercises[first?.exerciseId]
-        if (first != null && movement != null) {
+        if (resumeId != null && plan != null) {
+            val resume = makeAccentButton("▶   Resume workout") {
+                if (page.isShown && canRecover(plan.userId)) startVerified(template, plan, resumeId)
+            }.apply { minimumHeight = dp(82); textSize = 28f }
+            recoveryAction = plan.userId to resume
+            page.addView(resume)
+        } else if (first != null && movement != null) {
             page.addView(makeAccentButton("▶   Start workout") {
                 if (!page.isShown || !canBrowse(repo.uiStateFlow.value)) return@makeAccentButton
                 chooseMovement(movement, first) { startVerified(template, plan) }
@@ -2586,21 +2626,52 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             val step = steps[index]
             val group = steps.subList(index, moves.getOrNull(i+1) ?: steps.size)
             val ex = exercises[step.exerciseId]
-            val detail = listOfNotNull(step.accessory ?: ex?.accessory, if (group.size == 1) "1 set" else "${group.size} sets",
-                group.map { it.targetLabel() }.distinct().joinToString(" / ")).joinToString("   ·   ")
-            sequence.programRow(makeCardHeading("${i+1}   ${ex?.name ?: "Unavailable"}", detail).apply {
-                background = palette.elevatedPillDrawable(resources.displayMetrics.density,16f)
-                setPadding(dp(20),dp(16),dp(20),dp(16))
-                (getChildAt(0) as TextView).textSize = 26f
-                (getChildAt(1) as? TextView)?.textSize = 20f
-                if (ex != null) setOnClickListener { if (isShown) chooseMovement(ex,step,true) { closePage() } }
+            sequence.programRow(previewCard().apply {
+                addView(previewText("${i+1}", 23).apply {
+                    gravity = Gravity.CENTER
+                    setTextColor(palette.accentInk)
+                    background = palette.elevatedPillDrawable(resources.displayMetrics.density, 10f)
+                }, dp(64), dp(76))
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(18),0,dp(12),0)
+                    addView(previewText(ex?.name ?: "Unavailable", 26))
+                    addView(previewText(step.accessory ?: ex?.accessory.orEmpty(), 19, true))
+                }, LinearLayout.LayoutParams(0,-2,1f))
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.END
+                    addView(previewText(if (group.size == 1) "1 set" else "${group.size} sets", 22))
+                    addView(previewText(group.map { it.targetLabel() }.distinct().joinToString(" / "), 19, true).apply {
+                        maxWidth = dp(228)
+                        gravity = Gravity.END
+                    })
+                })
+                if (ex != null) {
+                    isFocusable = true
+                    setOnClickListener { if (isShown) chooseMovement(ex, step, true) { closePage() } }
+                }
             })
         }
         previewOrigin = libraryFrame.childCount
         pushPage(page)
     }
 
-    private fun startVerified(template: WorkoutTemplate, plan: TrainingProgram?) {
+    private fun previewCard() = LinearLayout(requireContext()).apply {
+        background = palette.elevatedPillDrawable(resources.displayMetrics.density,16f)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(20),dp(16),dp(20),dp(16))
+    }
+
+    private fun previewText(value: String, size: Int, muted: Boolean = false) = TextView(requireContext()).apply {
+        text = value
+        textSize = size.toFloat()
+        typeface = if (muted) SwonalFonts.sansRegular(context) else SwonalFonts.sansBold(context)
+        setTextColor(if (muted) palette.textMuted else palette.textPrimary)
+        setPadding(0,dp(3),0,dp(3))
+    }
+
+    private fun startVerified(template: WorkoutTemplate, plan: TrainingProgram?, resumeId: String? = null) {
         val r = repo
         if (preparing || !canBrowse(r.uiStateFlow.value)) return
         if (!r.workoutScreenMayChange()) {
@@ -2614,12 +2685,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             try {
                 val current = if (plan != null) r.localEngine.db.currentProgramTemplate(plan.userId,plan.id,template.id,plan)
                     else r.localEngine.db.getTemplateById(template.id)
+                val stillInterrupted = resumeId == null || (plan != null && r.localEngine.db.interruptedSession(plan) == resumeId)
                 if (!isResumed || parentFragmentManager.isStateSaved || !page.isShown ||
                     !canBrowse(r.uiStateFlow.value) || !r.workoutScreenMayChange() || generation != r.exerciseSelectionGeneration()) return@launch
-                if (current == null || current.userId != template.userId || current.blocks != template.blocks ||
+                if (!stillInterrupted || current == null || current.userId != template.userId || current.blocks != template.blocks ||
                     current.archivedAt != template.archivedAt) {
                     Toast.makeText(context,"Workout changed. Return to the library to refresh.",Toast.LENGTH_LONG).show()
-                } else if (r.startWorkoutTemplateIfCurrent(current,generation)) returnToLift()
+                } else if ((resumeId == null || canRecover(current.userId)) &&
+                    r.startWorkoutTemplateIfCurrent(current, generation, resumeId)) returnToLift()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 if (isResumed) Toast.makeText(context,"Could not verify workout. Try again.",Toast.LENGTH_LONG).show()

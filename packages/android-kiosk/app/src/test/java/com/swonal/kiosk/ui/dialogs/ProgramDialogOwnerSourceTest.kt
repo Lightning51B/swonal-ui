@@ -9,6 +9,17 @@ class ProgramDialogOwnerSourceTest {
     private val source = File("src/main/java/com/swonal/kiosk/ui/dialogs/WorkoutLibraryDialog.kt").readText()
 
     @Test
+    fun `the current scheduled day opens the preview even with saved progress`() {
+        val day = source.substringAfter("if (showingDay && focus != null)").substringBefore("renderProgramDay(host")
+        assertTrue(!day.contains("resumeId == null"))
+        assertTrue(day.contains("preview(next,focus,interrupted)"))
+        val preview = source.substringAfter("private fun preview(template:").substringBefore("private fun chooseMovement(")
+        assertTrue(preview.contains("startVerified(template, plan, resumeId)"))
+        assertTrue(preview.contains("interruptedSession(plan) == resumeId"))
+        assertTrue(preview.contains("startWorkoutTemplateIfCurrent(current, generation, resumeId)"))
+    }
+
+    @Test
     fun `open programs are rebuilt when repository identity or lock changes`() {
         val observer = source.substringAfter("override fun onViewCreated(").substringBefore("override fun onDestroyView()")
         assertTrue(observer.contains("repo.uiStateFlow.collect"))
