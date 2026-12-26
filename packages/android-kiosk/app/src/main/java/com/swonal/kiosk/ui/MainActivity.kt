@@ -113,6 +113,7 @@ import com.swonal.kiosk.ui.dialogs.SpotifyPairDialog
 import com.swonal.kiosk.ui.dialogs.SwocialDialog
 import com.swonal.kiosk.ui.dialogs.WeightKeypadDialog
 import com.swonal.kiosk.ui.dialogs.WorkoutLibraryDialog
+import com.swonal.kiosk.ui.dialogs.TrainingHomeDialog
 import com.swonal.kiosk.ui.history.CelebrationGuard
 import com.swonal.kiosk.ui.history.PrCelebration
 import com.swonal.kiosk.ui.history.PrCelebrationOverlay
@@ -133,6 +134,7 @@ private const val NO_ARM_TARGET_KEY = "no-exercise"
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityKioskBinding
+    private val trainingPanel by lazy { TrainingPanel(binding, app.repository) }
     private val programStrip by lazy { ProgramStrip(binding.programStrip, app.repository, { currentPalette },
         open = ::showProgram) }
     private lateinit var floatingTrainerCamera: FloatingTrainerCamera
@@ -327,6 +329,7 @@ class MainActivity : AppCompatActivity() {
             this,
             object : androidx.activity.OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    if (trainingPanel.close()) return
                     val media = app.mediaStageController.stateFlow.value
                     if (media.isActive && media.isExpanded) {
                         app.mediaStageController.minimize()
@@ -338,6 +341,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
+        binding.btnHome.setOnClickListener {
+            val ui = app.repository.uiStateFlow.value
+            val owner = ui.activeUser?.id ?: return@setOnClickListener
+            if (!ui.authRequired && !ui.authChecking && !app.repository.isWeightCurrentlyEngaged()) {
+                showDialogOnce(TrainingHomeDialog.TAG) { TrainingHomeDialog.forOwner(owner) }
+            }
+        }
         binding.btnCalendar.setOnClickListener { showProgram(null, null) }
         observeStateFlows()
         renderBootMotorNotice()
@@ -517,6 +527,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        trainingPanel.close()
         profileMenu?.dismiss()
         super.onStop()
         audioPopup?.dismiss()
@@ -994,6 +1005,7 @@ class MainActivity : AppCompatActivity() {
         val sansBlack = SwonalFonts.sans(this, family, FontRole.BLACK)
 
         // Display & label weights
+        binding.btnHome.typeface = sansBold
         binding.btnCalendar.typeface = sansBold
         binding.tvExerciseTitle.typeface = sansBlack
         binding.tvRoutinePill.typeface = sansExtraBold
@@ -1034,17 +1046,7 @@ class MainActivity : AppCompatActivity() {
 
         // Top Bar Controls
         binding.btnPartnerMode.setOnClickListener { anchor ->
-            val ui = repo.uiStateFlow.value
-            if (ui.sessionState.partnerModeEnabled) {
-                repo.setPartnerMode(false)
-            } else if (ui.users.size > 2) {
-                val activeId = ui.activeUser?.id ?: return@setOnClickListener
-                showProfileMenu(anchor, ui.users.filter { it.id != activeId }, null) { partner ->
-                    repo.setPartnerMode(true, partner.id, activeId)
-                }
-            } else {
-                repo.setPartnerMode(true)
-            }
+            startWorkIn(anchor)
         }
         binding.btnCompanionQr.setOnClickListener {
             showDialogOnce("qr") { CompanionQrDialog() }
@@ -2407,6 +2409,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderDiscreteUiState(ui: KioskUiState, telemetry: TelemetryFrame) {
+        trainingPanel.invalidateIfStale()
         // 1. Opaque Auth Lock Privacy Scrim + Dialog
         binding.authLockScrim.visibility = if (ui.authRequired) View.VISIBLE else View.GONE
         if (ui.authRequired) {
@@ -2502,6 +2505,11 @@ class MainActivity : AppCompatActivity() {
 
         // 8. Prev / Next & Form Demo (fixed-size slot = zero layout jump)
         val inRoutine = ui.routineSteps.isNotEmpty()
+        binding.trainingContext.text = when {
+            ui.sessionState.partnerModeEnabled -> "Work In"
+            inRoutine -> "Guided workout"
+            else -> "Free Lift"
+        }
         binding.btnPrevExercise.contentDescription = if (inRoutine) "Previous step" else "Previous exercise"
         binding.btnNextExercise.contentDescription = if (inRoutine) "Next step" else "Next exercise"
 
@@ -2519,7 +2527,8 @@ class MainActivity : AppCompatActivity() {
                 binding.tvCenteredStepStatus.visibility = View.VISIBLE
                 binding.tvCenteredStepStatus.text = "${ui.currentStep?.note ?: ui.currentStep?.sourceSet ?: ui.activeTemplateName} • Step ${ui.currentStepIdx + 1} / ${ui.routineSteps.size}"
             } else {
-                binding.tvCenteredStepStatus.visibility = View.GONE
+                binding.tvCenteredStepStatus.visibility = View.VISIBLE
+                binding.tvCenteredStepStatus.text = if (mediaUrl.isNullOrBlank()) "No demo available" else "Form demo paused"
             }
             binding.btnRestoreFormDemo.visibility =
                 if (!mediaUrl.isNullOrBlank() && !ui.showDemoPip) View.VISIBLE else View.GONE
@@ -2673,6 +2682,7 @@ class MainActivity : AppCompatActivity() {
      * coach bar change) once live telemetry confirms the weight off ([com.swonal.kiosk.net.SwonalRepository.workoutScreenMayChange]).
      */
     private fun onWeightObserved(engagedNow: Boolean) {
+        if (engagedNow) trainingPanel.close()
         // A theme pack font / corner style held back while the weight was on (gated on its own signal).
         if (!engagedNow) applyHeldThemeStyle()
         if (!engagedNow && programStrip.pending) programStrip.applyDeferred()
@@ -2894,6 +2904,10 @@ class MainActivity : AppCompatActivity() {
         val key = if (ex == null) NO_ARM_TARGET_KEY else "${ArmSetupDiagram.targetKey(ex)}|${alignment?.status}"
         if (key == lastArmSyncKey && arms == lastArmDiagramArms) return
         lastArmSyncKey = key
+        binding.setupSelector.text = alignment?.let {
+            val prefix = if (it.status == ArmAlignmentStatus.ALIGNED) "" else "Check · "
+            "$prefix${it.targetText}  ⌄"
+        } ?: "Setup  ⌄"
 
         val diagram = ArmSetupDiagram.build(frame, ex, lastArmDiagram)
         lastArmDiagram = diagram
@@ -2994,6 +3008,8 @@ class MainActivity : AppCompatActivity() {
         val d = resources.displayMetrics.density
         // A weight pill lights for the weight part, an assist pill for the assist: "chains+burnout" lights both.
         val weightPart = ModeCombos.weightPart(norm)
+        val modeName = norm.replace('_', ' ').replace("+", " + ").uppercase(Locale.US)
+        binding.modeSelector.text = if (effPct > 0) "$modeName · $effPct%  ⌄" else "$modeName  ⌄"
         val assistPart = ModeCombos.assistPart(norm)
         val modes = listOf(
             Triple("standard", "Standard", binding.btnModeStandard),
@@ -3066,6 +3082,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.btnCalendar.visibility = if (ui.activeUser == null) View.GONE else View.VISIBLE
+        binding.btnHome.visibility = binding.btnCalendar.visibility
+        binding.btnHome.setTextColor(currentPalette.accentInk)
         binding.btnCalendar.setTextColor(currentPalette.textPrimary)
     }
 
@@ -3195,6 +3213,7 @@ class MainActivity : AppCompatActivity() {
         // Surface Cards + Material Elevations (gives Light Mode crisp diffused depth)
         // Zero elevation on translucent cards prevents Android 6.0 (API 23) Mali-T860 sharp rectangular
         // shadow bleed behind rounded corners (especially visible in Light mode).
+        trainingPanel.style(p)
         binding.topStatusBar.background = p.surfaceCardDrawable(d, 18f)
         binding.exerciseHeaderCard.background = p.surfaceCardDrawable(d, 18f)
         binding.formDemoCard.background = p.surfaceCardDrawable(d, 14f)
@@ -4114,6 +4133,33 @@ class MainActivity : AppCompatActivity() {
             return
         }
         showDialogOnce(SpotifyPairDialog.TAG) { SpotifyPairDialog.newInstance(userId) }
+    }
+
+    internal fun openHomeLibrary(args: android.os.Bundle) {
+        showDialogOnce("library") { WorkoutLibraryDialog().apply { arguments = args } }
+    }
+
+    internal fun openHomeSettings() {
+        showDialogOnce("app_settings") { com.swonal.kiosk.ui.dialogs.AppSettingsDialog() }
+    }
+
+    internal fun openHomeWorkIn() {
+        startWorkIn(binding.btnHome)
+    }
+
+    private fun startWorkIn(anchor: View) {
+        val repo = app.repository
+        val ui = repo.uiStateFlow.value
+        if (ui.sessionState.partnerModeEnabled) {
+            repo.setPartnerMode(false)
+        } else if (ui.users.size > 2) {
+            val activeId = ui.activeUser?.id ?: return
+            showProfileMenu(anchor, ui.users.filter { it.id != activeId }, null) { partner ->
+                repo.setPartnerMode(true, partner.id, activeId)
+            }
+        } else {
+            repo.setPartnerMode(true)
+        }
     }
 
     private fun showDialogOnce(tag: String, factory: () -> androidx.fragment.app.DialogFragment) {

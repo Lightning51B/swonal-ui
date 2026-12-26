@@ -103,22 +103,34 @@ class WorkoutScreenLayoutXmlTest {
     }
 
     @Test
-    fun `the screen reads exercise, setup, reps, telemetry, weight, then the footer`() {
+    fun `the screen reads demo, telemetry, selectors, weight, movement, reps, next and footer`() {
         val order = byId("mainColumn")!!.children().map { it.id() }
         assertEquals(
             listOf(
-                "queuedWorkoutBanner", "programStrip", "exerciseSetupStage", "setControlDeck", "telemetrySlot",
-                "centerLoadStage", "footerRow", "musicDock"
+                "queuedWorkoutBanner", "exerciseSetupStage", "telemetrySlot", "liftSelectors",
+                "centerLoadStage", "movementNavigation", "setControlDeck", "nextRow", "footerRow"
             ),
             order.dropWhile { it != "queuedWorkoutBanner" }
         )
         val cards = byId("exerciseSetupStage")!!.children().first()
-        assertEquals(listOf("exerciseHeaderCard", "setupCard"), cards.children().map { it.id() })
+        assertEquals(listOf("exerciseHeaderCard"), cards.children().map { it.id() })
+        val panel = byId("trainingPanel")!!
+        assertEquals("gone", panel.getAttribute("android:visibility"))
+        assertEquals("match_parent", panel.getAttribute("android:layout_height"))
+        assertEquals("exerciseSetupStage", (panel.parentNode as Element).id())
+        assertEquals("match_parent", (byId("formDemoCard")!!.parentNode as Element).getAttribute("android:layout_width"))
         fun assertHolds(card: String, vararg ids: String) {
             val inside = byId(card)!!.descendantIds()
             ids.forEach { assertTrue(it in inside, "$card does not hold $it") }
         }
-        assertHolds("exerciseHeaderCard", "tvExerciseTitle", "upNextCard", "btnPrevExercise", "btnWorkoutLibrary", "btnNextExercise", "formDemoCard", "btnRestoreFormDemo")
+        assertHolds("exerciseHeaderCard", "tvExerciseTitle", "formDemoCard", "btnRestoreFormDemo")
+        assertHolds("movementNavigation", "btnPrevExercise", "btnWorkoutLibrary", "btnNextExercise")
+        assertHolds("nextRow", "upNextCard", "btnTodayRoutine")
+        assertHolds("liftSelectors", "modeSelector", "precisionSelector", "setupSelector")
+        assertHolds("trainingPanel", "setupCard", "precisionRow", "quickTools", "closeTrainingPanel")
+        assertHolds("precisionRow", "btnStepMinusLarge", "btnStepMinusSmall", "btnStepPlusSmall", "btnStepPlusLarge")
+        assertHolds("quickTools", "btnPartnerMode", "btnHistory", "btnCompanionQr", "btnCalendar", "musicDock", "programStrip")
+        assertHolds("footerRow", "quickToolsButton", "btnHeartRatePill")
         assertHolds("setupCard", "armSetupDiagram", "btnAccHandles", "btnAccBar", "btnAccRope", "btnAccStraps",
             "btnModeStandard", "btnModeEccentric", "btnModeChains", "btnModeSmartFlex", "btnModeSpotter", "btnModeBurnout", "modifierControlRow")
         assertHolds("setControlDeck", "btnRepMinus", "tvCompletedReps", "btnRepPlus", "btnCompleteSet", "btnCancelAutoComplete", "btnFinishWorkout")

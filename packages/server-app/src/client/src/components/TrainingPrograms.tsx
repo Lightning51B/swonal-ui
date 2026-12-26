@@ -455,7 +455,7 @@ export function useWorkoutSelection(userId?: string, tab?: string) {
   };
 }
 
-async function readPlans(userId: string, signal: AbortSignal): Promise<Plan[]> {
+export async function readPlans(userId: string, signal: AbortSignal): Promise<Plan[]> {
   const response = await fetch(`/api/programs?userId=${encodeURIComponent(userId)}`, { signal, cache: 'no-store' });
   if (!response.ok) throw new Error();
   const data = await response.json();
@@ -464,6 +464,7 @@ async function readPlans(userId: string, signal: AbortSignal): Promise<Plan[]> {
 }
 
 export function TrainingPrograms({
+  initialWorkouts = false,
   beginSelection,
   sessions,
   companion,
@@ -483,6 +484,7 @@ export function TrainingPrograms({
   busy: boolean;
   beginSelection: () => () => boolean;
   sessions: readonly unknown[];
+  initialWorkouts?: boolean;
   companion?: 'available' | 'locked';
   server?: boolean;
   action?: string;
@@ -496,7 +498,7 @@ export function TrainingPrograms({
       setOrder('All');
     }
   }, [companion]);
-  const [workouts, setWorkouts] = useState(false);
+  const [workouts, setWorkouts] = useState(initialWorkouts);
   const [library, setLibrary] = useState<Reference[]>([]);
   const [reference, setReference] = useState<Reference>();
   const [limit, setLimit] = useState(20);

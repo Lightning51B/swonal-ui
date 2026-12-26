@@ -82,6 +82,18 @@ import kotlinx.coroutines.withContext
  */
 class WorkoutLibraryDialog : BaseSwonalDialog() {
 
+    private val homeOwner get() = arguments?.getString("homeOwner")
+    override val isFullScreen get() = homeOwner != null
+    private var initialEntry: String? = null
+
+    private fun returnToLift() {
+        if (homeOwner != null) {
+            (parentFragmentManager.findFragmentByTag(TrainingHomeDialog.TAG) as? TrainingHomeDialog)
+                ?.dismissAllowingStateLoss()
+        }
+        dismiss()
+    }
+
     override val maxDialogWidthDp: Int = 680
     override val dismissKeyboardOnOutsideTap = true
 
@@ -165,6 +177,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         if (libraryFrame.childCount < 2) return
         libraryFrame.removeViewAt(1)
         libraryFrame.getChildAt(0).visibility = View.VISIBLE
+        if (isFullScreen) return
         val metrics = resources.displayMetrics
         dialog?.window?.setLayout(dp(maxDialogWidthDp).coerceAtMost((metrics.widthPixels * .92f).toInt()), -2)
     }
@@ -193,10 +206,17 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         savedInstanceState: Bundle?
     ): View {
         val ui = repo.uiStateFlow.value
-        if (arguments?.getBoolean("calendar") == true) selectedTab = 2
+        initialEntry = arguments?.getString("entry")
+        selectedTab = when (initialEntry) {
+            HomeLibrary.EXERCISES.name -> 1
+            HomeLibrary.WORKOUTS.name, HomeLibrary.PROGRAMS.name -> 2
+            else -> if (arguments?.getBoolean("calendar") == true) 2 else 0
+        }
         showingDay = arguments?.containsKey("date") == true
         val root = createCardRoot(18)
-        root.addView(createDialogHeader("Workout Library"))
+        if (isFullScreen) {
+            root.addView(makePillButton("‹  Home") { dismiss() }.apply { minimumHeight = dp(54) })
+        } else root.addView(createDialogHeader("Workout Library"))
 
         val tabRow = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -235,9 +255,12 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        root.addView(wrapScrollable(contentContainer, 720))
+        if (isFullScreen) {
+            root.addView(android.widget.ScrollView(requireContext()).apply { addView(contentContainer) },
+                LinearLayout.LayoutParams(-1, 0, 1f))
+        } else root.addView(wrapScrollable(contentContainer, 720))
 
-        libraryFrame = FrameLayout(requireContext()).apply { addView(root, -1, -2) }
+        libraryFrame = FrameLayout(requireContext()).apply { addView(root, -1, if (isFullScreen) -1 else -2) }
         renderContent()
         return libraryFrame
     }
@@ -275,6 +298,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (it.weightEnabled) dismissAllowingStateLoss() else refreshRecoveryAction()
                 } }
                 launch { repo.uiStateFlow.collect {
+                    if (isFullScreen && !TrainingHome.forLifter(it, homeOwner, repo.isWeightCurrentlyEngaged()).canBrowse) {
+                        dismissAllowingStateLoss()
+                        return@collect
+                    }
                     refreshRecoveryAction()
                     refreshProgramOwner()
                 } }
@@ -293,6 +320,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     override fun onDestroyView() {
         recoveryAction = null
+        if (isFullScreen) {
+            (parentFragmentManager.findFragmentByTag(TrainingHomeDialog.TAG) as? TrainingHomeDialog)?.refreshPrograms()
+        }
         super.onDestroyView()
     }
 
@@ -483,7 +513,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (current == null) renderContent()
                     else {
                         r.startWorkoutTemplate(current)
-                        dismiss()
+                        returnToLift()
                     }
                 }
             })
@@ -542,6 +572,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     private fun renderPrograms() {
+        val entry = initialEntry
+        initialEntry = null
         val r = repo
         val state = r.uiStateFlow.value
         renderedProgramUserId = state.activeUser?.id
@@ -616,10 +648,19 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             scores = loadedScores
             applyShelf(shelf)
             enrollmentHistory=plans
+            if (entry == HomeLibrary.WORKOUTS.name) {
+                showWorkouts(host)
+                return@launch
+            }
+            if (entry == HomeLibrary.PROGRAMS.name && arguments?.getString("planId") == null) {
+                host.post { if (current()) loadLibrary(host) }
+                return@launch
+            }
             val focus = plans.find { it.id == arguments?.getString("planId") }
             if (showingDay && focus != null) {
                 val templates = r.uiStateFlow.value.templates.filter { it.userId == user.id }.associateBy { it.id }
-                renderProgramDay(host, focus, requireArguments().getLong("date"), templates)
+                renderProgramDay(host, focus, requireArguments().getLong("date"), templates,
+                    resumeId.takeIf { focus.id == activePlan?.id })
                 return@launch
             }
             if (plans.isNotEmpty()) host.addView(makeSectionLabel("${user.name} · Training calendar"))
@@ -650,7 +691,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
-    private fun renderProgramDay(host: LinearLayout, focus: TrainingProgram, date: Long, templates: Map<String, WorkoutTemplate>) {
+    private fun renderProgramDay(host: LinearLayout, focus: TrainingProgram, date: Long, templates: Map<String, WorkoutTemplate>, resumeId: String?) {
         val r = repo
         val label = java.text.SimpleDateFormat("EEEE, MMM d", java.util.Locale.getDefault()).apply {
             timeZone = java.util.TimeZone.getTimeZone("UTC")
@@ -666,7 +707,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (current == null) renderContent()
                     else {
                         r.startWorkoutTemplate(current)
-                        dismiss()
+                        returnToLift()
                     }
                 }
             })
@@ -682,6 +723,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         item.accessory ?: exercise?.accessory, item.mode).joinToString(" · ")
                 }
                 host.addView(makeCardHeading(if (done == null) "Workout ${index + 1}" else if(done.skipped) "Skipped" else "✓ Completed", template?.name))
+                if (isFullScreen && index == focus.completed && template != null && focus.nextActiveTemplateId() == template.id) {
+                    host.programStartActions(focus, template, resumeId)
+                }
                 steps.forEachIndexed { i, step -> host.addView(makeSectionLabel("${i + 1}. $step")) }
             }
         }
@@ -706,19 +750,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         details.runControls(plan,plans,templates)
         val next = templates[days.getOrNull(plan.completed)]
         if (next != null && plan.state.status=="active") {
-            if (resumeId != null) {
-                val button = makeAccentButton("Resume interrupted workout") {
-                    if (canRecover(plan.userId)) startCurrentProgramWorkout(plan, next.id, resumeId)
-                }.apply {
-                    isEnabled = canRecover(plan.userId)
-                    alpha = if (isEnabled) 1f else 0.5f
-                }
-                recoveryAction = plan.userId to button
-                details.programRow(button)
-            }
-            details.programRow(makeAccentButton("Start next · ${next.name}") {
-                startCurrentProgramWorkout(plan, next.id)
-            })
+            details.programStartActions(plan, next, resumeId)
         } else details.addView(makeSectionLabel(if (plan.completed == days.size) "Program complete" else plan.state.status))
         if (plan.description.isNotEmpty()) details.addView(makeCardHeading("About", plan.description))
         var day = 0
@@ -738,13 +770,35 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         return card
     }
 
+    private fun LinearLayout.programStartActions(plan: TrainingProgram, next: WorkoutTemplate, resumeId: String?) {
+        if (resumeId != null) {
+            val button = makeAccentButton("Resume interrupted workout") {
+                if (canRecover(plan.userId)) startCurrentProgramWorkout(plan, next.id, resumeId)
+            }.apply {
+                isEnabled = canRecover(plan.userId)
+                alpha = if (isEnabled) 1f else 0.5f
+            }
+            recoveryAction = plan.userId to button
+            programRow(button)
+        }
+        programRow(makeAccentButton("Start next · ${next.name}") {
+            startCurrentProgramWorkout(plan, next.id)
+        })
+    }
+
     private fun startCurrentProgramWorkout(plan: TrainingProgram, expectedId: String, resumeId: String? = null) {
         val r = repo
         fun ready(): Boolean {
-            return isAdded && r.canEditProgramForActiveLifter(plan.userId) &&
-                (resumeId == null || canRecover(plan.userId))
+            if (!isAdded || !r.canEditProgramForActiveLifter(plan.userId)) return false
+            return if (isFullScreen || resumeId != null) canRecover(plan.userId) else true
         }
-        if (!ready()) return
+        if (!ready()) {
+            if (isFullScreen && isAdded) {
+                Toast.makeText(context, "Wait for the trainer to confirm weight off", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        val origin = contentContainer.getChildAt(0) ?: return
         val generation = r.exerciseSelectionGeneration()
         viewLifecycleOwner.lifecycleScope.launch {
             val template = try {
@@ -754,9 +808,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             } catch (_: Exception) {
                 null
             }
-            if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+            if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                origin !== contentContainer.getChildAt(0) || !origin.isShown) return@launch
             if (template == null) renderContent()
-            else if (r.startWorkoutTemplateIfCurrent(template, generation, resumeId)) dismiss()
+            else if (r.startWorkoutTemplateIfCurrent(template, generation, resumeId)) returnToLift()
         }
     }
 
@@ -901,7 +956,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                                         saved
                                     }
                                     if (ready() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                                        r.startWorkoutTemplateIfCurrent(tpl, generation)) dismiss()
+                                        r.startWorkoutTemplateIfCurrent(tpl, generation)) returnToLift()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
@@ -1406,7 +1461,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                             val next = r.localEngine.db.currentProgramTemplate(userId, enrolled.id, nextId)
                             if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
                             if (next == null) return@launch renderContent()
-                            if (r.startWorkoutTemplateIfCurrent(next, generation)) dismiss()
+                            if (r.startWorkoutTemplateIfCurrent(next, generation)) returnToLift()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -2138,7 +2193,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             // "Start Today" (not "Start Today's Routine") so the label fits beside Edit and Archive.
             actionRow.addView(makeAccentButton(if (isScheduledToday) "Start Today" else "Start Routine") {
                 repo.startWorkoutTemplate(tpl)
-                dismiss()
+                returnToLift()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
             })
@@ -2188,7 +2243,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 val candidates = pool.filter { it.id != currentId }.ifEmpty { pool }
                 val picked = candidates.random()
                 repo.selectFreeExercise(picked)
-                dismiss()
+                returnToLift()
             }
         }.apply {
             textSize = 18f
@@ -2355,7 +2410,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             isFocusable = true
             setOnClickListener {
                 repo.selectFreeExercise(ex)
-                dismiss()
+                returnToLift()
             }
 
             addView(TextView(requireContext()).apply {

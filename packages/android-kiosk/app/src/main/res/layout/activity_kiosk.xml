@@ -30,6 +30,14 @@
             android:paddingHorizontal="16dp"
             android:paddingVertical="10dp">
 
+            <TextView
+                android:id="@+id/btnHome"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:minWidth="56dp"
+                android:gravity="center"
+                android:text="Home" />
+
             <!-- Household Profile Switcher (dynamic user pills) -->
             <HorizontalScrollView
                 android:layout_width="0dp"
@@ -46,42 +54,12 @@
             </HorizontalScrollView>
 
             <TextView
-                android:id="@+id/btnCalendar"
+                android:id="@+id/trainingContext"
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
+                android:layout_marginEnd="24dp"
                 android:gravity="center"
-                android:text="Calendar" />
-
-            <!-- Partner Work-In Toggle -->
-            <LinearLayout
-                android:id="@+id/btnPartnerMode"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="8dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="12dp"
-                android:visibility="gone">
-
-                <ImageView
-                    android:id="@+id/ivPartnerIcon"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:src="@drawable/ic_users" />
-
-                <TextView
-                    android:id="@+id/tvPartnerLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:text="Work In"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
+                android:textSize="19sp" />
 
             <!-- Audio controls (DEVICE volume + Voice) behind a button: only with the lifter's audio
                  layout on "Speaker button". A 48dp touch target; its background is inset 4dp in code
@@ -106,68 +84,6 @@
                     android:layout_height="18dp"
                     android:layout_gravity="center"
                     android:src="@drawable/ic_volume" />
-            </FrameLayout>
-
-            <!-- Companion Phone QR Trigger -->
-            <LinearLayout
-                android:id="@+id/btnCompanionQr"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="8dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="12dp">
-
-                <ImageView
-                    android:id="@+id/ivCompanionQr"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:src="@drawable/ic_qr_code" />
-
-                <TextView
-                    android:id="@+id/tvCompanionQr"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:text="Phone"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Swocial Friends Feed Trigger (Icon-Only) -->
-            <FrameLayout
-                android:id="@+id/btnSwocial"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="8dp"
-                android:clickable="true"
-                android:focusable="true">
-
-                <ImageView
-                    android:id="@+id/ivSwocial"
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_users" />
-            </FrameLayout>
-
-            <!-- History & PRs Trigger (Trophy Icon-Only) -->
-            <FrameLayout
-                android:id="@+id/btnHistory"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="8dp"
-                android:clickable="true"
-                android:focusable="true">
-
-                <ImageView
-                    android:id="@+id/ivHistory"
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    android:layout_gravity="center"
-                    android:src="@drawable/ic_trophy" />
             </FrameLayout>
 
             <!-- Quick Preferences / Settings Trigger -->
@@ -286,14 +202,6 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/programStrip"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="vertical"
-            android:visibility="gone" />
-
         <!-- 3. EXERCISE + SETUP CARDS, with the warnings floating over them: a warning stops the workout, so it
              covers these cards instead of taking height from the load dial. It can't reach the reps or the dial. -->
         <FrameLayout
@@ -306,280 +214,97 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
-                <!-- 3A. EXERCISE CARD: what to do now (movement, Up Next, Prev / Routines / Next) beside its form demo -->
                 <LinearLayout
                     android:id="@+id/exerciseHeaderCard"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal"
+                    android:orientation="vertical"
                     android:paddingHorizontal="16dp"
                     android:paddingVertical="10dp">
 
+                    <!-- wrap_content + the pill's weight: a long routine name ellipsizes (in the middle, keeping the step number) before the muscle group and sides tag are pushed out -->
                     <LinearLayout
-                        android:layout_width="0dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="14dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                        <!-- wrap_content + the pill's weight: a long routine name ellipsizes (in the middle, keeping the step number) before the muscle group and sides tag are pushed out -->
-                        <LinearLayout
+                        <TextView
+                            android:id="@+id/tvRoutinePill"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/tvRoutinePill"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:ellipsize="middle"
-                                android:maxLines="1"
-                                android:paddingHorizontal="12dp"
-                                android:paddingVertical="4dp"
-                                android:text="FREE LIFT MODE"
-                                android:textAllCaps="true"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvMuscleGroup"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="10dp"
-                                android:text="Chest"
-                                android:textSize="13sp"
-                                android:textStyle="bold" />
-
-                            <!-- How the move's sides are worked (SidesLabel): ALTERNATING / ONE SIDE AT A TIME; gone for both-sides moves -->
-                            <TextView
-                                android:id="@+id/tvSidesTag"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="10dp"
-                                android:maxLines="1"
-                                android:paddingHorizontal="10dp"
-                                android:paddingVertical="3dp"
-                                android:textSize="11sp"
-                                android:textStyle="bold"
-                                android:visibility="gone" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/tvExerciseTitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:ellipsize="end"
-                            android:lineSpacingMultiplier="0.96"
-                            android:maxLines="2"
-                            android:text="Select Movement"
-                            android:textSize="27sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvExerciseSubtitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:ellipsize="end"
-                            android:maxLines="2"
-                            android:text="Tap weight gauge or use handle click to engage"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-
-                        <!-- "Last time" line: this lifter's sets from their last workout with this exercise -->
-                        <TextView
-                            android:id="@+id/tvLastTime"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:ellipsize="end"
+                            android:layout_weight="1"
+                            android:ellipsize="middle"
                             android:maxLines="1"
-                            android:textSize="13sp"
-                            android:visibility="invisible" />
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="4dp"
+                            android:text="FREE LIFT MODE"
+                            android:textAllCaps="true"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
 
-                        <!-- Up Next + 1-Click Today's Scheduled Routine -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
+                        <TextView
+                            android:id="@+id/tvMuscleGroup"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
+                            android:layout_marginStart="10dp"
+                            android:text="Chest"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
 
-                            <!-- Up Next Preview Card -->
-                            <LinearLayout
-                                android:id="@+id/upNextCard"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical"
-                                android:paddingHorizontal="12dp"
-                                android:paddingVertical="7dp">
-
-                                <LinearLayout
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:gravity="center_vertical"
-                                    android:orientation="horizontal">
-
-                                    <TextView
-                                        android:id="@+id/tvUpNextLabel"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:ellipsize="end"
-                                        android:letterSpacing="0.08"
-                                        android:maxLines="1"
-                                        android:text="UP NEXT"
-                                        android:textSize="10sp"
-                                        android:textStyle="bold" />
-
-                                    <TextView
-                                        android:id="@+id/tvUpNextTitle"
-                                        android:layout_width="0dp"
-                                        android:layout_height="wrap_content"
-                                        android:layout_marginStart="8dp"
-                                        android:layout_weight="1"
-                                        android:ellipsize="end"
-                                        android:maxLines="1"
-                                        android:text="Free Lift — Tap Routines to Load"
-                                        android:textSize="13sp"
-                                        android:textStyle="bold" />
-                                </LinearLayout>
-
-                                <TextView
-                                    android:id="@+id/tvUpNextMeta"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:ellipsize="end"
-                                    android:fontFamily="monospace"
-                                    android:maxLines="1"
-                                    android:textSize="10.5sp"
-                                    android:visibility="gone" />
-                            </LinearLayout>
-
-                            <!-- 1-Click Load Today's Scheduled Routine (shown when today matches a scheduled routine) -->
-                            <LinearLayout
-                                android:id="@+id/btnTodayRoutine"
-                                android:layout_width="wrap_content"
-                                android:layout_height="34dp"
-                                android:layout_marginStart="8dp"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:orientation="horizontal"
-                                android:paddingHorizontal="12dp"
-                                android:visibility="gone">
-
-                                <TextView
-                                    android:id="@+id/tvTodayRoutine"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:ellipsize="end"
-                                    android:maxWidth="190dp"
-                                    android:maxLines="1"
-                                    android:text="Today: Routine ▶"
-                                    android:textSize="11.5sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-                        </LinearLayout>
-
-                        <!-- Prev | Routines & Exercises | Next -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="40dp"
-                            android:layout_marginTop="8dp"
-                            android:orientation="horizontal">
-
-                            <LinearLayout
-                                android:id="@+id/btnPrevExercise"
-                                android:layout_width="wrap_content"
-                                android:layout_height="match_parent"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:orientation="horizontal"
-                                android:paddingHorizontal="14dp">
-
-                                <ImageView
-                                    android:id="@+id/ivPrev"
-                                    android:layout_width="16dp"
-                                    android:layout_height="16dp"
-                                    android:src="@drawable/ic_chevron_left" />
-
-                                <TextView
-                                    android:id="@+id/tvPrevLabel"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginStart="6dp"
-                                    android:text="Prev"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-
-                            <LinearLayout
-                                android:id="@+id/btnWorkoutLibrary"
-                                android:layout_width="0dp"
-                                android:layout_height="match_parent"
-                                android:layout_marginHorizontal="8dp"
-                                android:layout_weight="1"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:orientation="horizontal"
-                                android:paddingHorizontal="8dp">
-
-                                <ImageView
-                                    android:id="@+id/ivWorkoutLibrary"
-                                    android:layout_width="15dp"
-                                    android:layout_height="15dp"
-                                    android:src="@drawable/ic_dumbbell" />
-
-                                <TextView
-                                    android:id="@+id/tvWorkoutLibrary"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginStart="8dp"
-                                    android:maxLines="1"
-                                    android:text="Routines &amp; Exercises"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-
-                            <LinearLayout
-                                android:id="@+id/btnNextExercise"
-                                android:layout_width="wrap_content"
-                                android:layout_height="match_parent"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:orientation="horizontal"
-                                android:paddingHorizontal="14dp">
-
-                                <TextView
-                                    android:id="@+id/tvNextLabel"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginEnd="6dp"
-                                    android:text="Next"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
-
-                                <ImageView
-                                    android:id="@+id/ivNext"
-                                    android:layout_width="16dp"
-                                    android:layout_height="16dp"
-                                    android:src="@drawable/ic_chevron_right" />
-                            </LinearLayout>
-                        </LinearLayout>
+                        <!-- How the move's sides are worked (SidesLabel): ALTERNATING / ONE SIDE AT A TIME; gone for both-sides moves -->
+                        <TextView
+                            android:id="@+id/tvSidesTag"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="10dp"
+                            android:maxLines="1"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="3dp"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
                     </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvExerciseTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:ellipsize="end"
+                        android:lineSpacingMultiplier="0.96"
+                        android:maxLines="2"
+                        android:text="Select Movement"
+                        android:textSize="27sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvExerciseSubtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:text="Tap weight gauge or use handle click to engage"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <!-- "Last time" line: this lifter's sets from their last workout with this exercise -->
+                    <TextView
+                        android:id="@+id/tvLastTime"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textSize="13sp"
+                        android:visibility="invisible" />
 
                     <!-- Form demo slot (fixed size = zero layout jump): the demo, or step status + Show Form Demo -->
                     <FrameLayout
-                        android:layout_width="@dimen/kiosk_form_demo_width"
+                        android:layout_width="match_parent"
                         android:layout_height="@dimen/kiosk_form_demo_height">
 
                         <FrameLayout
@@ -696,456 +421,1155 @@
                     </FrameLayout>
                 </LinearLayout>
 
-                <!-- 3B. SETUP CARD: arms + attachment beside mode + assist. Fixed height: the modifier row takes its room
-                     from the arm diagram, so changing mode never moves the reps or the load dial below. -->
-                <LinearLayout
-                    android:id="@+id/setupCard"
+            </LinearLayout>
+
+            <!-- Transient controls stay within the demo region. Warnings always paint above them. -->
+            <LinearLayout
+                android:id="@+id/trainingPanel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:clickable="true"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/closeTrainingPanel"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:orientation="vertical"
-                    android:paddingHorizontal="16dp"
-                    android:paddingVertical="10dp">
+                    android:layout_height="56dp"
+                    android:gravity="center"
+                    android:focusable="true"
+                    android:textSize="18sp" />
 
-                    <!-- Fixed-height resistance mode helper text (always visible to prevent UI judder) -->
-                    <TextView
-                        android:id="@+id/tvModeDescription"
-                        android:layout_width="match_parent"
-                        android:layout_height="20dp"
-                        android:layout_marginBottom="6dp"
-                        android:ellipsize="end"
-                        android:gravity="center"
-                        android:maxLines="1"
-                        android:text="Standard — Constant resistance through the full range of motion"
-                        android:textSize="11.5sp" />
-
+                <ScrollView
+                    android:id="@+id/trainingPanelScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
                     <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="@dimen/kiosk_setup_height"
-                        android:baselineAligned="false"
-                        android:orientation="horizontal">
-
+                        android:layout_height="wrap_content"
+                        android:gravity="center_horizontal"
+                        android:orientation="vertical">
+                        <!-- 3B. SETUP CARD: arms + attachment beside mode + assist. Fixed height: the modifier row takes its room
+                             from the arm diagram, so changing mode never moves the reps or the load dial below. -->
                         <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            android:id="@+id/setupCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="16dp"
+                            android:paddingVertical="10dp">
 
-                            <!-- Arm-setup diagram (front view of the rails + rotation fans) + Info button -->
-                            <FrameLayout
-                                android:id="@+id/btnArmSync"
+                            <!-- Fixed-height resistance mode helper text (always visible to prevent UI judder) -->
+                            <TextView
+                                android:id="@+id/tvModeDescription"
                                 android:layout_width="match_parent"
-                                android:layout_height="0dp"
-                                android:layout_weight="1"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:paddingHorizontal="6dp"
-                                android:paddingVertical="4dp">
+                                android:layout_height="20dp"
+                                android:layout_marginBottom="6dp"
+                                android:ellipsize="end"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:text="Standard — Constant resistance through the full range of motion"
+                                android:textSize="11.5sp" />
 
-                                <com.swonal.kiosk.ui.views.ArmSetupDiagramView
-                                    android:id="@+id/armSetupDiagram"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="match_parent" />
-
-                                <ImageView
-                                    android:id="@+id/btnArmInfo"
-                                    android:layout_width="22dp"
-                                    android:layout_height="22dp"
-                                    android:layout_gravity="top|end"
-                                    android:layout_marginTop="-4dp"
-                                    android:layout_marginEnd="-2dp"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:padding="3dp"
-                                    android:src="@drawable/ic_info" />
-                            </FrameLayout>
-
-                            <!-- Attachment 4-column selector: BAR | HANDLES | ROPE | STRAPS (ankle straps) -->
                             <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="@dimen/kiosk_setup_height"
+                                android:baselineAligned="false"
+                                android:orientation="horizontal">
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:orientation="vertical">
+
+                                    <!-- Arm-setup diagram (front view of the rails + rotation fans) + Info button -->
+                                    <FrameLayout
+                                        android:id="@+id/btnArmSync"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="0dp"
+                                        android:layout_weight="1"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:paddingHorizontal="6dp"
+                                        android:paddingVertical="4dp">
+
+                                        <com.swonal.kiosk.ui.views.ArmSetupDiagramView
+                                            android:id="@+id/armSetupDiagram"
+                                            android:layout_width="match_parent"
+                                            android:layout_height="match_parent" />
+
+                                        <ImageView
+                                            android:id="@+id/btnArmInfo"
+                                            android:layout_width="22dp"
+                                            android:layout_height="22dp"
+                                            android:layout_gravity="top|end"
+                                            android:layout_marginTop="-4dp"
+                                            android:layout_marginEnd="-2dp"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:padding="3dp"
+                                            android:src="@drawable/ic_info" />
+                                    </FrameLayout>
+
+                                    <!-- Attachment 4-column selector: BAR | HANDLES | ROPE | STRAPS (ankle straps) -->
+                                    <LinearLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="48dp"
+                                        android:layout_marginTop="8dp"
+                                        android:orientation="horizontal">
+
+                                        <TextView
+                                            android:id="@+id/btnAccBar"
+                                            android:layout_width="0dp"
+                                            android:layout_height="match_parent"
+                                            android:layout_marginEnd="5dp"
+                                            android:layout_weight="1"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:fontFamily="monospace"
+                                            android:gravity="center"
+                                            android:text="BAR"
+                                            android:textSize="11sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/btnAccHandles"
+                                            android:layout_width="0dp"
+                                            android:layout_height="match_parent"
+                                            android:layout_marginEnd="5dp"
+                                            android:layout_weight="1"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:fontFamily="monospace"
+                                            android:gravity="center"
+                                            android:text="HANDLES"
+                                            android:textSize="11sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/btnAccRope"
+                                            android:layout_width="0dp"
+                                            android:layout_height="match_parent"
+                                            android:layout_marginEnd="5dp"
+                                            android:layout_weight="1"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:fontFamily="monospace"
+                                            android:gravity="center"
+                                            android:text="ROPE"
+                                            android:textSize="11sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/btnAccStraps"
+                                            android:layout_width="0dp"
+                                            android:layout_height="match_parent"
+                                            android:layout_weight="1"
+                                            android:clickable="true"
+                                            android:contentDescription="@string/accessory_ankle_straps"
+                                            android:focusable="true"
+                                            android:fontFamily="monospace"
+                                            android:gravity="center"
+                                            android:text="STRAPS"
+                                            android:textSize="11sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+
+                                    <!-- Dynamic Mode Modifier % / Extra Load Control Row (Eccentric / Chains / Smart Flex) -->
+                                    <LinearLayout
+                                        android:id="@+id/modifierControlRow"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="34dp"
+                                        android:layout_marginTop="6dp"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal"
+                                        android:visibility="gone">
+
+                                        <TextView
+                                            android:id="@+id/tvModifierModeLabel"
+                                            android:layout_width="0dp"
+                                            android:layout_height="wrap_content"
+                                            android:layout_weight="1"
+                                            android:ellipsize="end"
+                                            android:letterSpacing="0.06"
+                                            android:maxLines="2"
+                                            android:text="EXTRA LOAD"
+                                            android:textSize="11sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/btnModifierMinus"
+                                            android:layout_width="48dp"
+                                            android:layout_height="30dp"
+                                            android:layout_marginEnd="8dp"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:fontFamily="monospace"
+                                            android:gravity="center"
+                                            android:text="-5%"
+                                            android:textSize="11.5sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/tvModifierValue"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:fontFamily="monospace"
+                                            android:gravity="center"
+                                            android:minWidth="120dp"
+                                            android:text="+25% (+11.5 LB)"
+                                            android:textSize="12sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/btnModifierPlus"
+                                            android:layout_width="48dp"
+                                            android:layout_height="30dp"
+                                            android:layout_marginStart="8dp"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:fontFamily="monospace"
+                                            android:gravity="center"
+                                            android:text="+5%"
+                                            android:textSize="11.5sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+                                </LinearLayout>
+
+                                <View
+                                    android:id="@+id/deckDivider"
+                                    android:layout_width="1dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_marginHorizontal="14dp" />
+
+                                <!-- A weight mode (pick one), then an assist on top of it (Spotter / Burnout: tap to turn on or off) -->
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:orientation="vertical">
+
+                                    <TextView
+                                        android:id="@+id/tvModeHeader"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:maxLines="1"
+                                        android:text="MODE · pick one"
+                                        android:textSize="10.5sp"
+                                        android:textStyle="bold" />
+
+                                    <LinearLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="0dp"
+                                        android:layout_marginTop="4dp"
+                                        android:layout_weight="1"
+                                        android:orientation="horizontal">
+
+                                        <TextView
+                                            android:id="@+id/btnModeStandard"
+                                            android:layout_width="0dp"
+                                            android:layout_height="match_parent"
+                                            android:layout_marginEnd="8dp"
+                                            android:layout_weight="1"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:gravity="center"
+                                            android:text="Standard"
+                                            android:textSize="12sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/btnModeEccentric"
+                                            android:layout_width="0dp"
+                                            android:layout_height="match_parent"
+                                            android:layout_weight="1"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:gravity="center"
+                                            android:text="Eccentric"
+                                            android:textSize="12sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+
+                                    <LinearLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="0dp"
+                                        android:layout_marginTop="6dp"
+                                        android:layout_weight="1"
+                                        android:orientation="horizontal">
+
+                                        <TextView
+                                            android:id="@+id/btnModeChains"
+                                            android:layout_width="0dp"
+                                            android:layout_height="match_parent"
+                                            android:layout_marginEnd="8dp"
+                                            android:layout_weight="1"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:gravity="center"
+                                            android:text="Chains"
+                                            android:textSize="12sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/btnModeSmartFlex"
+                                            android:layout_width="0dp"
+                                            android:layout_height="match_parent"
+                                            android:layout_weight="1"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:gravity="center"
+                                            android:text="Smart Flex"
+                                            android:textSize="12sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+
+                                    <TextView
+                                        android:id="@+id/tvAssistHeader"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="7dp"
+                                        android:maxLines="1"
+                                        android:text="ASSIST · optional, adds to mode"
+                                        android:textSize="10.5sp"
+                                        android:textStyle="bold" />
+
+                                    <LinearLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="0dp"
+                                        android:layout_marginTop="4dp"
+                                        android:layout_weight="1"
+                                        android:orientation="horizontal">
+
+                                        <TextView
+                                            android:id="@+id/btnModeSpotter"
+                                            android:layout_width="0dp"
+                                            android:layout_height="match_parent"
+                                            android:layout_marginEnd="8dp"
+                                            android:layout_weight="1"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:gravity="center"
+                                            android:text="Spotter"
+                                            android:textSize="12sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/btnModeBurnout"
+                                            android:layout_width="0dp"
+                                            android:layout_height="match_parent"
+                                            android:layout_weight="1"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:gravity="center"
+                                            android:text="Burnout"
+                                            android:textSize="12sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+                                </LinearLayout>
+                            </LinearLayout>
+
+                            <!-- Experimental Tonal V1 Firmware ROM Modes (hidden unless opted in under Admin & System) -->
+                            <HorizontalScrollView
+                                android:id="@+id/experimentalModesRow"
                                 android:layout_width="match_parent"
                                 android:layout_height="48dp"
-                                android:layout_marginTop="8dp"
-                                android:orientation="horizontal">
-
-                                <TextView
-                                    android:id="@+id/btnAccBar"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_marginEnd="5dp"
-                                    android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:fontFamily="monospace"
-                                    android:gravity="center"
-                                    android:text="BAR"
-                                    android:textSize="11sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/btnAccHandles"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_marginEnd="5dp"
-                                    android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:fontFamily="monospace"
-                                    android:gravity="center"
-                                    android:text="HANDLES"
-                                    android:textSize="11sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/btnAccRope"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_marginEnd="5dp"
-                                    android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:fontFamily="monospace"
-                                    android:gravity="center"
-                                    android:text="ROPE"
-                                    android:textSize="11sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/btnAccStraps"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:contentDescription="@string/accessory_ankle_straps"
-                                    android:focusable="true"
-                                    android:fontFamily="monospace"
-                                    android:gravity="center"
-                                    android:text="STRAPS"
-                                    android:textSize="11sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-
-                            <!-- Dynamic Mode Modifier % / Extra Load Control Row (Eccentric / Chains / Smart Flex) -->
-                            <LinearLayout
-                                android:id="@+id/modifierControlRow"
-                                android:layout_width="match_parent"
-                                android:layout_height="34dp"
                                 android:layout_marginTop="6dp"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal"
+                                android:scrollbars="none"
                                 android:visibility="gone">
 
-                                <TextView
-                                    android:id="@+id/tvModifierModeLabel"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:ellipsize="end"
-                                    android:letterSpacing="0.06"
-                                    android:maxLines="2"
-                                    android:text="EXTRA LOAD"
-                                    android:textSize="11sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/btnModifierMinus"
-                                    android:layout_width="48dp"
-                                    android:layout_height="30dp"
-                                    android:layout_marginEnd="8dp"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:fontFamily="monospace"
-                                    android:gravity="center"
-                                    android:text="-5%"
-                                    android:textSize="11.5sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvModifierValue"
+                                <LinearLayout
                                     android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:fontFamily="monospace"
-                                    android:gravity="center"
-                                    android:minWidth="120dp"
-                                    android:text="+25% (+11.5 LB)"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
+                                    android:layout_height="match_parent"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
 
-                                <TextView
-                                    android:id="@+id/btnModifierPlus"
-                                    android:layout_width="48dp"
-                                    android:layout_height="30dp"
-                                    android:layout_marginStart="8dp"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:fontFamily="monospace"
-                                    android:gravity="center"
-                                    android:text="+5%"
-                                    android:textSize="11.5sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
+                                    <TextView
+                                        android:id="@+id/tvExperimentalModesBadge"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="24dp"
+                                        android:layout_marginEnd="8dp"
+                                        android:gravity="center"
+                                        android:letterSpacing="0.06"
+                                        android:paddingStart="8dp"
+                                        android:paddingEnd="8dp"
+                                        android:text="EXP"
+                                        android:textColor="#FBBF24"
+                                        android:textSize="10sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/btnModeBellEccentric"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="match_parent"
+                                        android:layout_marginEnd="6dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:paddingStart="12dp"
+                                        android:paddingEnd="12dp"
+                                        android:text="Bell + Ecc"
+                                        android:textSize="11.5sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/btnModeRevChainsEcc"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="match_parent"
+                                        android:layout_marginEnd="6dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:paddingStart="12dp"
+                                        android:paddingEnd="12dp"
+                                        android:text="Rev Chains + Ecc"
+                                        android:textSize="11.5sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/btnModeChainsEcc"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="match_parent"
+                                        android:layout_marginEnd="6dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:paddingStart="12dp"
+                                        android:paddingEnd="12dp"
+                                        android:text="Chains + Ecc"
+                                        android:textSize="11.5sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/btnModeQuadEcc"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="match_parent"
+                                        android:layout_marginEnd="6dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:paddingStart="12dp"
+                                        android:paddingEnd="12dp"
+                                        android:text="Quad + Ecc"
+                                        android:textSize="11.5sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/btnModePerturbation"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="match_parent"
+                                        android:layout_marginEnd="6dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:paddingStart="12dp"
+                                        android:paddingEnd="12dp"
+                                        android:text="Perturbation"
+                                        android:textSize="11.5sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/btnModeRevChains"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="match_parent"
+                                        android:layout_marginEnd="6dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:paddingStart="12dp"
+                                        android:paddingEnd="12dp"
+                                        android:text="Rev Chains"
+                                        android:textSize="11.5sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/btnModeEccReduction"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="match_parent"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center"
+                                        android:paddingStart="12dp"
+                                        android:paddingEnd="12dp"
+                                        android:text="Ecc Reduction"
+                                        android:textSize="11.5sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+                            </HorizontalScrollView>
                         </LinearLayout>
 
-                        <View
-                            android:id="@+id/deckDivider"
-                            android:layout_width="1dp"
-                            android:layout_height="match_parent"
-                            android:layout_marginHorizontal="14dp" />
-
-                        <!-- A weight mode (pick one), then an assist on top of it (Spotter / Burnout: tap to turn on or off) -->
                         <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvModeHeader"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:maxLines="1"
-                                android:text="MODE · pick one"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="0dp"
-                                android:layout_marginTop="4dp"
-                                android:layout_weight="1"
-                                android:orientation="horizontal">
-
-                                <TextView
-                                    android:id="@+id/btnModeStandard"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_marginEnd="8dp"
-                                    android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:text="Standard"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/btnModeEccentric"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:text="Eccentric"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="0dp"
-                                android:layout_marginTop="6dp"
-                                android:layout_weight="1"
-                                android:orientation="horizontal">
-
-                                <TextView
-                                    android:id="@+id/btnModeChains"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_marginEnd="8dp"
-                                    android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:text="Chains"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/btnModeSmartFlex"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:text="Smart Flex"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/tvAssistHeader"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="7dp"
-                                android:maxLines="1"
-                                android:text="ASSIST · optional, adds to mode"
-                                android:textSize="10.5sp"
-                                android:textStyle="bold" />
-
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="0dp"
-                                android:layout_marginTop="4dp"
-                                android:layout_weight="1"
-                                android:orientation="horizontal">
-
-                                <TextView
-                                    android:id="@+id/btnModeSpotter"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_marginEnd="8dp"
-                                    android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:text="Spotter"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/btnModeBurnout"
-                                    android:layout_width="0dp"
-                                    android:layout_height="match_parent"
-                                    android:layout_weight="1"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:text="Burnout"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <!-- Experimental Tonal V1 Firmware ROM Modes (hidden unless opted in under Admin & System) -->
-                    <HorizontalScrollView
-                        android:id="@+id/experimentalModesRow"
-                        android:layout_width="match_parent"
-                        android:layout_height="48dp"
-                        android:layout_marginTop="6dp"
-                        android:scrollbars="none"
-                        android:visibility="gone">
-
-                        <LinearLayout
+                            android:id="@+id/precisionRow"
                             android:layout_width="wrap_content"
-                            android:layout_height="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="32dp"
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
                             <TextView
-                                android:id="@+id/tvExperimentalModesBadge"
-                                android:layout_width="wrap_content"
-                                android:layout_height="24dp"
-                                android:layout_marginEnd="8dp"
+                                android:id="@+id/btnStepMinusLarge"
+                                android:layout_width="@dimen/kiosk_weight_btn_lg_width"
+                                android:layout_height="@dimen/kiosk_weight_btn_height"
+                                android:layout_marginEnd="10dp"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:fontFamily="monospace"
+                                android:gravity="center"
+                                android:text="-5"
+                                android:textSize="22sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnStepMinusSmall"
+                                android:layout_width="@dimen/kiosk_weight_btn_sm_width"
+                                android:layout_height="@dimen/kiosk_weight_btn_height"
+                                android:layout_marginEnd="12dp"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:fontFamily="monospace"
+                                android:gravity="center"
+                                android:text="-1"
+                                android:textSize="22sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvWeightCenterInfo"
+                                android:layout_width="112dp"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:fontFamily="monospace"
                                 android:gravity="center"
                                 android:letterSpacing="0.06"
-                                android:paddingStart="8dp"
-                                android:paddingEnd="8dp"
-                                android:text="EXP"
-                                android:textColor="#FBBF24"
-                                android:textSize="10sp"
+                                android:maxLines="2"
+                                android:text="5–200 LB"
+                                android:textSize="12sp"
                                 android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/btnModeBellEccentric"
-                                android:layout_width="wrap_content"
-                                android:layout_height="match_parent"
-                                android:layout_marginEnd="6dp"
+                                android:id="@+id/btnStepPlusSmall"
+                                android:layout_width="@dimen/kiosk_weight_btn_sm_width"
+                                android:layout_height="@dimen/kiosk_weight_btn_height"
+                                android:layout_marginStart="12dp"
                                 android:clickable="true"
                                 android:focusable="true"
+                                android:fontFamily="monospace"
                                 android:gravity="center"
-                                android:paddingStart="12dp"
-                                android:paddingEnd="12dp"
-                                android:text="Bell + Ecc"
-                                android:textSize="11.5sp"
+                                android:text="+1"
+                                android:textSize="22sp"
                                 android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/btnModeRevChainsEcc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="match_parent"
-                                android:layout_marginEnd="6dp"
+                                android:id="@+id/btnStepPlusLarge"
+                                android:layout_width="@dimen/kiosk_weight_btn_lg_width"
+                                android:layout_height="@dimen/kiosk_weight_btn_height"
+                                android:layout_marginStart="10dp"
                                 android:clickable="true"
                                 android:focusable="true"
+                                android:fontFamily="monospace"
                                 android:gravity="center"
-                                android:paddingStart="12dp"
-                                android:paddingEnd="12dp"
-                                android:text="Rev Chains + Ecc"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnModeChainsEcc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="match_parent"
-                                android:layout_marginEnd="6dp"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:paddingStart="12dp"
-                                android:paddingEnd="12dp"
-                                android:text="Chains + Ecc"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnModeQuadEcc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="match_parent"
-                                android:layout_marginEnd="6dp"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:paddingStart="12dp"
-                                android:paddingEnd="12dp"
-                                android:text="Quad + Ecc"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnModePerturbation"
-                                android:layout_width="wrap_content"
-                                android:layout_height="match_parent"
-                                android:layout_marginEnd="6dp"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:paddingStart="12dp"
-                                android:paddingEnd="12dp"
-                                android:text="Perturbation"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnModeRevChains"
-                                android:layout_width="wrap_content"
-                                android:layout_height="match_parent"
-                                android:layout_marginEnd="6dp"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:paddingStart="12dp"
-                                android:paddingEnd="12dp"
-                                android:text="Rev Chains"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnModeEccReduction"
-                                android:layout_width="wrap_content"
-                                android:layout_height="match_parent"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:paddingStart="12dp"
-                                android:paddingEnd="12dp"
-                                android:text="Ecc Reduction"
-                                android:textSize="11.5sp"
+                                android:text="+5"
+                                android:textSize="22sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
-                    </HorizontalScrollView>
-                </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/quickTools"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical">
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center"
+                                android:orientation="horizontal">
+                                <TextView
+                                    android:id="@+id/btnCalendar"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="48dp"
+                                    android:paddingStart="12dp"
+                                    android:paddingEnd="12dp"
+                                    android:gravity="center"
+                                    android:text="Calendar" />
+
+                                <!-- Partner Work-In Toggle -->
+                                <LinearLayout
+                                    android:id="@+id/btnPartnerMode"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="40dp"
+                                    android:layout_marginStart="8dp"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="12dp"
+                                    android:visibility="gone">
+
+                                    <ImageView
+                                        android:id="@+id/ivPartnerIcon"
+                                        android:layout_width="16dp"
+                                        android:layout_height="16dp"
+                                        android:src="@drawable/ic_users" />
+
+                                    <TextView
+                                        android:id="@+id/tvPartnerLabel"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="6dp"
+                                        android:text="Work In"
+                                        android:textSize="12sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+
+                                <!-- Companion Phone QR Trigger -->
+                                <LinearLayout
+                                    android:id="@+id/btnCompanionQr"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="40dp"
+                                    android:layout_marginStart="8dp"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="12dp">
+
+                                    <ImageView
+                                        android:id="@+id/ivCompanionQr"
+                                        android:layout_width="16dp"
+                                        android:layout_height="16dp"
+                                        android:src="@drawable/ic_qr_code" />
+
+                                    <TextView
+                                        android:id="@+id/tvCompanionQr"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="6dp"
+                                        android:text="Phone"
+                                        android:textSize="12sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+
+                                <!-- Swocial Friends Feed Trigger (Icon-Only) -->
+                                <FrameLayout
+                                    android:id="@+id/btnSwocial"
+                                    android:layout_width="40dp"
+                                    android:layout_height="40dp"
+                                    android:layout_marginStart="8dp"
+                                    android:clickable="true"
+                                    android:focusable="true">
+
+                                    <ImageView
+                                        android:id="@+id/ivSwocial"
+                                        android:layout_width="18dp"
+                                        android:layout_height="18dp"
+                                        android:layout_gravity="center"
+                                        android:src="@drawable/ic_users" />
+                                </FrameLayout>
+
+                                <!-- History & PRs Trigger (Trophy Icon-Only) -->
+                                <FrameLayout
+                                    android:id="@+id/btnHistory"
+                                    android:layout_width="40dp"
+                                    android:layout_height="40dp"
+                                    android:layout_marginStart="8dp"
+                                    android:clickable="true"
+                                    android:focusable="true">
+
+                                    <ImageView
+                                        android:id="@+id/ivHistory"
+                                        android:layout_width="18dp"
+                                        android:layout_height="18dp"
+                                        android:layout_gravity="center"
+                                        android:src="@drawable/ic_trophy" />
+                                </FrameLayout>
+
+                            </LinearLayout>
+                            <LinearLayout
+                                android:id="@+id/musicDock"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:orientation="vertical"
+                                android:paddingHorizontal="16dp"
+                                android:paddingVertical="12dp"
+                                android:visibility="gone">
+
+                                <!-- Optional Music Error Banner -->
+                                <LinearLayout
+                                    android:id="@+id/musicErrorRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginBottom="8dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="10dp"
+                                    android:paddingVertical="6dp"
+                                    android:visibility="gone">
+
+                                    <TextView
+                                        android:id="@+id/tvMusicError"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:textSize="11.5sp" />
+
+                                    <ImageView
+                                        android:id="@+id/btnDismissMusicError"
+                                        android:layout_width="20dp"
+                                        android:layout_height="20dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:padding="2dp"
+                                        android:src="@drawable/ic_close" />
+                                </LinearLayout>
+
+                                <!-- Spotify Player Row (hidden for now while Spotify Connect is paused) -->
+                                <LinearLayout
+                                    android:id="@+id/musicPlayerRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal"
+                                    android:visibility="gone">
+
+                                    <!-- Album Art -->
+                                    <FrameLayout
+                                        android:id="@+id/albumArtFrame"
+                                        android:layout_width="48dp"
+                                        android:layout_height="48dp">
+
+                                        <ImageView
+                                            android:id="@+id/ivAlbumFallback"
+                                            android:layout_width="24dp"
+                                            android:layout_height="24dp"
+                                            android:layout_gravity="center"
+                                            android:src="@drawable/ic_music" />
+
+                                        <ImageView
+                                            android:id="@+id/ivAlbumArt"
+                                            android:layout_width="match_parent"
+                                            android:layout_height="match_parent"
+                                            android:scaleType="centerCrop" />
+                                    </FrameLayout>
+
+                                    <!-- Track Info + Progress -->
+                                    <LinearLayout
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginHorizontal="12dp"
+                                        android:layout_weight="1"
+                                        android:orientation="vertical">
+
+                                        <LinearLayout
+                                            android:layout_width="match_parent"
+                                            android:layout_height="wrap_content"
+                                            android:gravity="center_vertical"
+                                            android:orientation="horizontal">
+
+                                            <TextView
+                                                android:id="@+id/tvTrackTitle"
+                                                android:layout_width="0dp"
+                                                android:layout_height="wrap_content"
+                                                android:layout_weight="1"
+                                                android:ellipsize="end"
+                                                android:maxLines="1"
+                                                android:text="Not Playing"
+                                                android:textSize="14sp"
+                                                android:textStyle="bold" />
+
+                                            <TextView
+                                                android:id="@+id/tvDuckedBadge"
+                                                android:layout_width="wrap_content"
+                                                android:layout_height="wrap_content"
+                                                android:layout_marginStart="6dp"
+                                                android:paddingHorizontal="6dp"
+                                                android:paddingVertical="2dp"
+                                                android:text="DUCKED"
+                                                android:textSize="9sp"
+                                                android:textStyle="bold"
+                                                android:visibility="gone" />
+                                        </LinearLayout>
+
+                                        <TextView
+                                            android:id="@+id/tvTrackSubtitle"
+                                            android:layout_width="match_parent"
+                                            android:layout_height="wrap_content"
+                                            android:ellipsize="end"
+                                            android:maxLines="1"
+                                            android:text="Connect Spotify or pick a playlist"
+                                            android:textSize="11.5sp" />
+
+                                        <ProgressBar
+                                            android:id="@+id/musicProgressBar"
+                                            style="?android:attr/progressBarStyleHorizontal"
+                                            android:layout_width="180dp"
+                                            android:layout_height="4dp"
+                                            android:layout_marginTop="5dp"
+                                            android:max="1000"
+                                            android:progress="0" />
+                                    </LinearLayout>
+
+                                    <!-- Transport Controls -->
+                                    <FrameLayout
+                                        android:id="@+id/btnMusicPrev"
+                                        android:layout_width="36dp"
+                                        android:layout_height="36dp"
+                                        android:clickable="true"
+                                        android:focusable="true">
+
+                                        <ImageView
+                                            android:id="@+id/ivMusicPrev"
+                                            android:layout_width="18dp"
+                                            android:layout_height="18dp"
+                                            android:layout_gravity="center"
+                                            android:src="@drawable/ic_rewind" />
+                                    </FrameLayout>
+
+                                    <FrameLayout
+                                        android:id="@+id/btnMusicPlayPause"
+                                        android:layout_width="44dp"
+                                        android:layout_height="44dp"
+                                        android:layout_marginHorizontal="8dp"
+                                        android:clickable="true"
+                                        android:focusable="true">
+
+                                        <ImageView
+                                            android:id="@+id/ivMusicPlayPause"
+                                            android:layout_width="20dp"
+                                            android:layout_height="20dp"
+                                            android:layout_gravity="center"
+                                            android:src="@drawable/ic_play" />
+                                    </FrameLayout>
+
+                                    <FrameLayout
+                                        android:id="@+id/btnMusicNext"
+                                        android:layout_width="36dp"
+                                        android:layout_height="36dp"
+                                        android:layout_marginEnd="10dp"
+                                        android:clickable="true"
+                                        android:focusable="true">
+
+                                        <ImageView
+                                            android:id="@+id/ivMusicNext"
+                                            android:layout_width="18dp"
+                                            android:layout_height="18dp"
+                                            android:layout_gravity="center"
+                                            android:src="@drawable/ic_fast_forward" />
+                                    </FrameLayout>
+
+                                    <!-- Chime Mute Toggle -->
+                                    <FrameLayout
+                                        android:id="@+id/btnMuteChimes"
+                                        android:layout_width="36dp"
+                                        android:layout_height="36dp"
+                                        android:layout_marginEnd="8dp"
+                                        android:contentDescription="@string/sound_mute"
+                                        android:clickable="true"
+                                        android:focusable="true">
+
+                                        <ImageView
+                                            android:id="@+id/ivMuteChimes"
+                                            android:layout_width="16dp"
+                                            android:layout_height="16dp"
+                                            android:layout_gravity="center"
+                                            android:src="@drawable/ic_activity" />
+                                    </FrameLayout>
+
+                                    <!-- Playlists & Devices Trigger -->
+                                    <LinearLayout
+                                        android:id="@+id/btnMusicPicker"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="36dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal"
+                                        android:paddingHorizontal="12dp">
+
+                                        <ImageView
+                                            android:id="@+id/ivMusicPicker"
+                                            android:layout_width="15dp"
+                                            android:layout_height="15dp"
+                                            android:src="@drawable/ic_list_music" />
+
+                                        <TextView
+                                            android:id="@+id/tvMusicPicker"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginStart="6dp"
+                                            android:text="Playlists"
+                                            android:textSize="12sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+                                </LinearLayout>
+
+                                <!-- Row 2: Tonal Device Hardware Volume (Spotify speaker & volume hidden for now).
+                                     With the lifter's audio layout on "Speaker button" this row moves into a small popup
+                                     under the top bar while it is open. -->
+                                <LinearLayout
+                                    android:id="@+id/deviceVolumeRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="0dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <!-- Active Speaker Selector Pill (hidden with Spotify player) -->
+                                    <LinearLayout
+                                        android:id="@+id/btnSelectSpeaker"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="34dp"
+                                        android:layout_marginEnd="8dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center_vertical"
+                                        android:maxWidth="210dp"
+                                        android:orientation="horizontal"
+                                        android:paddingHorizontal="10dp"
+                                        android:visibility="gone">
+
+                                        <ImageView
+                                            android:id="@+id/ivSpeakerIcon"
+                                            android:layout_width="14dp"
+                                            android:layout_height="14dp"
+                                            android:src="@drawable/ic_speaker" />
+
+                                        <TextView
+                                            android:id="@+id/tvActiveSpeaker"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginStart="6dp"
+                                            android:ellipsize="end"
+                                            android:maxLines="1"
+                                            android:maxWidth="148dp"
+                                            android:text="Tonal Gym"
+                                            android:textSize="11.5sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/tvSpeakerChevron"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginStart="5dp"
+                                            android:text="▾"
+                                            android:textSize="11sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+
+                                    <!-- Tonal Device Hardware Volume Pill (AudioManager.STREAM_MUSIC) -->
+                                    <LinearLayout
+                                        android:id="@+id/deviceVolumePill"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal"
+                                        android:paddingHorizontal="10dp">
+
+                                        <!-- Speaker icon + label: tap to mute / unmute the DEVICE volume. MainActivity widens
+                                             its touch area to 48dp with a TouchDelegate on the view holding this row (musicDock, or the
+                                             speaker-button popup). -->
+                                        <LinearLayout
+                                            android:id="@+id/btnDeviceMute"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="match_parent"
+                                            android:clickable="true"
+                                            android:contentDescription="Mute"
+                                            android:focusable="true"
+                                            android:gravity="center_vertical"
+                                            android:orientation="horizontal">
+
+                                            <ImageView
+                                                android:id="@+id/ivDeviceVolume"
+                                                android:layout_width="14dp"
+                                                android:layout_height="14dp"
+                                                android:importantForAccessibility="no"
+                                                android:src="@drawable/ic_volume" />
+
+                                            <TextView
+                                                android:id="@+id/tvDeviceVolLabel"
+                                                android:layout_width="wrap_content"
+                                                android:layout_height="wrap_content"
+                                                android:layout_marginStart="5dp"
+                                                android:fontFamily="monospace"
+                                                android:importantForAccessibility="no"
+                                                android:text="DEVICE"
+                                                android:textSize="9.5sp"
+                                                android:textStyle="bold" />
+                                        </LinearLayout>
+
+                                        <SeekBar
+                                            android:id="@+id/deviceVolumeSeek"
+                                            android:layout_width="0dp"
+                                            android:layout_height="wrap_content"
+                                            android:layout_weight="1"
+                                            android:max="100"
+                                            android:maxHeight="6dp"
+                                            android:minHeight="6dp"
+                                            android:paddingStart="8dp"
+                                            android:paddingEnd="8dp"
+                                            android:progress="75" />
+
+                                        <TextView
+                                            android:id="@+id/tvDeviceVolumePct"
+                                            android:layout_width="32dp"
+                                            android:layout_height="wrap_content"
+                                            android:fontFamily="monospace"
+                                            android:gravity="end"
+                                            android:text="75%"
+                                            android:textSize="10.5sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+
+                                    <!-- Voice Control Trigger Pill -->
+                                    <LinearLayout
+                                        android:id="@+id/btnVoiceControl"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="34dp"
+                                        android:layout_marginStart="8dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal"
+                                        android:paddingHorizontal="12dp">
+
+                                        <ImageView
+                                            android:id="@+id/ivVoiceControl"
+                                            android:layout_width="14dp"
+                                            android:layout_height="14dp"
+                                            android:src="@drawable/ic_mic" />
+
+                                        <TextView
+                                            android:id="@+id/tvVoiceControl"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginStart="6dp"
+                                            android:text="Voice"
+                                            android:textSize="11.5sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+
+                                    <!-- Conduit-Style Live Agent Call Pill -->
+                                    <LinearLayout
+                                        android:id="@+id/btnCallAgent"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="34dp"
+                                        android:layout_marginStart="8dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal"
+                                        android:paddingHorizontal="12dp">
+
+                                        <ImageView
+                                            android:id="@+id/ivCallAgent"
+                                            android:layout_width="14dp"
+                                            android:layout_height="14dp"
+                                            android:src="@drawable/ic_mic" />
+
+                                        <TextView
+                                            android:id="@+id/tvCallAgent"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginStart="6dp"
+                                            android:text="Call Agent"
+                                            android:textSize="11.5sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+
+                                    <!-- Native ExoPlayer Media Stage Trigger Pill (tap: browse/stage, long-press: stop & release) -->
+                                    <LinearLayout
+                                        android:id="@+id/btnNativeMedia"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="48dp"
+                                        android:layout_marginStart="8dp"
+                                        android:minWidth="48dp"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal"
+                                        android:paddingHorizontal="12dp">
+
+                                        <ImageView
+                                            android:id="@+id/ivNativeMedia"
+                                            android:layout_width="16dp"
+                                            android:layout_height="16dp"
+                                            android:src="@drawable/ic_music" />
+
+                                        <TextView
+                                            android:id="@+id/tvNativeMedia"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginStart="6dp"
+                                            android:text="Media"
+                                            android:textSize="12sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+
+                                    <!-- Spotify Connect Volume Pill (hidden with Spotify player) -->
+                                    <LinearLayout
+                                        android:id="@+id/volumePill"
+                                        android:layout_width="0dp"
+                                        android:layout_height="34dp"
+                                        android:layout_weight="1"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal"
+                                        android:paddingHorizontal="10dp"
+                                        android:visibility="gone">
+
+                                        <ImageView
+                                            android:id="@+id/ivVolume"
+                                            android:layout_width="14dp"
+                                            android:layout_height="14dp"
+                                            android:src="@drawable/ic_music" />
+
+                                        <TextView
+                                            android:id="@+id/tvSpotifyVolLabel"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginStart="5dp"
+                                            android:fontFamily="monospace"
+                                            android:text="SPOTIFY"
+                                            android:textSize="9.5sp"
+                                            android:textStyle="bold" />
+
+                                        <SeekBar
+                                            android:id="@+id/musicVolumeSeek"
+                                            android:layout_width="0dp"
+                                            android:layout_height="wrap_content"
+                                            android:layout_weight="1"
+                                            android:max="100"
+                                            android:maxHeight="6dp"
+                                            android:minHeight="6dp"
+                                            android:paddingStart="8dp"
+                                            android:paddingEnd="8dp"
+                                            android:progress="70" />
+
+                                        <TextView
+                                            android:id="@+id/tvVolumePct"
+                                            android:layout_width="32dp"
+                                            android:layout_height="wrap_content"
+                                            android:fontFamily="monospace"
+                                            android:gravity="end"
+                                            android:text="70%"
+                                            android:textSize="10.5sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+                                </LinearLayout>
+                            </LinearLayout>
+                            <LinearLayout
+                                android:id="@+id/programStrip"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:orientation="vertical"
+                                android:visibility="gone" />
+
+                        </LinearLayout>
+                    </LinearLayout>
+                </ScrollView>
             </LinearLayout>
 
             <!-- Clickable, so a tap on a warning never reaches a button hidden under it -->
@@ -1347,154 +1771,6 @@
                 </LinearLayout>
             </LinearLayout>
         </FrameLayout>
-
-        <!-- 3C. SET CONTROL DECK: Completed Reps + Complete & Log Set + Finish -->
-        <LinearLayout
-            android:id="@+id/setControlDeck"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="8dp">
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/tvRepsLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:letterSpacing="0.08"
-                    android:text="COMPLETED REPS"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-
-                <!-- Reps an assist made lighter ("+3 Burnout"): fixed width, kept (invisible) while the mode has an assist, so the deck never moves -->
-                <TextView
-                    android:id="@+id/tvLighterReps"
-                    android:layout_width="96dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:ellipsize="end"
-                    android:fontFamily="monospace"
-                    android:maxLines="1"
-                    android:textSize="13sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-            </LinearLayout>
-
-            <!-- −1 / +1: correct a rep the board missed (short moves such as calf raises) or miscounted,
-                 while a set is live or its count is held. The count sits between them, and the target's slot
-                 (which takes the spare width) keeps +1 away from Complete & Log Set. -->
-            <TextView
-                android:id="@+id/btnRepMinus"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:layout_marginStart="10dp"
-                android:clickable="true"
-                android:contentDescription="Remove a rep from this set"
-                android:enabled="false"
-                android:focusable="true"
-                android:fontFamily="monospace"
-                android:gravity="center"
-                android:text="−1"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvCompletedReps"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:gravity="center"
-                android:includeFontPadding="false"
-                android:minWidth="88dp"
-                android:text="0"
-                android:textSize="52sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnRepPlus"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:clickable="true"
-                android:contentDescription="Add a rep the counter missed"
-                android:enabled="false"
-                android:focusable="true"
-                android:fontFamily="monospace"
-                android:gravity="center"
-                android:text="+1"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-
-            <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1">
-
-                <TextView
-                    android:id="@+id/tvTargetReps"
-                    android:minHeight="48dp"
-                    android:minWidth="48dp"
-                    android:gravity="center"
-                    android:maxLines="2"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center_vertical|start"
-                    android:layout_marginStart="8dp"
-                    android:fontFamily="monospace"
-                    android:text="/ 10"
-                    android:textSize="22sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-            </FrameLayout>
-
-            <!-- Complete & Log Set CTA -->
-            <TextView
-                android:id="@+id/btnCompleteSet"
-                android:layout_width="wrap_content"
-                android:layout_height="52dp"
-                android:layout_marginStart="12dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingHorizontal="22dp"
-                android:text="Complete &amp; Log Set"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
-            <!-- Cancels the Auto-Complete Set countdown (visible only while it runs) -->
-            <ImageView
-                android:id="@+id/btnCancelAutoComplete"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:layout_marginStart="8dp"
-                android:clickable="true"
-                android:contentDescription="Cancel auto-complete"
-                android:focusable="true"
-                android:padding="15dp"
-                android:src="@drawable/ic_close"
-                android:visibility="gone" />
-
-            <!-- Finish Workout (visible during active session) -->
-            <TextView
-                android:id="@+id/btnFinishWorkout"
-                android:layout_width="wrap_content"
-                android:layout_height="52dp"
-                android:layout_marginStart="8dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingHorizontal="14dp"
-                android:text="Finish"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
-        </LinearLayout>
 
         <!-- 3D. TELEMETRY SLOT: live symmetry & VBT, or the rest timer in the same place between sets. It always
              keeps the timer's height, so a rest starting or ending never moves or covers the load dial. -->
@@ -1790,7 +2066,55 @@
             </LinearLayout>
         </FrameLayout>
 
-        <!-- 3E. CENTRAL LOAD STAGE (Dial + Flanking Cable Bars + Steppers + PR Row) -->
+
+        <LinearLayout
+            android:id="@+id/liftSelectors"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/modeSelector"
+                android:layout_width="0dp"
+                android:layout_weight="1.3"
+                android:layout_height="54dp"
+                android:layout_marginHorizontal="4dp"
+                android:gravity="center"
+                android:focusable="true"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:text="Mode"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/precisionSelector"
+                android:layout_width="0dp"
+                android:layout_weight="0.8"
+                android:layout_height="54dp"
+                android:layout_marginHorizontal="4dp"
+                android:gravity="center"
+                android:focusable="true"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:text="± Weight"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/setupSelector"
+                android:layout_width="0dp"
+                android:layout_weight="1.6"
+                android:layout_height="54dp"
+                android:layout_marginHorizontal="4dp"
+                android:gravity="center"
+                android:focusable="true"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:text="Setup"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 3E. CENTRAL LOAD STAGE (Dial + Flanking Cable Bars + PR Row) -->
         <LinearLayout
             android:id="@+id/centerLoadStage"
             android:layout_width="match_parent"
@@ -1830,80 +2154,6 @@
                     android:id="@+id/rightCableBar"
                     android:layout_width="@dimen/kiosk_cable_width"
                     android:layout_height="wrap_content" />
-            </LinearLayout>
-
-            <!-- Direct Weight Stepper Strip (-5 / -1 / center info / +1 / +5) -->
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/btnStepMinusLarge"
-                    android:layout_width="@dimen/kiosk_weight_btn_lg_width"
-                    android:layout_height="@dimen/kiosk_weight_btn_height"
-                    android:layout_marginEnd="10dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="monospace"
-                    android:gravity="center"
-                    android:text="-5"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnStepMinusSmall"
-                    android:layout_width="@dimen/kiosk_weight_btn_sm_width"
-                    android:layout_height="@dimen/kiosk_weight_btn_height"
-                    android:layout_marginEnd="12dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="monospace"
-                    android:gravity="center"
-                    android:text="-1"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvWeightCenterInfo"
-                    android:layout_width="112dp"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:fontFamily="monospace"
-                    android:gravity="center"
-                    android:letterSpacing="0.06"
-                    android:maxLines="2"
-                    android:text="5–200 LB"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnStepPlusSmall"
-                    android:layout_width="@dimen/kiosk_weight_btn_sm_width"
-                    android:layout_height="@dimen/kiosk_weight_btn_height"
-                    android:layout_marginStart="12dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="monospace"
-                    android:gravity="center"
-                    android:text="+1"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnStepPlusLarge"
-                    android:layout_width="@dimen/kiosk_weight_btn_lg_width"
-                    android:layout_height="@dimen/kiosk_weight_btn_height"
-                    android:layout_marginStart="10dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:fontFamily="monospace"
-                    android:gravity="center"
-                    android:text="+5"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
             </LinearLayout>
 
             <!-- PR 1RM, PR Celebration & Progressive Overload Strip -->
@@ -1998,6 +2248,328 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Prev | Routines & Exercises | Next -->
+        <LinearLayout
+            android:id="@+id/movementNavigation"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/btnPrevExercise"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp">
+
+                <ImageView
+                    android:id="@+id/ivPrev"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:src="@drawable/ic_chevron_left" />
+
+                <TextView
+                    android:id="@+id/tvPrevLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="Prev"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/btnWorkoutLibrary"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginHorizontal="8dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingHorizontal="8dp">
+
+                <ImageView
+                    android:id="@+id/ivWorkoutLibrary"
+                    android:layout_width="15dp"
+                    android:layout_height="15dp"
+                    android:src="@drawable/ic_dumbbell" />
+
+                <TextView
+                    android:id="@+id/tvWorkoutLibrary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:maxLines="1"
+                    android:text="Routines &amp; Exercises"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/btnNextExercise"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp">
+
+                <TextView
+                    android:id="@+id/tvNextLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:text="Next"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/ivNext"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:src="@drawable/ic_chevron_right" />
+            </LinearLayout>
+        </LinearLayout>
+        <!-- 3C. SET CONTROL DECK: Completed Reps + Complete & Log Set + Finish -->
+        <LinearLayout
+            android:id="@+id/setControlDeck"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="8dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvRepsLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.08"
+                    android:text="COMPLETED REPS"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <!-- Reps an assist made lighter ("+3 Burnout"): fixed width, kept (invisible) while the mode has an assist, so the deck never moves -->
+                <TextView
+                    android:id="@+id/tvLighterReps"
+                    android:layout_width="96dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- −1 / +1: correct a rep the board missed (short moves such as calf raises) or miscounted,
+                 while a set is live or its count is held. The count sits between them, and the target's slot
+                 (which takes the spare width) keeps +1 away from Complete & Log Set. -->
+            <TextView
+                android:id="@+id/btnRepMinus"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_marginStart="10dp"
+                android:clickable="true"
+                android:contentDescription="Remove a rep from this set"
+                android:enabled="false"
+                android:focusable="true"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="−1"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvCompletedReps"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minWidth="88dp"
+                android:text="0"
+                android:textSize="52sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnRepPlus"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:clickable="true"
+                android:contentDescription="Add a rep the counter missed"
+                android:enabled="false"
+                android:focusable="true"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="+1"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/tvTargetReps"
+                    android:minHeight="48dp"
+                    android:minWidth="48dp"
+                    android:gravity="center"
+                    android:maxLines="2"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_vertical|start"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="monospace"
+                    android:text="/ 10"
+                    android:textSize="22sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <!-- Complete & Log Set CTA -->
+            <TextView
+                android:id="@+id/btnCompleteSet"
+                android:layout_width="wrap_content"
+                android:layout_height="52dp"
+                android:layout_marginStart="12dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="22dp"
+                android:text="Complete &amp; Log Set"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <!-- Cancels the Auto-Complete Set countdown (visible only while it runs) -->
+            <ImageView
+                android:id="@+id/btnCancelAutoComplete"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_marginStart="8dp"
+                android:clickable="true"
+                android:contentDescription="Cancel auto-complete"
+                android:focusable="true"
+                android:padding="15dp"
+                android:src="@drawable/ic_close"
+                android:visibility="gone" />
+
+            <!-- Finish Workout (visible during active session) -->
+            <TextView
+                android:id="@+id/btnFinishWorkout"
+                android:layout_width="wrap_content"
+                android:layout_height="52dp"
+                android:layout_marginStart="8dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="Finish"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Up Next + 1-Click Today's Scheduled Routine -->
+        <LinearLayout
+            android:id="@+id/nextRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <!-- Up Next Preview Card -->
+            <LinearLayout
+                android:id="@+id/upNextCard"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="7dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvUpNextLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:letterSpacing="0.08"
+                        android:maxLines="1"
+                        android:text="UP NEXT"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvUpNextTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Free Lift — Tap Routines to Load"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvUpNextMeta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:textSize="10.5sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- 1-Click Load Today's Scheduled Routine (shown when today matches a scheduled routine) -->
+            <LinearLayout
+                android:id="@+id/btnTodayRoutine"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="8dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvTodayRoutine"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxWidth="190dp"
+                    android:maxLines="1"
+                    android:text="Today: Routine ▶"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
         <!-- 3F. HEART RATE + AI COACH (the pill takes the whole row while the coach bar is hidden) -->
         <LinearLayout
             android:id="@+id/footerRow"
@@ -2093,482 +2665,21 @@
                         android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
+            <TextView
+                android:id="@+id/quickToolsButton"
+                android:layout_width="0dp"
+                android:layout_weight="1.5"
+                android:layout_height="54dp"
+                android:layout_marginHorizontal="4dp"
+                android:gravity="center"
+                android:focusable="true"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:text="Quick controls  ⌃"
+                android:textSize="16sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 4. PERSISTENT BOTTOM MUSIC DOCK (secondary-bar) -->
-        <LinearLayout
-            android:id="@+id/musicDock"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="vertical"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="12dp"
-            android:visibility="gone">
-
-            <!-- Optional Music Error Banner -->
-            <LinearLayout
-                android:id="@+id/musicErrorRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="6dp"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/tvMusicError"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:textSize="11.5sp" />
-
-                <ImageView
-                    android:id="@+id/btnDismissMusicError"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:padding="2dp"
-                    android:src="@drawable/ic_close" />
-            </LinearLayout>
-
-            <!-- Spotify Player Row (hidden for now while Spotify Connect is paused) -->
-            <LinearLayout
-                android:id="@+id/musicPlayerRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:visibility="gone">
-
-                <!-- Album Art -->
-                <FrameLayout
-                    android:id="@+id/albumArtFrame"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp">
-
-                    <ImageView
-                        android:id="@+id/ivAlbumFallback"
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_music" />
-
-                    <ImageView
-                        android:id="@+id/ivAlbumArt"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:scaleType="centerCrop" />
-                </FrameLayout>
-
-                <!-- Track Info + Progress -->
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="12dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tvTrackTitle"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="Not Playing"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvDuckedBadge"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="6dp"
-                            android:paddingHorizontal="6dp"
-                            android:paddingVertical="2dp"
-                            android:text="DUCKED"
-                            android:textSize="9sp"
-                            android:textStyle="bold"
-                            android:visibility="gone" />
-                    </LinearLayout>
-
-                    <TextView
-                        android:id="@+id/tvTrackSubtitle"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Connect Spotify or pick a playlist"
-                        android:textSize="11.5sp" />
-
-                    <ProgressBar
-                        android:id="@+id/musicProgressBar"
-                        style="?android:attr/progressBarStyleHorizontal"
-                        android:layout_width="180dp"
-                        android:layout_height="4dp"
-                        android:layout_marginTop="5dp"
-                        android:max="1000"
-                        android:progress="0" />
-                </LinearLayout>
-
-                <!-- Transport Controls -->
-                <FrameLayout
-                    android:id="@+id/btnMusicPrev"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <ImageView
-                        android:id="@+id/ivMusicPrev"
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_rewind" />
-                </FrameLayout>
-
-                <FrameLayout
-                    android:id="@+id/btnMusicPlayPause"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:layout_marginHorizontal="8dp"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <ImageView
-                        android:id="@+id/ivMusicPlayPause"
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_play" />
-                </FrameLayout>
-
-                <FrameLayout
-                    android:id="@+id/btnMusicNext"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="10dp"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <ImageView
-                        android:id="@+id/ivMusicNext"
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_fast_forward" />
-                </FrameLayout>
-
-                <!-- Chime Mute Toggle -->
-                <FrameLayout
-                    android:id="@+id/btnMuteChimes"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="8dp"
-                    android:contentDescription="@string/sound_mute"
-                    android:clickable="true"
-                    android:focusable="true">
-
-                    <ImageView
-                        android:id="@+id/ivMuteChimes"
-                        android:layout_width="16dp"
-                        android:layout_height="16dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_activity" />
-                </FrameLayout>
-
-                <!-- Playlists & Devices Trigger -->
-                <LinearLayout
-                    android:id="@+id/btnMusicPicker"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="12dp">
-
-                    <ImageView
-                        android:id="@+id/ivMusicPicker"
-                        android:layout_width="15dp"
-                        android:layout_height="15dp"
-                        android:src="@drawable/ic_list_music" />
-
-                    <TextView
-                        android:id="@+id/tvMusicPicker"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:text="Playlists"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Row 2: Tonal Device Hardware Volume (Spotify speaker & volume hidden for now).
-                 With the lifter's audio layout on "Speaker button" this row moves into a small popup
-                 under the top bar while it is open. -->
-            <LinearLayout
-                android:id="@+id/deviceVolumeRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="0dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <!-- Active Speaker Selector Pill (hidden with Spotify player) -->
-                <LinearLayout
-                    android:id="@+id/btnSelectSpeaker"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="8dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:maxWidth="210dp"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="10dp"
-                    android:visibility="gone">
-
-                    <ImageView
-                        android:id="@+id/ivSpeakerIcon"
-                        android:layout_width="14dp"
-                        android:layout_height="14dp"
-                        android:src="@drawable/ic_speaker" />
-
-                    <TextView
-                        android:id="@+id/tvActiveSpeaker"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:maxWidth="148dp"
-                        android:text="Tonal Gym"
-                        android:textSize="11.5sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvSpeakerChevron"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="5dp"
-                        android:text="▾"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Tonal Device Hardware Volume Pill (AudioManager.STREAM_MUSIC) -->
-                <LinearLayout
-                    android:id="@+id/deviceVolumePill"
-                    android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_weight="1"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="10dp">
-
-                    <!-- Speaker icon + label: tap to mute / unmute the DEVICE volume. MainActivity widens
-                         its touch area to 48dp with a TouchDelegate on the view holding this row (musicDock, or the
-                         speaker-button popup). -->
-                    <LinearLayout
-                        android:id="@+id/btnDeviceMute"
-                        android:layout_width="wrap_content"
-                        android:layout_height="match_parent"
-                        android:clickable="true"
-                        android:contentDescription="Mute"
-                        android:focusable="true"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <ImageView
-                            android:id="@+id/ivDeviceVolume"
-                            android:layout_width="14dp"
-                            android:layout_height="14dp"
-                            android:importantForAccessibility="no"
-                            android:src="@drawable/ic_volume" />
-
-                        <TextView
-                            android:id="@+id/tvDeviceVolLabel"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="5dp"
-                            android:fontFamily="monospace"
-                            android:importantForAccessibility="no"
-                            android:text="DEVICE"
-                            android:textSize="9.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <SeekBar
-                        android:id="@+id/deviceVolumeSeek"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:max="100"
-                        android:maxHeight="6dp"
-                        android:minHeight="6dp"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="8dp"
-                        android:progress="75" />
-
-                    <TextView
-                        android:id="@+id/tvDeviceVolumePct"
-                        android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:gravity="end"
-                        android:text="75%"
-                        android:textSize="10.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Voice Control Trigger Pill -->
-                <LinearLayout
-                    android:id="@+id/btnVoiceControl"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="8dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="12dp">
-
-                    <ImageView
-                        android:id="@+id/ivVoiceControl"
-                        android:layout_width="14dp"
-                        android:layout_height="14dp"
-                        android:src="@drawable/ic_mic" />
-
-                    <TextView
-                        android:id="@+id/tvVoiceControl"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:text="Voice"
-                        android:textSize="11.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Conduit-Style Live Agent Call Pill -->
-                <LinearLayout
-                    android:id="@+id/btnCallAgent"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="8dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="12dp">
-
-                    <ImageView
-                        android:id="@+id/ivCallAgent"
-                        android:layout_width="14dp"
-                        android:layout_height="14dp"
-                        android:src="@drawable/ic_mic" />
-
-                    <TextView
-                        android:id="@+id/tvCallAgent"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:text="Call Agent"
-                        android:textSize="11.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Native ExoPlayer Media Stage Trigger Pill (tap: browse/stage, long-press: stop & release) -->
-                <LinearLayout
-                    android:id="@+id/btnNativeMedia"
-                    android:layout_width="wrap_content"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="8dp"
-                    android:minWidth="48dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="12dp">
-
-                    <ImageView
-                        android:id="@+id/ivNativeMedia"
-                        android:layout_width="16dp"
-                        android:layout_height="16dp"
-                        android:src="@drawable/ic_music" />
-
-                    <TextView
-                        android:id="@+id/tvNativeMedia"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:text="Media"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <!-- Spotify Connect Volume Pill (hidden with Spotify player) -->
-                <LinearLayout
-                    android:id="@+id/volumePill"
-                    android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_weight="1"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="10dp"
-                    android:visibility="gone">
-
-                    <ImageView
-                        android:id="@+id/ivVolume"
-                        android:layout_width="14dp"
-                        android:layout_height="14dp"
-                        android:src="@drawable/ic_music" />
-
-                    <TextView
-                        android:id="@+id/tvSpotifyVolLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="5dp"
-                        android:fontFamily="monospace"
-                        android:text="SPOTIFY"
-                        android:textSize="9.5sp"
-                        android:textStyle="bold" />
-
-                    <SeekBar
-                        android:id="@+id/musicVolumeSeek"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:max="100"
-                        android:maxHeight="6dp"
-                        android:minHeight="6dp"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="8dp"
-                        android:progress="70" />
-
-                    <TextView
-                        android:id="@+id/tvVolumePct"
-                        android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:gravity="end"
-                        android:text="70%"
-                        android:textSize="10.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-            </LinearLayout>
-        </LinearLayout>
     </com.swonal.kiosk.ui.views.WorkoutColumnLayout>
 
     <!-- Keep this floating panel in its own binding to bound the size of ActivityKioskBinding. -->

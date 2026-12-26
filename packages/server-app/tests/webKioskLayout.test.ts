@@ -15,22 +15,29 @@ const at = (text: string): number => {
 };
 
 describe("the web kiosk is grouped like the machine's own screen", () => {
-  it('goes exercise, setup, set, live form, weight, coach', () => {
+  it('keeps adjustments in the demo area and puts the set controls below the dial', () => {
     const order = [
       'activeExercise?.name',
-      'upNextLabel(',
-      'stepRoutine(-1)',
-      "openLibrary('routines')",
-      'stepRoutine(1)',
+      'Close Form Demo',
+      "panel === 'Quick controls'",
+      "panel === 'Adjust resistance'",
+      'stepPerArm(',
+      "panel === 'Resistance, assist & setup'",
       'formatArmTarget(activeExercise)}</span>',
       'ATTACHMENT_BUTTONS.map(',
       'MODE_PILLS.map(',
-      'Completed Reps',
-      'completeSet()',
       'Rest Timer',
       'symmetryMetrics.leftLoadPct',
+      '± Weight',
       'onClick={toggleWeight}',
       'PR 1RM',
+      'stepRoutine(-1)',
+      "openLibrary('routines')",
+      'stepRoutine(1)',
+      'Completed Reps',
+      'completeSet()',
+      'upNextLabel(',
+      "togglePanel('Quick controls')",
       'Voice Coach (',
     ].map(at);
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -67,9 +74,18 @@ describe('live form', () => {
 
 describe('SAFETY nothing covers or moves the web kiosk WEIGHT OFF', () => {
   it('keeps the rest timer out of the dial and in the room kept above it', () => {
-    const dial = stage.slice(at('onClick={toggleWeight}'));
-    expect(dial).not.toContain('restSecondsRemaining');
+    const belowTimer = stage.slice(at('onClick={toggleWeight}'));
+    // The set controls below the dial also need the rest state for timed intervals.
+    const interval = '<ProgramInterval interval={swonal.interval} resting={restSecondsRemaining > 0} />';
+    expect(at(interval)).toBeGreaterThan(at('Completed Reps'));
+    expect(belowTimer.replace(interval, '')).not.toContain('restSecondsRemaining');
     expect(stage).toMatch(/<div className="h-\[104px\] shrink-0">\s*\{restSecondsRemaining > 0 && /);
+  });
+
+  it('bounds the panel above the dial and dismisses it on live engagement', () => {
+    expect(stage).toContain('absolute inset-0 z-10 rounded-3xl p-5 overflow-y-auto');
+    expect(view).toContain('if (frame.weight_enabled) setPanel(null)');
+    expect(stage.slice(at('onClick={toggleWeight}'))).not.toContain('stepPerArm(');
   });
 
   it('lays warnings over the exercise card, out of the column', () => {
