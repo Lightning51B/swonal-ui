@@ -1,6 +1,8 @@
 package com.swonal.kiosk.ui.dialogs
 
 import android.os.Bundle
+import android.graphics.drawable.GradientDrawable
+import com.swonal.kiosk.model.ColorMath
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -36,8 +38,8 @@ import kotlinx.coroutines.flow.map
 class TrainingHomeDialog : BaseSwonalDialog() {
     companion object {
         const val TAG = "training_home"
-        fun forOwner(id: String) = TrainingHomeDialog().apply {
-            arguments = Bundle().apply { putString("owner", id) }
+        fun forOwner(id: String, profiles: Boolean = false) = TrainingHomeDialog().apply {
+            arguments = Bundle().apply { putString("owner", id); putBoolean("profiles", profiles) }
         }
     }
 
@@ -46,6 +48,8 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     private val host get() = requireActivity() as MainActivity
     private val scale get() = resources.displayMetrics.density
     private val refresh = MutableStateFlow(0)
+    private val profiles by lazy { MutableStateFlow(requireArguments().getBoolean("profiles")) }
+    private lateinit var header: LinearLayout
     private lateinit var body: LinearLayout
     private lateinit var status: TextView
 
@@ -78,8 +82,8 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         frame.addView(AtmosphericBackdropView(context).apply { applyPalette(palette) })
         val page = column().apply { setPadding(dp(28), dp(22), dp(28), dp(22)) }
         frame.addView(page, -1, -1)
-        val header = row()
-        header.addView(makePillButton("‹  Lift") { dismiss() }, dp(124), dp(58))
+        header = row()
+        header.addView(makePillButton("Profiles") { if (state().canBrowse) profiles.value = true }, dp(124), dp(58))
         header.addView(label("Home", 23).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(makePillButton("Settings") {
             if (state() != TrainingHome.CLOSED) host.openHomeSettings()
@@ -105,6 +109,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        profiles.value = savedInstanceState?.getBoolean("profiles") ?: profiles.value
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { repo.telemetryFlow.collect { if (it.weightEnabled) dismissAllowingStateLoss() } }
@@ -114,8 +119,8 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                         status.text = if (it) "Trainer connected" else "Trainer disconnected"
                     }
                 }
-                val states = repo.uiStateFlow.map { state() }.distinctUntilChanged()
-                combine(states, repo.setsLoggedFlow, StreakFlame.dayTicks(), refresh) { mode, _, _, _ -> mode }
+                val states = repo.uiStateFlow.map { state() to it.users }.distinctUntilChanged()
+                combine(states, repo.setsLoggedFlow, StreakFlame.dayTicks(), refresh, profiles) { state, _, _, _, _ -> state.first }
                     .collectLatest { mode ->
                         if (mode == TrainingHome.CLOSED) {
                             body.removeAllViews()
@@ -138,10 +143,46 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         })
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("profiles", profiles.value)
+    }
+
+    private fun showProfiles() {
+        val users = repo.uiStateFlow.value.users
+        val columns = if (users.size > 4) 3 else 2
+        body.block(label("Who’s training?", 42).apply { gravity = Gravity.CENTER }, 100)
+        users.chunked(columns).forEach { group ->
+            val line = row().apply { gravity = Gravity.CENTER }
+            group.forEach { user ->
+                val accent = ColorMath.parseHexColor(user.accentColor)
+                val tile = column().apply {
+                    gravity = Gravity.CENTER
+                    addView(label(user.name.take(1).uppercase(), 62, ColorMath.getContrastTextColor(accent)).apply {
+                        gravity = Gravity.CENTER
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accent) }
+                    }, dp(134), dp(134))
+                    block(label(user.name, 24).apply { gravity = Gravity.CENTER }, 14)
+                    isFocusable = true
+                    setOnClickListener {
+                        if (!valid(state()) || !state().canBrowse) return@setOnClickListener
+                        if (user.id == owner) profiles.value = false else repo.switchUser(user.id)
+                    }
+                }
+                line.addView(tile, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            body.block(line, 50)
+        }
+    }
+
     private suspend fun render(mode: TrainingHome) {
         val ui = repo.uiStateFlow.value
         val user = ui.activeUser ?: return
         body.removeAllViews()
+        val selecting = profiles.value && mode.canBrowse
+        header.visibility = if (selecting) View.GONE else View.VISIBLE
+        header.getChildAt(0).visibility = if (mode.canBrowse) View.VISIBLE else View.INVISIBLE
+        if (selecting) return showProfiles()
         body.block(label("Welcome back, ${user.name}", 39), 30)
         if (mode == TrainingHome.RESUME) {
             body.block(label(ui.activeTemplateName ?: ui.activeExercise?.name ?: "Training in progress", 26))

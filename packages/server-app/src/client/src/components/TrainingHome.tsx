@@ -7,7 +7,7 @@ import type { useSwonalState } from '../hooks/useSwonalState';
 
 type State = ReturnType<typeof useSwonalState>;
 type Plan = Awaited<ReturnType<typeof readPlans>>[number];
-type Destination = 'routines' | 'exercises' | 'programs' | 'workouts' | 'lift';
+type Destination = 'profiles' | 'routines' | 'exercises' | 'programs' | 'workouts' | 'lift';
 
 export function nextProgram(plans: Plan[]) {
   return plans.find(p => p.run?.status === 'active' && p.weeks.flat()[p.completed]);
@@ -61,12 +61,31 @@ function ProgramCard({ owner, templates, open }: {
   </section>;
 }
 
+export function trainingInProgress(swonal: State) {
+  const session = swonal.sessionState;
+  return !!(session.activeSessionId || swonal.routineSteps.length || session.partnerModeEnabled || session.queuedWorkout);
+}
+
+export function ProfilePage({users, choose}: {users: State['users']; choose: (id: string) => void}) {
+  return <section className="min-h-[75vh] flex flex-col justify-center items-center gap-16">
+    <h1 id="library-dialog-title" className="text-6xl font-black">Who’s training?</h1>
+    <div className={`grid gap-12 ${users.length > 4 ? 'grid-cols-3' : users.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+      {users.map(user => <button key={user.id} onClick={() => choose(user.id)}
+        className="flex flex-col gap-5 items-center text-3xl font-bold max-w-60 break-all">
+        <span aria-hidden="true" className="grid place-items-center size-44 rounded-full text-7xl bg-black/40 border-4"
+          style={{borderColor: user.accentColor, color: user.accentColor}}>{user.name.slice(0,1).toUpperCase()}</span>
+        {user.name}
+      </button>)}
+    </div>
+  </section>;
+}
+
 export function TrainingHome({ swonal, go, accentTextColor }: {
   swonal: State; go: (destination: Destination) => void; accentTextColor: string;
 }) {
   const { activeUser, sessionState, users, templates, programsAvailable, telemetry } = swonal;
   if (!activeUser) return null;
-  const resume = sessionState.activeSessionId || swonal.routineSteps.length || sessionState.partnerModeEnabled || sessionState.queuedWorkout;
+  const resume = trainingInProgress(swonal);
   const tile = 'elevated-pill rounded-2xl p-5 min-h-32 flex items-center gap-4 text-left';
   const icon = 'p-3 rounded-xl shrink-0 bg-[var(--accent-muted)] text-[var(--accent-ink)]';
   function card(title: string, description: string, Icon: typeof Play, action: Destination) {
@@ -77,7 +96,7 @@ export function TrainingHome({ swonal, go, accentTextColor }: {
   }
   return <div className="mx-auto max-w-5xl space-y-6">
     <header className="flex items-center justify-between surface-card rounded-2xl p-4 font-bold">
-      <button className="min-h-12 px-4" onClick={() => go('lift')}>‹ Lift</button>
+      {resume ? <span/> : <button className="min-h-12 px-4" onClick={() => go('profiles')}>Profiles</button>}
       <h2 id="library-dialog-title" className="text-2xl">Home</h2>
       <a className="p-3" href="/settings" aria-label="Settings"><Settings/></a>
     </header>

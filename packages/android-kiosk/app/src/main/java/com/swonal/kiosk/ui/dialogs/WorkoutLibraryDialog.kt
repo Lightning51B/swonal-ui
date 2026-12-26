@@ -2,6 +2,13 @@ package com.swonal.kiosk.ui.dialogs
 
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.widget.ImageView
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import coil.load
+import com.swonal.kiosk.ui.MainActivity
+import com.swonal.kiosk.ui.views.ArmSetupDiagramView
+import com.swonal.kiosk.model.ArmSetupDiagram
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -246,7 +253,15 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             renderContent()
         }
         tabRow.addView(tabPrograms, LinearLayout.LayoutParams(0, dp(48), 0.75f).apply { marginStart = dp(8) })
-        root.addView(tabRow)
+        if (isFullScreen) {
+            val title = when (initialEntry) {
+                HomeLibrary.WORKOUTS.name -> "Workouts"
+                HomeLibrary.PROGRAMS.name -> "Programs"
+                HomeLibrary.EXERCISES.name -> "Exercises"
+                else -> "Saved routines"
+            }
+            root.addView(makeSectionLabel(title).apply { textSize = 30f })
+        } else root.addView(tabRow)
 
         contentContainer = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
@@ -2242,8 +2257,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 val currentId = currentUi.activeExercise?.id
                 val candidates = pool.filter { it.id != currentId }.ifEmpty { pool }
                 val picked = candidates.random()
-                repo.selectFreeExercise(picked)
-                returnToLift()
+                chooseMovement(picked)
             }
         }.apply {
             textSize = 18f
@@ -2400,6 +2414,66 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
+    private fun chooseMovement(ex: Exercise) {
+        if (!isFullScreen) {
+            repo.selectFreeExercise(ex)
+            returnToLift()
+            return
+        }
+        if (libraryFrame.childCount != 1) return
+        val diagram = ArmSetupDiagramView(requireContext()).apply { applyPalette(palette) }
+        val page = createCardRoot(24)
+        page.addView(makePillButton("‹  Exercises") { closeCatalog() })
+        page.addView(makeSectionLabel("Exercise setup"))
+        page.addView(makeSectionLabel(ex.name).apply { textSize = 32f })
+        val host = requireActivity() as MainActivity
+        val url = host.resolveMediaUrl(repo.uiStateFlow.value.serverUrl, ex.mediaUrl)
+        val video = url?.substringBefore('?')?.substringAfterLast('.')?.lowercase() in listOf("mp4", "webm")
+        val playerView = if (video) PlayerView(requireContext()).apply { useController = false } else null
+        if (url != null) {
+            val media = playerView ?: ImageView(requireContext()).apply { load(url) }
+            page.addView(media, LinearLayout.LayoutParams(-1, 0, 1.3f))
+        }
+        page.addView(makeSectionLabel(ex.accessory + "  ·  " + ArmPositionSets.targetCoords(ex)).apply { textSize = 24f })
+        page.addView(diagram, LinearLayout.LayoutParams(-1, 0, 1f))
+        ex.notes?.takeIf { it.isNotBlank() }?.let { cue ->
+            page.addView(makeSectionLabel(cue).apply { isAllCaps = false; maxLines = 3; ellipsize = TextUtils.TruncateAt.END })
+        }
+        page.addView(makeAccentButton("Ready to lift") {
+            val ui = repo.uiStateFlow.value
+            if (!isResumed || parentFragmentManager.isStateSaved || page.parent !== libraryFrame ||
+                !TrainingHome.forLifter(ui, homeOwner, repo.isWeightCurrentlyEngaged()).canBrowse) return@makeAccentButton
+            if (ex !in ui.exercises) {
+                closeCatalog()
+                renderContent()
+                return@makeAccentButton
+            }
+            repo.selectFreeExercise(ex)
+            returnToLift()
+        }.apply { minimumHeight = dp(76); textSize = 24f })
+        libraryFrame.getChildAt(0).visibility = View.GONE
+        libraryFrame.addView(page, -1, -1)
+        catalogJob = viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val player = if (playerView != null && url != null) ExoPlayer.Builder(host).build() else null
+                try {
+                    if (player != null && url != null && playerView != null) {
+                        playerView.player = player
+                        player.volume = 0f
+                        player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                        host.prepareFormVideo(player, url)
+                        player.playWhenReady = true
+                        playerView.setOnClickListener { player.playWhenReady = !player.playWhenReady }
+                    }
+                    repo.telemetryFlow.collect { diagram.update(ArmSetupDiagram.build(it, ex)) }
+                } finally {
+                    playerView?.player = null
+                    player?.release()
+                }
+            }
+        }
+    }
+
     private fun buildExerciseTile(ex: Exercise, oneRmLb: Double?, unit: String, d: Float): LinearLayout {
         val p = palette
         return LinearLayout(requireContext()).apply {
@@ -2409,8 +2483,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                repo.selectFreeExercise(ex)
-                returnToLift()
+                chooseMovement(ex)
             }
 
             addView(TextView(requireContext()).apply {

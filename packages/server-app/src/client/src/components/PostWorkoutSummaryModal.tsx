@@ -59,7 +59,7 @@ export const PostWorkoutSummaryModal: React.FC<PostWorkoutSummaryModalProps> = (
         onClose();
       }}
       aria-labelledby="post-workout-title"
-      className="rounded-3xl p-8 max-w-2xl w-full"
+      className="p-10 w-full h-full max-w-none max-h-none overflow-y-auto"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-4 mb-6">

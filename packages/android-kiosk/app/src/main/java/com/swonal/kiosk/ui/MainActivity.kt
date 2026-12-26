@@ -112,6 +112,7 @@ import com.swonal.kiosk.ui.dialogs.SpotifyPairDialog
 import com.swonal.kiosk.ui.dialogs.SwocialDialog
 import com.swonal.kiosk.ui.dialogs.WeightKeypadDialog
 import com.swonal.kiosk.ui.dialogs.WorkoutLibraryDialog
+import com.swonal.kiosk.ui.dialogs.TrainingHome
 import com.swonal.kiosk.ui.dialogs.TrainingHomeDialog
 import com.swonal.kiosk.ui.history.CelebrationGuard
 import com.swonal.kiosk.ui.history.PrCelebration
@@ -257,8 +258,29 @@ class MainActivity : AppCompatActivity() {
     private var lastAutoCompleteActive: Boolean = false
     private var lastAutoCompleteLabel: String = ""
 
+    private var enteredOwner: String? = null
+
+    private fun enterConsole(afterSummary: Boolean = false) {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || isFinishing || isDestroyed) return
+        val ui = app.repository.uiStateFlow.value
+        val owner = ui.activeUser?.id ?: return
+        if ((!afterSummary && owner == enteredOwner) || ui.authChecking || ui.authRequired) return
+        val route = TrainingHome.forLifter(ui, owner, app.repository.isWeightCurrentlyEngaged())
+        val firstEntry = enteredOwner == null && !afterSummary
+        if (route == TrainingHome.CLOSED || (!firstEntry && route == TrainingHome.RESUME)) {
+            enteredOwner = owner
+            return
+        }
+        val fm = supportFragmentManager
+        if (fm.isStateSaved || binding.bootMotorNoticeBanner.visibility == View.VISIBLE ||
+            workoutSummaries.next() != null || fm.fragments.any { it is androidx.fragment.app.DialogFragment }) return
+        enteredOwner = owner
+        TrainingHomeDialog.forOwner(owner, firstEntry && route.canBrowse).show(fm, TrainingHomeDialog.TAG)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enteredOwner = savedInstanceState?.getString("consoleOwner")
         savedInstanceState?.let {
             workoutSummaries = SummaryQueue(
                 pending = restoreWorkoutSummaries(it, STATE_PENDING_SUMMARY),
@@ -268,9 +290,17 @@ class MainActivity : AppCompatActivity() {
         // A summary closed: the next waiting one (if any) may show now.
         supportFragmentManager.registerFragmentLifecycleCallbacks(object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
             override fun onFragmentDestroyed(fm: androidx.fragment.app.FragmentManager, f: androidx.fragment.app.Fragment) {
+                if (f is androidx.fragment.app.DialogFragment && f.tag != SUMMARY_TAG && !isChangingConfigurations && !isDestroyed) {
+                    window.decorView.post { enterConsole() }
+                }
                 if (f is WorkoutLibraryDialog && !isFinishing && !isDestroyed) programStrip.invalidate()
                 if (f.tag == SUMMARY_TAG && !isFinishing && !isDestroyed && !isChangingConfigurations) {
-                    window.decorView.post { if (!isFinishing && !isDestroyed) maybeShowPendingWorkoutSummary() }
+                    window.decorView.post {
+                        if (!isFinishing && !isDestroyed) {
+                            maybeShowPendingWorkoutSummary()
+                            enterConsole(afterSummary = true)
+                        }
+                    }
                 }
             }
         }, false)
@@ -417,6 +447,11 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        enterConsole()
     }
 
     override fun onResume() {
@@ -811,6 +846,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString("consoleOwner", enteredOwner)
         saveWorkoutSummaries(outState, STATE_PENDING_SUMMARY, workoutSummaries.pending)
         saveWorkoutSummaries(outState, STATE_SHOWN_SUMMARY, listOfNotNull(workoutSummaries.shown))
     }
@@ -1136,6 +1172,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnDismissBootMotorNotice.setOnClickListener {
             app.prefs.bootMotorNoticeDismissed = true
             renderBootMotorNotice()
+            enterConsole()
         }
 
         // Exercise Header Action Column
@@ -2466,6 +2503,7 @@ class MainActivity : AppCompatActivity() {
 
         // 3. Household Profile Pills
         renderProfilePillsIfChanged(ui)
+        enterConsole()
 
         // 4. Partner Work-In Toggle (diffed to avoid per-second drawable reallocations)
         val todayScheduled = findTodayScheduledRoutine(ui)
@@ -3617,7 +3655,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun resolveMediaUrl(serverUrl: String, mediaUrl: String?): String? {
+    internal fun resolveMediaUrl(serverUrl: String, mediaUrl: String?): String? {
         if (mediaUrl.isNullOrBlank()) return null
         val trimmed = mediaUrl.trim()
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("file://")) {
@@ -3669,17 +3707,7 @@ class MainActivity : AppCompatActivity() {
                 it.repeatMode = Player.REPEAT_MODE_ONE
                 it.volume = 0f
             }
-            val item = MediaItem.fromUri(fullUrl)
-            val calls = app.repository.cloudSyncManager.catalogClipCalls(fullUrl)
-            if (calls == null) {
-                player.setMediaItem(item)
-            } else {
-                val source = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
-                    .setDataSourceFactory(androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(calls))
-                    .createMediaSource(item)
-                player.setMediaSource(source)
-            }
-            player.prepare()
+            prepareFormVideo(player, fullUrl)
             player.playWhenReady = true
         } else {
             // Pause any active ExoPlayer WITHOUT resetting lastMediaUrl (prevents Coil reload loop!)
@@ -3697,6 +3725,21 @@ class MainActivity : AppCompatActivity() {
                 crossfade(true)
             }
         }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    internal fun prepareFormVideo(player: ExoPlayer, fullUrl: String) {
+        val item = MediaItem.fromUri(fullUrl)
+        val calls = app.repository.cloudSyncManager.catalogClipCalls(fullUrl)
+        if (calls == null) {
+            player.setMediaItem(item)
+        } else {
+            val source = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
+                .setDataSourceFactory(androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(calls))
+                .createMediaSource(item)
+            player.setMediaSource(source)
+        }
+        player.prepare()
     }
 
     private fun releaseFormDemoVideo() {
