@@ -424,14 +424,20 @@ class CloudSyncManager(
      */
     suspend fun syncThemeLibrary(force: Boolean = false): ThemeSyncOutcome = themesMutex.withLock {
         if (!isEnabled()) return ThemeSyncOutcome.SKIPPED
-        val base = serverBaseUrl()
+        val peer = capturePeer()
+        if (!peer.current()) return ThemeSyncOutcome.SKIPPED
+        val base = peer.base
         themesUnsupported?.let { (url, until) ->
             if (url == base && elapsedMs() < until && !force) return ThemeSyncOutcome.SKIPPED
         }
         val (source, storedEtag, localWrites) = db.themeLibrarySyncState()
-        val req = buildAuthedRequest("$base/api/themes").get().apply {
-            if (source == base && storedEtag != null) header("If-None-Match", storedEtag)
-        }.build()
+        val req = runCatching {
+            peer.request("/api/themes").get().apply {
+                if (source == base && storedEtag != null) header("If-None-Match", storedEtag)
+            }.build()
+        }.getOrElse {
+            return if (!peer.current()) ThemeSyncOutcome.SKIPPED else ThemeSyncOutcome.FAILED
+        }
         val call = client.newCall(req)
         val outcome = runCatching {
             // Cancellable: stop() (a switch to another server, say) closes the connection at once, so
@@ -468,7 +474,7 @@ class CloudSyncManager(
         // another server while it was on its way, it no longer applies (and must not touch the ETag,
         // the source or the library). replaceThemeLibrary also refuses if the library was written
         // here meanwhile.
-        if (!isEnabled() || serverBaseUrl() != base) return ThemeSyncOutcome.SKIPPED
+        if (!peer.current()) return ThemeSyncOutcome.SKIPPED
         when (outcome) {
             ThemeFetch.NotModified -> ThemeSyncOutcome.UNCHANGED
             ThemeFetch.Failed -> ThemeSyncOutcome.FAILED
