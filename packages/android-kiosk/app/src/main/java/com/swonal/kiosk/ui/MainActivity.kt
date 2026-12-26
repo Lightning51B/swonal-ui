@@ -114,6 +114,8 @@ import com.swonal.kiosk.ui.dialogs.WeightKeypadDialog
 import com.swonal.kiosk.ui.dialogs.WorkoutLibraryDialog
 import com.swonal.kiosk.ui.dialogs.TrainingHome
 import com.swonal.kiosk.ui.dialogs.TrainingHomeDialog
+import com.swonal.kiosk.ui.dialogs.SessionPageDialog
+import com.swonal.kiosk.ui.dialogs.StageKey
 import com.swonal.kiosk.ui.history.CelebrationGuard
 import com.swonal.kiosk.ui.history.PrCelebration
 import com.swonal.kiosk.ui.history.PrCelebrationOverlay
@@ -258,6 +260,45 @@ class MainActivity : AppCompatActivity() {
     private var lastAutoCompleteActive: Boolean = false
     private var lastAutoCompleteLabel: String = ""
 
+    private var previousStage: StageKey? = null
+    private var pendingSetup: StageKey? = null
+    private var inRecovery = false
+    private var mirrorHidden = false
+
+    internal fun reviewCurrentSetup() {
+        if (app.repository.workoutScreenMayChange()) binding.setupSelector.performClick()
+    }
+
+    private fun openSessionPage(ui: KioskUiState, rest: Boolean = false, exit: Boolean = false) {
+        val repo = app.repository
+        if (ui.authRequired || ui.authChecking || ui.safetyEvent != null || repo.isWeightCurrentlyEngaged()) return
+        if (rest && !repo.workoutScreenMayChange()) return
+        trainingPanel.close()
+        showDialogOnce(SessionPageDialog.TAG) { SessionPageDialog.create(ui,rest,exit) }
+    }
+
+    private fun updateStage(ui: KioskUiState) {
+        val stage = StageKey.of(ui)
+        val prior = previousStage
+        if (stage != prior) {
+            pendingSetup = stage.takeIf { it.newMovement(prior) && ui.currentStep != null }
+            previousStage = stage
+        }
+        val resting = ui.restSecondsRemaining > 0
+        val justRested = inRecovery
+        inRecovery = resting
+        if (ui.authRequired || ui.authChecking || ui.safetyEvent != null || app.repository.isWeightCurrentlyEngaged()) {
+            pendingSetup = null
+            return
+        }
+        if (resting && !justRested && supportFragmentManager.fragments.none { it is androidx.fragment.app.DialogFragment }) {
+            openSessionPage(ui,rest = true)
+        } else if (!resting && pendingSetup == stage && app.repository.workoutScreenMayChange()) {
+            pendingSetup = null
+            reviewCurrentSetup()
+        }
+    }
+
     private var enteredOwner: String? = null
 
     private fun enterConsole(afterSummary: Boolean = false) {
@@ -272,7 +313,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val fm = supportFragmentManager
-        if (fm.isStateSaved || binding.bootMotorNoticeBanner.visibility == View.VISIBLE ||
+        if (!app.prefs.hasAcceptedSafetyDisclaimer || fm.isStateSaved || binding.bootMotorNoticeBanner.visibility == View.VISIBLE ||
             workoutSummaries.next() != null || fm.fragments.any { it is androidx.fragment.app.DialogFragment }) return
         enteredOwner = owner
         TrainingHomeDialog.forOwner(owner, firstEntry && route.canBrowse).show(fm, TrainingHomeDialog.TAG)
@@ -322,6 +363,13 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         val cameraPanel = binding.trainerCameraPanel
         cameraPanel.trainerCameraLive.isSelected = true
+        cameraPanel.trainerCameraLive.text = "LIVE  ×"
+        cameraPanel.trainerCameraLive.contentDescription = "Close phone mirror"
+        cameraPanel.trainerCameraLive.setOnClickListener {
+            mirrorHidden = true
+            renderTrainerCamera(null)
+        }
+        cameraPanel.trainerCameraImage.setOnClickListener { floatingTrainerCamera.toggleSplit() }
         floatingTrainerCamera = FloatingTrainerCamera(
             binding.rootContainer, cameraPanel.root, cameraPanel.trainerCameraDragHandle, binding.loadDialView, binding.formDemoCard
         ) { app.repository.workoutScreenMayChange() }
@@ -362,9 +410,18 @@ class MainActivity : AppCompatActivity() {
             object : androidx.activity.OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     if (trainingPanel.close()) return
+                    val repo = app.repository
+                    val ui = repo.uiStateFlow.value
+                    if (repo.isWeightCurrentlyEngaged()) return
+                    if (ui.sessionState.activeSessionId != null) {
+                        openSessionPage(ui,exit = true)
+                        return
+                    }
                     val media = app.mediaStageController.stateFlow.value
                     if (media.isActive && media.isExpanded) {
                         app.mediaStageController.minimize()
+                    } else if (TrainingHome.forLifter(ui,ui.activeUser?.id,false).canBrowse) {
+                        binding.btnHome.performClick()
                     } else {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
@@ -1087,6 +1144,7 @@ class MainActivity : AppCompatActivity() {
             startWorkIn(anchor)
         }
         binding.btnCompanionQr.setOnClickListener {
+            mirrorHidden = false
             showDialogOnce("qr") { CompanionQrDialog() }
         }
         binding.btnSwocial.setOnClickListener {
@@ -1178,7 +1236,13 @@ class MainActivity : AppCompatActivity() {
         // Exercise Header Action Column
         binding.chooseExercise.setOnClickListener {
             if (!repo.isWeightCurrentlyEngaged() && repo.uiStateFlow.value.routineSteps.isEmpty()) {
-                openHomeLibrary(android.os.Bundle().apply { putString("entry", "EXERCISES") })
+                val ui = repo.uiStateFlow.value
+                openHomeLibrary(android.os.Bundle().apply {
+                    putString("entry", "EXERCISES")
+                    putString("homeOwner",ui.activeUser?.id)
+                    putBoolean("fromLift",true)
+                    putString("session",ui.sessionState.activeSessionId)
+                })
             }
         }
         binding.btnWorkoutLibrary.setOnClickListener {
@@ -1887,7 +1951,8 @@ class MainActivity : AppCompatActivity() {
                             val remaining = if (frame != null && authorized) {
                                 TrainerCameraPreview.FRESH_MS - (SystemClock.elapsedRealtime() - frame.receivedAt)
                             } else 0L
-                            renderTrainerCamera(frame.takeIf { remaining > 0 })
+                            if (frame == null) mirrorHidden = false
+                            renderTrainerCamera(frame.takeIf { remaining > 0 && !mirrorHidden })
                             if (remaining > 0) delay(remaining)
                             if (frame != null) repo.trainerCamera.expire(frame)
                         }
@@ -2504,6 +2569,7 @@ class MainActivity : AppCompatActivity() {
         // 3. Household Profile Pills
         renderProfilePillsIfChanged(ui)
         enterConsole()
+        updateStage(ui)
 
         // 4. Partner Work-In Toggle (diffed to avoid per-second drawable reallocations)
         val todayScheduled = findTodayScheduledRoutine(ui)
@@ -2588,7 +2654,7 @@ class MainActivity : AppCompatActivity() {
         binding.guidedSet.text = step?.let { "SET ${it.setNumber} OF ${it.totalSetsInItem}" }
         binding.upNextCard.setOnClickListener {
             when {
-                !inRoutine -> binding.btnHistory.performClick()
+                !inRoutine -> openSessionPage(ui)
                 ui.nextStep != null && ui.nextExercise != null -> trainingPanel.preview()
                 else -> binding.btnWorkoutLibrary.performClick()
             }
@@ -2789,6 +2855,10 @@ class MainActivity : AppCompatActivity() {
         if (!engagedNow) applyHeldThemeStyle()
         if (!engagedNow && programStrip.pending) programStrip.applyDeferred()
         if (!engagedNow) floatingTrainerCamera.reconcile()
+        if (engagedNow) pendingSetup = null
+        else if (pendingSetup != null && !inRecovery && app.repository.workoutScreenMayChange()) {
+            updateStage(app.repository.uiStateFlow.value)
+        }
         if (engagedNow) {
             if (audioPopup?.isShowing == true) audioPopup?.dismiss()
         } else if (pendingStepLayout || layoutGate.pending != null || coachBarGate.pending != null || demoGate.pending != null) {
@@ -3178,8 +3248,13 @@ class MainActivity : AppCompatActivity() {
         container.removeAllViews()
         if (ui.users.isNotEmpty()) {
             val user = ui.users.firstOrNull { it.id == ui.activeUser?.id } ?: ui.users.first()
-            container.addView(profilePill(user, user.id == ui.activeUser?.id, isTrigger = true) { anchor ->
-                showProfileMenu(anchor, ui.users, ui.activeUser?.id) { app.repository.switchUser(it.id) }
+            container.addView(profilePill(user, user.id == ui.activeUser?.id, isTrigger = true) {
+                val current = app.repository.uiStateFlow.value
+                when (TrainingHome.forLifter(current, user.id, app.repository.isWeightCurrentlyEngaged())) {
+                    TrainingHome.CLOSED -> Unit
+                    TrainingHome.RESUME -> openSessionPage(current)
+                    else -> showDialogOnce(TrainingHomeDialog.TAG) { TrainingHomeDialog.forOwner(user.id, switch = true) }
+                }
             })
         }
         binding.btnCalendar.visibility = if (ui.activeUser == null) View.GONE else View.VISIBLE

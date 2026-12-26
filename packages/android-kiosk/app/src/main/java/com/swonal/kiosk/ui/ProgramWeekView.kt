@@ -161,11 +161,7 @@ internal class ProgramWeekView(
             val name = when {
                 rest -> "Rest"
                 routine == null -> "Unavailable"
-                routine.description == plan.name && routine.name.contains(" · SL") ->
-                    routine.blocks.flatMap { it.items }.mapNotNull { muscles[it.exerciseId]?.substringBefore(" /") }
-                        .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
-                        .take(2).joinToString(" & ") { it.key }.ifBlank { routine.name }
-                else -> routine.name
+                else -> programWorkoutName(plan, routine, muscles)
             }
             val active = day == selected
             val color = when {
@@ -249,4 +245,12 @@ internal class ProgramWeekView(
             }, LayoutParams(dp(144), dp(48)).apply { marginStart = dp(8) })
         }
     }
+}
+
+/** Keep the weekly calendar and the full workout preview in agreement for catalog templates. */
+internal fun programWorkoutName(plan: TrainingProgram, routine: WorkoutTemplate, muscles: Map<String,String?>): String {
+    if (routine.description != plan.name || !routine.name.contains(" · SL")) return routine.name
+    return routine.blocks.flatMap { it.items }.mapNotNull { muscles[it.exerciseId]?.substringBefore(" /") }
+        .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
+        .take(2).joinToString(" & ") { it.key }.ifBlank { routine.name }
 }

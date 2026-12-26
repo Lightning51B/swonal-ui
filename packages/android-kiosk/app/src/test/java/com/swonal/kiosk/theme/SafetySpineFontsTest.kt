@@ -130,8 +130,8 @@ class SafetySpineFontsTest {
         // The known WEIGHT OFF buttons. One added elsewhere shows up here: check it, then add it.
         assertEquals(
             listOf(
-                "AgentCallDialog.kt", "AppSettingsDialog.kt", "DiagnosticsDialog.kt", "HistoryScreen.kt",
-                "SafetyDisclaimerDialog.kt", "TrainingHomeDialog.kt", "UpdateDialog.kt"
+                "AgentCallDialog.kt", "AppSettingsDialog.kt", "AuthLockDialog.kt", "DiagnosticsDialog.kt", "HistoryScreen.kt",
+                "SafetyDisclaimerDialog.kt", "SessionPageDialog.kt", "TrainingHomeDialog.kt", "UpdateDialog.kt"
             ),
             found.sorted()
         )

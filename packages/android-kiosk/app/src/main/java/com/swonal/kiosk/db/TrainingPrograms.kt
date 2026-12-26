@@ -217,10 +217,12 @@ suspend fun SwonalDatabase.listPrograms(userId: String): List<TrainingProgram> =
 
 /** Resolve the action shown by a program card against current progress and template ownership. */
 internal suspend fun SwonalDatabase.currentProgramTemplate(
-    userId: String, programId: String, expectedTemplateId: String
+    userId: String, programId: String, expectedTemplateId: String, displayed: TrainingProgram? = null
 ): com.swonal.kiosk.model.WorkoutTemplate? = withDb { c ->
     if (!liveUserExistsUnlocked(c, userId)) return@withDb null
     val plan = listProgramsUnlocked(c, userId).find { it.id == programId } ?: return@withDb null
+    if (displayed != null && (displayed.id != plan.id || displayed.userId != plan.userId ||
+        displayed.state.revision != plan.state.revision || displayed.completed != plan.completed)) return@withDb null
     if (plan.nextActiveTemplateId() != expectedTemplateId) return@withDb null
     liveTemplateUnlocked(c, expectedTemplateId)?.takeIf { it.userId == userId }
 }

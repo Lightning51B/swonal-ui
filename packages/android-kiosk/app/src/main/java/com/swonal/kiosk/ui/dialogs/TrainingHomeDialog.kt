@@ -1,6 +1,12 @@
 package com.swonal.kiosk.ui.dialogs
 
 import android.os.Bundle
+import android.graphics.Bitmap
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.widget.doAfterTextChanged
+import coil.load
+import com.swonal.kiosk.model.ProfilePortraits
+import com.swonal.kiosk.model.User
 import android.graphics.drawable.GradientDrawable
 import com.swonal.kiosk.model.ColorMath
 import android.view.Gravity
@@ -38,8 +44,8 @@ import kotlinx.coroutines.flow.map
 class TrainingHomeDialog : BaseSwonalDialog() {
     companion object {
         const val TAG = "training_home"
-        fun forOwner(id: String, profiles: Boolean = false) = TrainingHomeDialog().apply {
-            arguments = Bundle().apply { putString("owner", id); putBoolean("profiles", profiles) }
+        fun forOwner(id: String, profiles: Boolean = false, switch: Boolean = false) = TrainingHomeDialog().apply {
+            arguments = Bundle().apply { putString("owner", id); putBoolean("profiles", profiles); putBoolean("switch", switch) }
         }
     }
 
@@ -48,7 +54,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     private val host get() = requireActivity() as MainActivity
     private val scale get() = resources.displayMetrics.density
     private val refresh = MutableStateFlow(0)
-    private val profiles by lazy { MutableStateFlow(requireArguments().getBoolean("profiles")) }
+
     private lateinit var header: LinearLayout
     private lateinit var body: LinearLayout
     private lateinit var status: TextView
@@ -83,7 +89,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         val page = column().apply { setPadding(dp(28), dp(22), dp(28), dp(22)) }
         frame.addView(page, -1, -1)
         header = row()
-        header.addView(makePillButton("Profiles") { if (state().canBrowse) profiles.value = true }, dp(124), dp(58))
+        header.addView(makePillButton("Profiles") { if (section == Section.HOME) go(Section.SWITCH) else back() }, dp(176), dp(64))
         header.addView(label("Home", 23).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(makePillButton("Settings") {
             if (state() != TrainingHome.CLOSED) host.openHomeSettings()
@@ -109,7 +115,17 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        profiles.value = savedInstanceState?.getBoolean("profiles") ?: profiles.value
+        section = when {
+            savedInstanceState == null && requireArguments().getBoolean("switch") -> Section.SWITCH
+            savedInstanceState?.getBoolean("profiles") ?: requireArguments().getBoolean("profiles") -> Section.WAKE
+            else -> Section.HOME
+        }
+        dialog?.setOnKeyListener { _,code,event ->
+            if (code != android.view.KeyEvent.KEYCODE_BACK) false else {
+                if (event.action == android.view.KeyEvent.ACTION_UP) back()
+                true
+            }
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { repo.telemetryFlow.collect { if (it.weightEnabled) dismissAllowingStateLoss() } }
@@ -120,7 +136,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                     }
                 }
                 val states = repo.uiStateFlow.map { state() to it.users }.distinctUntilChanged()
-                combine(states, repo.setsLoggedFlow, StreakFlame.dayTicks(), refresh, profiles) { state, _, _, _, _ -> state.first }
+                combine(states, repo.setsLoggedFlow, StreakFlame.dayTicks(), refresh) { state, _, _, _ -> state.first }
                     .collectLatest { mode ->
                         if (mode == TrainingHome.CLOSED) {
                             body.removeAllViews()
@@ -145,33 +161,244 @@ class TrainingHomeDialog : BaseSwonalDialog() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean("profiles", profiles.value)
+        outState.putBoolean("profiles", section != Section.HOME)
+    }
+
+    private enum class Section { WAKE, SWITCH, MANAGE, SIGN_IN, EDIT, PHOTO, HOME }
+    private var section = Section.HOME
+    private var origin = Section.WAKE
+    private var editing: User? = null
+    private var name = ""
+    private var color = "#00E7EF"
+    private var portrait: Bitmap? = null
+    private var changedPhoto = false
+    private var pendingPhoto: Bitmap? = null
+    private var pickedPhoto = false
+    private var saving = false
+    private val portraits by lazy { ProfilePortraits(requireContext()) }
+    private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && section == Section.PHOTO && view != null) {
+            val selected = editing
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val bitmap = portraits.read(uri)
+                    if (section == Section.PHOTO && editing === selected && state().canBrowse) {
+                        pendingPhoto = bitmap
+                        pickedPhoto = true
+                        refreshPrograms()
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { toast("Could not open that image. Choose another photo.") }
+            }
+        }
+    }
+    private fun toast(message: String) {
+        if (isAdded) Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+    }
+    private fun go(next: Section) {
+        if (saving || !state().canBrowse) return
+        section = next
+        refreshPrograms()
+    }
+    private fun back() {
+        when (section) {
+            Section.PHOTO -> go(Section.EDIT)
+            Section.EDIT -> go(if (editing != null) Section.MANAGE else origin)
+            Section.SIGN_IN, Section.MANAGE -> go(origin)
+            Section.SWITCH -> go(Section.HOME)
+            Section.HOME -> if (state().canBrowse) go(Section.WAKE) else dismiss()
+            Section.WAKE -> Unit
+        }
+    }
+    private fun edit(user: User?) {
+        if (user == null && section != Section.MANAGE && section != Section.SIGN_IN) origin = section
+        editing = user
+        name = user?.name.orEmpty()
+        color = user?.accentColor ?: "#00E7EF"
+        changedPhoto = false
+        portrait = null
+        go(Section.EDIT)
+    }
+    private fun select(id: String) {
+        val mode = state()
+        if (!valid(mode) || !mode.canBrowse || saving) return
+        if (id == owner) go(Section.HOME) else repo.switchUser(id)
+    }
+
+    private fun avatar(user: User, side: Int, image: Bitmap? = null, changed: Boolean = false): View {
+        val accent = ColorMath.parseHexColor(user.accentColor)
+        val frame = FrameLayout(requireContext()).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accent) }
+            clipToOutline = true
+        }
+        frame.addView(label(user.name.trim().take(1).uppercase().ifEmpty { "+" }, side / 2,
+            ColorMath.getContrastTextColor(accent)).apply { gravity = Gravity.CENTER }, -1, -1)
+        val photo = ImageView(requireContext()).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        if (changed) photo.setImageBitmap(image)
+        else if (user.id.isNotEmpty()) photo.load(portraits.file(user.id)) {
+            memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+            diskCachePolicy(coil.request.CachePolicy.DISABLED)
+        }
+        frame.addView(photo, -1, -1)
+        return frame
     }
 
     private fun showProfiles() {
         val users = repo.uiStateFlow.value.users
+        val wake = section == Section.WAKE
+        if (wake) {
+            body.block(label("Swonal", 34).apply { gravity = Gravity.CENTER }, 0)
+            fun clock(pattern: String, size: Int) = android.widget.TextClock(requireContext()).apply {
+                format12Hour = pattern
+                format24Hour = if (pattern == "h:mm") "HH:mm" else pattern
+                textSize = size.toFloat()
+                gravity = Gravity.CENTER
+                typeface = SwonalFonts.sansBlack(context)
+                setTextColor(palette.textPrimary)
+            }
+            body.block(clock("h:mm", 96), if (users.size <= 2) 62 else 25)
+            body.block(clock("EEEE   MMMM  d", 23), 0)
+        }
         val columns = if (users.size > 4) 3 else 2
-        body.block(label("Who’s training?", 42).apply { gravity = Gravity.CENTER }, 100)
-        users.chunked(columns).forEach { group ->
+        val side = if (columns == 3) 208 else if (users.size <= 2) 296 else 242
+        body.block(label(if (wake) "Who’s training?" else "Switch profile", 49).apply {
+            gravity = if (wake) Gravity.CENTER else Gravity.START
+        }, if (users.size <= 2) 84 else 38)
+        val choices: List<User?> = if (columns == 3) users + listOf(null) else users
+        choices.chunked(columns).forEach { group ->
             val line = row().apply { gravity = Gravity.CENTER }
             group.forEach { user ->
-                val accent = ColorMath.parseHexColor(user.accentColor)
                 val tile = column().apply {
                     gravity = Gravity.CENTER
-                    addView(label(user.name.take(1).uppercase(), 62, ColorMath.getContrastTextColor(accent)).apply {
-                        gravity = Gravity.CENTER
-                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accent) }
-                    }, dp(134), dp(134))
-                    block(label(user.name, 24).apply { gravity = Gravity.CENTER }, 14)
+                    if (user == null) addView(addCircle(side), dp(side), dp(side))
+                    else addView(avatar(user,side),dp(side),dp(side))
+                    block(label(user?.name ?: "Add profile", 32).apply { gravity = Gravity.CENTER; maxLines = 2 }, 10)
                     isFocusable = true
-                    setOnClickListener {
-                        if (!valid(state()) || !state().canBrowse) return@setOnClickListener
-                        if (user.id == owner) profiles.value = false else repo.switchUser(user.id)
-                    }
+                    setOnClickListener { if (user == null) edit(null) else select(user.id) }
                 }
-                line.addView(tile, LinearLayout.LayoutParams(0, -2, 1f))
+                line.addView(tile, LinearLayout.LayoutParams(0,-2,1f))
             }
-            body.block(line, 50)
+            body.block(line,36)
+        }
+        if (columns == 2) body.block(column().apply {
+            gravity = Gravity.CENTER
+            addView(addCircle(112), dp(112),dp(112))
+            block(label("Add profile",25).apply { gravity = Gravity.CENTER },8)
+            isFocusable = true
+            setOnClickListener { edit(null) }
+        },44)
+        val links = row().apply { gravity = Gravity.CENTER }
+        links.addView(makePillButton("Manage profiles") { origin = section; go(Section.MANAGE) }.apply { textSize = 23f }, dp(290),dp(72))
+        links.addView(makePillButton(if (wake) "Sign in" else "Return to selector") {
+            origin = section
+            go(if (wake) Section.SIGN_IN else Section.WAKE)
+        }.apply { textSize = 23f; setTextColor(palette.accentInk) },dp(272),dp(72))
+        body.block(links,48)
+    }
+
+    private fun addCircle(size: Int) = label("+",size/2,palette.accentInk).apply {
+        gravity = Gravity.CENTER
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(2),palette.accentInk) }
+    }
+
+    private fun profileList() {
+        val manage = section == Section.MANAGE
+        body.block(label(if (manage) "Manage profiles" else "Welcome back",44),36)
+        body.block(label(if (manage) "Choose a profile to edit its name, photo or color." else
+            "This gym is unlocked. Choose your household profile to continue.",23,palette.textMuted))
+        repo.uiStateFlow.value.users.forEach { user ->
+            val item = row().apply {
+                background = palette.elevatedPillDrawable(scale,18f)
+                setPadding(dp(24),dp(18),dp(24),dp(18))
+                addView(avatar(user,112),dp(112),dp(112))
+                val copy = column().apply {
+                    addView(label(user.name,32))
+                    block(label(if (manage) "Edit profile · Change photo" else "Sign in",21,palette.textMuted),4)
+                }
+                addView(copy,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart = dp(24) })
+                addView(label("›",38,palette.accentInk))
+                isFocusable = true
+                setOnClickListener { if (manage) edit(user) else select(user.id) }
+            }
+            body.block(item,22)
+        }
+        body.block(primary("+  Add profile") { edit(null) },26)
+    }
+
+    private fun editor() {
+        val photoPage = section == Section.PHOTO
+        val user = User(editing?.id.orEmpty(),name,accentColor=color)
+        body.block(label(if (photoPage) "Choose your photo" else if (editing == null) "Make it yours" else "Edit profile",46),38)
+        body.block(label(if (photoPage) "Stored on this console for this profile only." else
+            "A profile keeps your history and preferences separate.",24,palette.textMuted))
+        body.block(column().apply {
+            gravity = Gravity.CENTER
+            addView(avatar(user,236,if (photoPage) pendingPhoto else portrait,
+                if (photoPage) pickedPhoto else changedPhoto),dp(236),dp(236))
+        },52)
+        if (photoPage) {
+            body.block(makePillButton("Choose an existing photo") {
+                try { picker.launch("image/*") }
+                catch (_: android.content.ActivityNotFoundException) { toast("No photo picker is installed on this console.") }
+            }.apply { minimumHeight = dp(94); textSize = 26f },56)
+            body.block(makePillButton("Use initials instead") {
+                pendingPhoto = null; pickedPhoto = true; refreshPrograms()
+            }.apply { minimumHeight = dp(94); textSize = 26f })
+            body.block(primary("Save photo") {
+                portrait = pendingPhoto; changedPhoto = pickedPhoto; go(Section.EDIT)
+            },52)
+            return
+        }
+        body.block(makePillButton("Change photo") {
+            pendingPhoto = portrait; pickedPhoto = changedPhoto; go(Section.PHOTO)
+        }.apply { minimumHeight = dp(62); textSize = 23f })
+        body.block(label("Display name",22),42)
+        body.block(makeInput("Display name",name).apply {
+            textSize = 28f
+            minimumHeight = dp(76)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(40))
+            doAfterTextChanged { name = it.toString() }
+        })
+        body.block(label("Accent color",24),32)
+        val colors = row()
+        listOf("#00E7EF","#EC0074","#44D6B0","#FFC54A","#B366FA").forEach { value ->
+            colors.addView(View(requireContext()).apply {
+                contentDescription = "Color $value"
+                isFocusable = true
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(ColorMath.parseHexColor(value))
+                    if (value.equals(this@TrainingHomeDialog.color,true)) setStroke(dp(4),palette.textPrimary)
+                }
+                setOnClickListener { color = value; refreshPrograms() }
+            }, LinearLayout.LayoutParams(dp(75),dp(75)).apply { marginEnd = dp(50) })
+        }
+        body.block(colors,26)
+        body.block(primary(if (editing == null) "Create profile" else "Save changes") { saveProfile() },64)
+    }
+
+    private fun saveProfile() {
+        if (saving || !state().canBrowse || !isResumed) return
+        if (name.isBlank()) return toast("Enter a display name.")
+        val selected = editing
+        val selectedPhoto = portrait
+        val updatePhoto = changedPhoto
+        val store = portraits
+        val repository = repo
+        saving = true
+        repository.saveConsoleUser(owner,selected,name,color) { saved ->
+            if (!isAdded || view == null) return@saveConsoleUser
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    if (saved == null) return@launch toast("Could not save. Check the profile and retry.")
+                    if (updatePhoto) store.save(saved.id,selectedPhoto)
+                    saving = false
+                    if (!isResumed || !state().canBrowse) return@launch
+                    if (selected == null) select(saved.id) else go(Section.MANAGE)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { editing = saved; toast("Profile saved. Could not save the photo.") }
+                finally { saving = false }
+            }
         }
     }
 
@@ -179,10 +406,26 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         val ui = repo.uiStateFlow.value
         val user = ui.activeUser ?: return
         body.removeAllViews()
-        val selecting = profiles.value && mode.canBrowse
-        header.visibility = if (selecting) View.GONE else View.VISIBLE
-        header.getChildAt(0).visibility = if (mode.canBrowse) View.VISIBLE else View.INVISIBLE
-        if (selecting) return showProfiles()
+        if (!mode.canBrowse) section = Section.HOME
+        header.visibility = if (section == Section.WAKE) View.GONE else View.VISIBLE
+        val top = header.getChildAt(0) as TextView
+        top.visibility = if (mode.canBrowse) View.VISIBLE else View.INVISIBLE
+        top.text = if (section == Section.HOME) user.name + "  ⌄" else "‹  Back"
+        (header.getChildAt(1) as TextView).text = when (section) {
+            Section.SWITCH -> "Profiles"
+            Section.MANAGE -> "Manage profiles"
+            Section.SIGN_IN -> "Sign in"
+            Section.EDIT -> if (editing == null) "Create profile" else "Edit profile"
+            Section.PHOTO -> "Profile photo"
+            else -> "Home"
+        }
+        header.getChildAt(2).visibility = if (section == Section.HOME) View.VISIBLE else View.INVISIBLE
+        when (section) {
+            Section.WAKE, Section.SWITCH -> return showProfiles()
+            Section.SIGN_IN, Section.MANAGE -> return profileList()
+            Section.EDIT, Section.PHOTO -> return editor()
+            Section.HOME -> Unit
+        }
         body.block(label("Welcome back, ${user.name}", 39), 30)
         if (mode == TrainingHome.RESUME) {
             body.block(label(ui.activeTemplateName ?: ui.activeExercise?.name ?: "Training in progress", 26))

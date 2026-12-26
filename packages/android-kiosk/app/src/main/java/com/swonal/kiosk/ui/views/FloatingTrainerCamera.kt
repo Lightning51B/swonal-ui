@@ -65,6 +65,19 @@ class FloatingTrainerCamera(
         }
     }
 
+    private val defaultWidth = panel.layoutParams.width
+    private var equalSplit = false
+
+    fun toggleSplit() {
+        if (!showing || !mayChangeLayout() || demo.visibility != View.VISIBLE) return
+        savedX = null
+        savedY = null
+        equalSplit = !equalSplit
+        panel.layoutParams = panel.layoutParams.apply {
+            width = if (equalSplit) root.width / 2 - 2 * gap else defaultWidth
+        }
+    }
+
     fun setShowing(visible: Boolean) {
         desired = visible
         reconcile()
@@ -92,6 +105,10 @@ class FloatingTrainerCamera(
         } else {
             root.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener)
             reserveDemoSpace(0)
+            if (equalSplit) {
+                equalSplit = false
+                panel.layoutParams = panel.layoutParams.apply { width = defaultWidth }
+            }
             panel.visibility = View.GONE
         }
     }
@@ -126,7 +143,7 @@ class FloatingTrainerCamera(
         root.offsetDescendantRectToMyCoords(demo, demoBounds)
         val dock = savedX == null && demo.visibility == View.VISIBLE &&
             demoBounds.height() >= panel.height && demoBounds.top + panel.height < dialBounds.top &&
-            panel.width + 2 * gap < root.width / 2
+            panel.width + 2 * gap <= root.width / 2
         reserveDemoSpace(if (dock) panel.width + 2 * gap else 0)
 
         // Project an overlapping placement to the closest

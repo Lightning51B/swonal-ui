@@ -267,7 +267,9 @@ export function App() {
       <div className="swonal-canvas min-h-screen min-h-[100dvh] flex items-center justify-center p-6">
         <form
           onSubmit={handleLogin}
-          className="surface-card rounded-3xl p-8 max-w-sm w-full space-y-5 text-center"
+          className={window.location.pathname.startsWith('/kiosk')
+            ? "console-page w-full max-w-5xl [&_input]:text-3xl [&_input]:min-h-24 [&_button]:text-3xl [&_button]:min-h-24"
+            : "surface-card rounded-3xl p-8 max-w-sm w-full space-y-5 text-center"}
         >
           <EmergencyWeightOff />
           {needsSetup ? (

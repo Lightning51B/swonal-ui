@@ -32,3 +32,32 @@ describe('Kiosk training home', () => {
     expect(nextProgram([{...plan, completed: 2}, {...plan, run: {status:'paused'}}, plan])).toBe(plan);
   });
 });
+
+import { sameSlot, needsSetup, type Plan, SessionPage } from '../src/client/src/components/ConsoleTraining';
+import type { RoutineStep } from '../src/client/src/types';
+
+describe('console transitions', () => {
+  it('refuses a changed occurrence, revision, or extra after preview', () => {
+    const plan = {id:'p',weeks:[['a','a']],completed:0,run:{status:'active',revision:3,extraTemplates:{1:'b'}}} as unknown as Plan;
+    expect(sameSlot(plan,plan,'a')).toBe(true);
+    expect(sameSlot(plan,{...plan,completed:1},'a')).toBe(false);
+    expect(sameSlot(plan,{...plan,run:{...plan.run!,revision:4}},'a')).toBe(false);
+    expect(sameSlot(plan,plan,'b','1')).toBe(true);
+    expect(sameSlot(plan,plan,'a','1')).toBe(false);
+  });
+  it('repeats setup for a new accessory or exercise only', () => {
+    const first = {exerciseId:'a',accessory:'BAR'} as RoutineStep;
+    expect(needsSetup(first,{...first,setNumber:2})).toBe(false);
+    expect(needsSetup(first,{...first,accessory:'HANDLES'})).toBe(true);
+    expect(needsSetup(first,{...first,exerciseId:'b'})).toBe(true);
+  });
+  it('counts only the selected partner’s session sets, including assisted reps', () => {
+    const state = {activeUser:{id:'a',name:'Alex'},sessionState:{activeSessionId:'s'},exercises:[],activeUnit:'LB',
+      sessions:[{id:'s',userId:'b',setLogs:[{id:'1',userId:'a',weightLb:15,repsCompleted:4,assistedReps:2,volumeLb:75},
+        {id:'2',repsCompleted:45,weightLb:20,volumeLb:900}]}]};
+    const html = renderToStaticMarkup(createElement(SessionPage,{state:state as any,exit:false,close:()=>{}}));
+    expect(html).toContain('6 reps');
+    expect(html).not.toContain('45 reps');
+    expect(html).toContain('Resume Free Lift');
+  });
+});

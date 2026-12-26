@@ -10846,6 +10846,32 @@ class SwonalRepository(
         emitLocalBroadcast("themes_updated") { put("revision", revision) }
     }
 
+    /** Save household metadata independently of navigation. Only a still-visible selector may switch. */
+    internal fun saveConsoleUser(owner: String?, original: User?, name: String, color: String, done: (User?) -> Unit) {
+        val trimmed = name.trim()
+        scope.launch {
+            val ui = _uiStateFlow.value
+            val eligible = owner != null && ui.activeUser?.id == owner && !ui.authChecking && !ui.authRequired &&
+                ui.sessionState.activeSessionId == null && !ui.sessionState.partnerModeEnabled &&
+                ui.routineSteps.isEmpty() && ui.sessionState.queuedWorkout == null && !isWeightCurrentlyEngaged() &&
+                trimmed.length in 1..40 && (original == null || original in ui.users)
+            val saved = if (!eligible) null else try {
+                if (original == null) localEngine.createUser(trimmed, avatarColor = color, accentColor = color)
+                else localEngine.updateUser(original.id, name = trimmed, avatarColor = color, accentColor = color)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (saved != null) {
+                if (original != null) updateUserInState(saved)
+                else _uiStateFlow.update { state ->
+                    if (state.users.any { it.id == saved.id }) state else state.copy(users = state.users + saved)
+                }
+                emitLocalBroadcast("users_updated")
+                notifyDirtySync()
+            }
+            withContext(Dispatchers.Main.immediate) { done(saved) }
+        }
+    }
+
     fun createHouseholdUser(name: String, accentHex: String) {
         if (_uiStateFlow.value.authRequired) return
         val trimmed = name.trim()

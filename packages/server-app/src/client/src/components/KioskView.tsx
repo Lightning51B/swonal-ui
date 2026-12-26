@@ -1,4 +1,6 @@
 import './workout.css';
+import { ConsoleMirror } from './ConsoleMirror';
+import { MovementPage, WorkoutPreview, SessionPage, RecoveryPage, needsSetup, type Selection } from './ConsoleTraining';
 import { MAX_LOGGED_REPS } from '../utils/setReps';
 import { balanceAngle } from '../utils/balanceAngle';
 import { ProfilePage, TrainingHome, trainingInProgress } from './TrainingHome';
@@ -6,7 +8,7 @@ import { isTimedOnly } from '../utils/setPlan';
 import { closeLoadedLibrary } from '../utils/workoutStart';
 import { ProgramInterval } from './ProgramInterval';
 import { WorkInControl } from './WorkInControl';
-import { ProfileSwitcher } from './ProfileSwitcher';
+import { Avatar } from './ConsoleProfiles';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { KioskCableBar } from './KioskCableBar';
@@ -103,7 +105,6 @@ import { nextKeypadDraft } from '../utils/keypadDraft';
 import {
   AiCoachPublicConfig,
   CoachSuggestedAction,
-  Exercise,
   EXPERIMENTAL_DYNAMIC_MODES,
   HomeAssistantBusStatus,
   modeSupportsModifier,
@@ -231,7 +232,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     cancelRepConfirm,
     setRepCount,
     resetReps,
-    finishActiveWorkout,
     lastCompletedWorkoutSummary,
     dismissWorkoutSummary,
     skipRestTimer,
@@ -289,11 +289,16 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [homeOwner, setHomeOwner] = useState<string>();
-  const [page, setPage] = useState<'profiles' | 'home' | 'library'>('library');
+  const [page, setPage] = useState<'profiles' | 'switch' | 'home' | 'library' | 'session' | 'exit' | 'rest' | 'movement'>('library');
+  const [mirrorOwner, setMirrorOwner] = useState<string>();
+  const [equalSplit, setEqualSplit] = useState(false);
+  const [selection, setSelection] = useState<Selection>();
+  const [fromLift,setFromLift] = useState(false);
   const [setupId, setSetupId] = useState<string>();
   const setupExercise = setupId && exercises.find(ex => ex.id === setupId);
   const enteredOwner = useRef<string | undefined>(undefined);
   const inTraining = trainingInProgress(swonal);
+  const [initialProgram,setInitialProgram] = useState<string>();
   const [initialWorkouts, setInitialWorkouts] = useState(false);
   useLayoutEffect(() => {
     if (homeOwner && (homeOwner !== activeUser?.id || safetyEvent)) libraryDialogRef.current?.close();
@@ -319,7 +324,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     setPanel(null);
     setHomeOwner(home ? activeUser?.id : undefined);
     setPage(home ? 'home' : 'library');
+    setFromLift(!home);
+    setSelection(undefined);
     setSetupId(undefined);
+    setInitialProgram(undefined);
     setInitialWorkouts(false);
     setLibraryTab(tab);
     setLibraryOpen(true);
@@ -336,10 +344,29 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   }, [activeUser?.id, libraryOpen, inTraining, lastCompletedWorkoutSummary, safetyEvent, telemetry.weight_enabled, openLibrary]);
   useLayoutEffect(() => {
     if (homeOwner && inTraining) {
+      setSelection(undefined);
       setSetupId(undefined);
       setPage('home');
     }
   }, [homeOwner, inTraining]);
+  const openSession = (finish = false) => {
+    if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
+    openLibrary('routines');
+    setPage(finish ? 'exit' : 'session');
+  };
+  const showPreview = (workout: Selection['workout'], plan?: Selection['plan'], extra?: string) => {
+    if (!libraryDialogRef.current?.open || libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
+    setSelection({workout,plan,extra});
+    libraryDialogRef.current.scrollTo(0,0);
+  };
+  useLayoutEffect(()=>{
+    if (lastCompletedWorkoutSummary || safetyEvent) libraryDialogRef.current?.close();
+  },[lastCompletedWorkoutSummary,safetyEvent]);
+  const mirror = !!mirrorOwner && activeUser?.id === mirrorOwner && !!activeExercise?.mediaUrl &&
+    showDemoPip && !libraryOpen && !safetyEvent && !lastCompletedWorkoutSummary;
+  useLayoutEffect(()=>{
+    if (!mirror) { setMirrorOwner(undefined); setEqualSplit(false); }
+  },[mirror]);
   const [routineUserFilter, setRoutineUserFilter] = useState<string>('ACTIVE');
   const [routineSort, setRoutineSort] = useRoutineSort();
   const [showArchivedRoutines, setShowArchivedRoutines] = useState(false);
@@ -426,6 +453,34 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
   }, [panel]);
+  const recovering = restSecondsRemaining > 0;
+  const previousStage = useRef({owner:activeUser?.id,session:sessionState.activeSessionId,index:currentStepIdx,rest:false});
+  const setupDue = useRef(false);
+  useLayoutEffect(()=>{
+    const previous = previousStage.current;
+    const session = sessionState.activeSessionId;
+    const owner = activeUser?.id;
+    previousStage.current = {owner,session,index:currentStepIdx,rest:recovering};
+    const changed = previous.owner !== owner || previous.session !== session;
+    if (safetyEvent || telemetry.weight_enabled || libraryEngaged.current || lastCompletedWorkoutSummary || changed) {
+      setupDue.current = false;
+      if (fromLift && changed) libraryDialogRef.current?.close();
+      return;
+    }
+    if (previous.index !== currentStepIdx) {
+      setupDue.current = !!session && !!currentStep && needsSetup(routineSteps[previous.index],currentStep);
+    }
+    if (recovering && !previous.rest && !libraryOpen && owner) {
+      openLibrary('routines'); setPage('rest');
+    } else if (!recovering && previous.rest && page === 'rest') {
+      if (setupDue.current && activeExercise) setPage('movement');
+      else libraryDialogRef.current?.close();
+      setupDue.current = false;
+    } else if (!recovering && setupDue.current && activeExercise && !libraryOpen) {
+      openLibrary('routines'); setPage('movement'); setupDue.current=false;
+    }
+  },[activeUser?.id,sessionState.activeSessionId,currentStepIdx,currentStep,routineSteps,activeExercise,
+    recovering,safetyEvent,telemetry.weight_enabled,libraryOpen,openLibrary,page,fromLift,lastCompletedWorkoutSummary]);
   const [haStatus, setHaStatus] = useState<HomeAssistantBusStatus | null>(null);
   const [coachConfig, setCoachConfig] = useState<AiCoachPublicConfig | null>(null);
   const [recentFriendTicker, setRecentFriendTicker] = useState<string | null>(null);
@@ -1185,17 +1240,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     [lifterTemplates, showArchivedRoutines, routineSort]
   );
 
-  const groupedCatalogExercises = useMemo(() => {
-    const groups = new Map<string, Exercise[]>();
-    for (const ex of filteredExercises) {
-      const group = ex.muscleGroup || 'Other';
-      const list = groups.get(group) ?? [];
-      list.push(ex);
-      groups.set(group, list);
-    }
-    return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [filteredExercises]);
-
   const prByExerciseId = useMemo(() => {
     const map = new Map<string, (typeof personalRecords)[number]>();
     for (const pr of personalRecords) {
@@ -1314,12 +1358,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       <header className="workout-header relative h-[60px] shrink-0 px-8 flex items-center justify-between gap-4 z-30">
         {/* Household Profile Quick Switcher */}
         <div className="flex items-center gap-3">
-          <ProfileSwitcher singleTrigger
-            users={users}
-            activeUserId={activeUser?.id}
-            onSelect={switchUser}
-            weightEnabled={telemetry.weight_enabled}
-          />
+          {activeUser && <button className="console-account" aria-label="Profile" disabled={telemetry.weight_enabled || !!safetyEvent}
+            onClick={()=>{if(inTraining) openSession(); else {openLibrary('routines',true);setPage('switch');}}}>
+            <Avatar user={activeUser}/>
+          </button>}
 
         </div>
 
@@ -1761,9 +1803,13 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </div>
 
           {activeExercise?.mediaUrl && showDemoPip && (
-            <div className="absolute inset-x-0 top-24 bottom-0 overflow-hidden">
+            <div className="absolute inset-x-0 top-24 bottom-0 overflow-hidden"
+              style={{'--mirror-width':mirror ? equalSplit?'50%':'35%' : '0%'} as React.CSSProperties}>
+              {mirror && <ConsoleMirror close={()=>setMirrorOwner(undefined)} resize={()=>{
+                if (!libraryEngaged.current && !telemetry.weight_enabled) setEqualSplit(v=>!v);
+              }}/>}
               <div className="absolute inset-0 flex items-center justify-center"
-                style={{background: 'radial-gradient(ellipse at center, #25354c, #0b1320 85%)',
+                style={{right:'var(--mirror-width)', background: 'radial-gradient(ellipse at center, #25354c, #0b1320 85%)',
                   maskImage: 'linear-gradient(transparent, black 15%, black 80%, transparent)'}}>
 
                 {/\.(mp4|webm)(\?|$)/i.test(activeExercise.mediaUrl) ? (
@@ -2057,6 +2103,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 <button onClick={toggleVoiceListening} aria-pressed={isListening}>
                   <Mic/><span>Voice<small>{isListening ? 'Listening · Tap to stop' : 'Microphone'}</small></span>
                 </button>
+                {activeExercise?.mediaUrl && showDemoPip && <button onClick={()=>{
+                  setPanel(null);setMirrorOwner(mirror ? undefined : activeUser?.id);
+                }}><QrCode/><span>{mirror?'Close mirror':'Camera mirror'}<small>Use a camera connected to this browser</small></span></button>}
                 <button onClick={() => qrDialogRef.current?.showModal()}>
                   <QrCode/><span>Phone<small>Connect companion</small></span>
                 </button>
@@ -2068,7 +2117,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             {sessionState.activeSessionId && (
               <button
                 type="button"
-                onClick={() => void finishActiveWorkout()}
+                onClick={() => openSession(true)}
                 disabled={swonal.busy !== null}
                 className="min-h-[64px] px-5 py-4 rounded-2xl elevated-pill font-bold text-base hover:opacity-90 transition disabled:opacity-40"
               >
@@ -2531,7 +2580,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </div>
           {nextExercise && nextStep ? (
             <button className="ml-auto elevated-pill px-8 h-16 rounded-3xl border border-white/25 text-[var(--accent-ink)] text-[27px] font-bold" onClick={() => togglePanel('Preview')}>Preview ›</button>
-          ) : !activeTemplateName && <a href="/history" className="ml-auto text-[var(--accent-ink)] text-[27px] font-bold">View log ›</a>}
+          ) : !activeTemplateName && <button onClick={()=>openSession()} className="ml-auto text-[var(--accent-ink)] text-[27px] font-bold">View log ›</button>}
         </div>
 
         <footer className="workout-tile mx-4 flex items-center justify-between px-6 h-[76px] shrink-0 rounded-3xl font-bold text-[27px] mt-auto text-[var(--accent-ink)]">
@@ -2785,59 +2834,76 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       <dialog
         ref={libraryDialogRef}
         closedby="any"
-        onClose={() => { setLibraryOpen(false); setHomeOwner(undefined); setPage('library'); setSetupId(undefined); }}
-        style={homeOwner ? { width: '100%', maxWidth: '100%', height: '100%', maxHeight: '100%', borderRadius: 0,
+        onCancel={event=>{
+          // Use the visible page's own return action, including nested photo and setup pages.
+          const back = event.currentTarget.querySelector<HTMLButtonElement>(
+            ':scope > .console-page > header button[aria-label="Back"], :scope > div:not([hidden]) > .console-page > header button[aria-label="Back"], .console-library:not([hidden]) [data-program-back]'
+          );
+          if (back) {
+            event.preventDefault();
+            back.click();
+          } else if (page === 'profiles' || page === 'switch') {
+            event.preventDefault();
+          } else if (page === 'home' && !inTraining) {
+            event.preventDefault();
+            setPage('profiles');
+          } else if (page === 'library' && !fromLift) {
+            event.preventDefault();
+            setPage('home');
+          }
+        }}
+        onClose={() => { setLibraryOpen(false); setHomeOwner(undefined); setPage('library'); setSetupId(undefined); setSelection(undefined); setFromLift(false); }}
+        style={homeOwner || fromLift ? { width: '100%', maxWidth: '100%', height: '100%', maxHeight: '100%', borderRadius: 0,
           background: 'radial-gradient(ellipse at top right, var(--accent-muted), transparent 50%), var(--bg-canvas)' } : undefined}
         aria-labelledby="library-dialog-title"
-        className="rounded-3xl p-8 max-w-4xl w-full max-h-[82vh] overflow-y-auto"
+        className="console-window rounded-3xl p-8 max-w-4xl w-full max-h-[82vh] overflow-y-auto"
       >
-        <button type="button" className="sticky top-0 z-10 min-h-12 w-full rounded-xl bg-red-700 text-white font-bold mb-3"
-          onClick={() => setWeightEnabled(false)}>WEIGHT OFF</button>
-        {libraryOpen && page === 'profiles' && !inTraining && homeOwner === activeUser?.id &&
-          <ProfilePage users={users} choose={id => {
+
+        {libraryOpen && page === 'rest' && recovering &&
+          <RecoveryPage state={swonal} back={()=>libraryDialogRef.current?.close()}
+            review={()=>{setupDue.current=false;setPage('movement');}}/>}
+        {libraryOpen && page === 'movement' && activeExercise &&
+          <MovementPage state={swonal} step={currentStep ?? undefined} exercise={activeExercise}
+            back={()=>recovering ? setPage('rest') : libraryDialogRef.current?.close()}
+            ready={()=>libraryDialogRef.current?.close()}/>}
+        {libraryOpen && (page === 'session' || page === 'exit') && <SessionPage state={swonal} exit={page==='exit'}
+          key={activeUser?.id} close={()=>libraryDialogRef.current?.close()}/>}
+        {libraryOpen && selection && !safetyEvent && <WorkoutPreview state={swonal} selection={selection}
+          allowed={()=>!!libraryDialogRef.current?.open && !libraryEngaged.current && !telemetry.weight_enabled && !safetyEvent}
+          back={()=>setSelection(undefined)} close={()=>libraryDialogRef.current?.close()}/>}
+        <div hidden={!!selection}>
+        {libraryOpen && (page === 'profiles' || page === 'switch') && !inTraining && homeOwner === activeUser?.id &&
+          <ProfilePage users={users} swonal={swonal} account={page==='switch'} back={()=>setPage('home')}
+            allowed={()=>!!libraryDialogRef.current?.open && !libraryEngaged.current && !telemetry.weight_enabled && !safetyEvent && !inTraining} choose={id => {
             if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
             if (id === activeUser?.id) setPage('home');
             else void switchUser(id);
           }}/>}
-        {libraryOpen && page === 'home' && homeOwner === activeUser?.id && <TrainingHome swonal={swonal} accentTextColor={accentTextColor} go={destination => {
+        {libraryOpen && page === 'home' && homeOwner === activeUser?.id && <TrainingHome preview={showPreview} swonal={swonal} accentTextColor={accentTextColor} go={(destination,programId) => {
           if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
-          if (destination === 'profiles') { setPage('profiles'); return; }
+          if (destination === 'profiles') { setPage('switch'); return; }
           if (destination === 'lift') { libraryDialogRef.current?.close(); return; }
           setPage('library');
+          setInitialProgram(programId);
           setInitialWorkouts(destination === 'workouts');
           setLibraryTab(destination === 'workouts' ? 'programs' : destination);
           libraryDialogRef.current?.scrollTo(0, 0);
         }}/>}
         {libraryOpen && page === 'library' && (!homeOwner || (homeOwner === activeUser?.id && !inTraining)) && (
           <>
-        {homeOwner && setupExercise && <section className="space-y-10 p-8">
-          <button className="min-h-14 text-2xl" onClick={() => setSetupId(undefined)}>‹ Exercises</button>
-          <h2 id="library-dialog-title" className="text-3xl font-bold">Exercise setup</h2>
-          <h1 className="text-5xl font-black">{setupExercise.name}</h1>
-          {setupExercise.mediaUrl && (/\.(mp4|webm)(\?|$)/i.test(setupExercise.mediaUrl)
-            ? <video src={setupExercise.mediaUrl} className="w-full h-[480px] object-contain" autoPlay loop muted playsInline
-                onClick={event => { const video = event.currentTarget; if (video.paused) void video.play(); else video.pause(); }}/>
-            : <img className="w-full h-[480px] object-contain" src={setupExercise.mediaUrl} alt={setupExercise.name}/>)}
-          <p className="text-3xl">{setupExercise.accessory}</p>
-          <p className="text-5xl font-bold text-[var(--accent-ink)]">{formatArmTarget(setupExercise)}</p>
-          {(['left', 'right'] as const).map(side => <p key={side} className="text-3xl tabular-nums">
-            {side === 'left' ? 'Left' : 'Right'} · H{telemetry.arm_positions?.height?.[side] ?? '–'} R{telemetry.arm_positions?.rotation?.[side] ?? '–'} A{telemetry.arm_positions?.angle?.[side] ?? '–'}
-          </p>)}
-          {setupExercise.notes && <p className="text-2xl">{setupExercise.notes}</p>}
-          <button className="min-h-24 w-full rounded-2xl text-3xl font-bold" style={{background: 'var(--accent-primary)', color: accentTextColor}}
-            onClick={() => {
-              if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
-              selectFreeExercise(setupExercise);
-              libraryDialogRef.current?.close();
-            }}>Ready to lift</button>
-        </section>}
-        <div hidden={!!setupExercise}>
-        {homeOwner ? <>
-          <button className="min-h-12 font-bold mb-4" onClick={() => setPage('home')}>‹ Home</button>
-          <h2 id={setupExercise ? undefined : 'library-dialog-title'} className="text-4xl font-black mb-8">
+        {setupExercise && <MovementPage state={swonal} exercise={setupExercise} back={()=>setSetupId(undefined)}
+          ready={() => {
+            if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
+            selectFreeExercise(setupExercise);
+            libraryDialogRef.current?.close();
+          }}/>}
+        <div hidden={!!setupExercise} className="console-library">
+        {homeOwner || fromLift ? <header className="console-toolbar">
+          <button className="font-bold" onClick={() => fromLift ? libraryDialogRef.current?.close() : setPage('home')}>{fromLift ? '‹ Lift' : '‹ Home'}</button>
+          <h2 id={setupExercise ? undefined : 'library-dialog-title'} className="text-4xl font-black">
             {libraryTab === 'exercises' ? 'Exercises' : libraryTab === 'routines' ? 'Saved routines' : initialWorkouts ? 'Workouts' : 'Programs'}
-          </h2>
-        </> : (
+          </h2><span/>
+        </header> : (
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-4">
             <h2 id="library-dialog-title" className="text-2xl font-black">
@@ -2892,12 +2958,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
         )}
         {libraryTab === 'programs' && swonal.programsAvailable ? (
-          activeUser && swonal.programsAvailable && <TrainingPrograms initialWorkouts={initialWorkouts} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
-            busy={swonal.busy !== null} onStart={tpl => {
-              void startWorkoutTemplate(tpl);
-              libraryDialogRef.current?.close();
-              setLibraryTab('routines');
-            }}/>
+          activeUser && swonal.programsAvailable && <TrainingPrograms consolePage initialProgram={initialProgram} initialWorkouts={initialWorkouts} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
+            busy={swonal.busy !== null} onStart={showPreview}/>
         ) : libraryTab !== 'exercises' ? (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -2939,7 +3001,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                   : 'No saved routines for this lifter yet.'}
               </p>
             )}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4">
             {listedTemplates.map((tpl) => {
               const owner = users.find((u) => u.id === tpl.userId);
               const totalSets = tpl.blocks.reduce(
@@ -2993,14 +3055,13 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     <button
                       type="button"
                       onClick={() => {
-                        void startWorkoutTemplate(tpl);
-                        libraryDialogRef.current?.close();
+                        showPreview(tpl);
                       }}
                       disabled={swonal.busy !== null}
                       className="flex-1 py-3 rounded-xl font-extrabold text-slate-950 disabled:opacity-40"
                       style={{ backgroundColor: 'var(--accent-primary)' }}
                     >
-                      Start Routine
+                      Preview routine
                     </button>
                   </div>
                 </div>
@@ -3009,119 +3070,41 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             </div>
           </div>
         ) : (
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-3">
-              <input
-                type="search"
-                value={exerciseSearch}
-                onChange={(e) => setExerciseSearch(e.target.value)}
-                placeholder="Search 50 movements..."
-                className="flex-1 min-w-[220px] elevated-pill px-4 py-2.5 rounded-xl text-sm outline-none"
-              />
-              <select
-                value={muscleFilter}
-                onChange={(e) => setMuscleFilter(e.target.value)}
-                className="elevated-pill px-3 py-2.5 rounded-xl text-sm font-semibold"
-              >
-                {muscleGroups.map((mg) => (
-                  <option key={mg} value={mg}>
-                    {mg === 'ALL' ? 'All Muscle Groups' : mg}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={accessoryFilter}
-                onChange={(e) => setAccessoryFilter(e.target.value)}
-                className="elevated-pill px-3 py-2.5 rounded-xl text-sm font-semibold"
-              >
-                {['ALL', 'HANDLES', 'BAR', 'ROPE', 'ANKLE_STRAPS', 'BODYWEIGHT'].map((acc) => (
-                  <option key={acc} value={acc}>
-                    {acc === 'ALL' ? 'All Accessories' : accessoryLabel(acc)}
-                  </option>
-                ))}
-              </select>
+          <section className="console-page">
+            <h1>Exercise library</h1><p>Choose a movement to train.</p>
+            <input type="search" value={exerciseSearch} onChange={e=>setExerciseSearch(e.target.value)}
+              placeholder="Search exercises" className="console-row"/>
+            <div className="console-filters" aria-label="Muscle groups">
+              {muscleGroups.map(mg=><button key={mg} aria-pressed={muscleFilter===mg} onClick={()=>setMuscleFilter(mg)}>
+                {mg==='ALL'?'All':mg}</button>)}
             </div>
-
-            <div className="space-y-2.5 max-h-[50vh] overflow-y-auto pr-1">
-              {groupedCatalogExercises.length === 0 ? (
-                <p className="text-sm opacity-70 elevated-pill rounded-2xl p-4">
-                  No matching exercises found.
-                </p>
-              ) : (
-                groupedCatalogExercises.map(([groupName, groupList]) => {
-                  const forceOpen =
-                    Boolean(exerciseSearch.trim()) ||
-                    muscleFilter !== 'ALL' ||
-                    accessoryFilter !== 'ALL';
-                  return (
-                    <details
-                      key={groupName}
-                      open={forceOpen}
-                      className="surface-card rounded-2xl overflow-hidden border"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                    >
-                      <summary className="px-4 py-3 cursor-pointer select-none flex items-center justify-between font-black text-sm uppercase tracking-wider">
-                        <span>{groupName}</span>
-                        <span className="elevated-pill px-2.5 py-0.5 rounded-lg text-xs font-mono">
-                          {groupList.length}
-                        </span>
-                      </summary>
-                      <div
-                        className="border-t px-3 py-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      >
-                        {groupList.map((ex: Exercise) => {
-                          const pr = prByExerciseId.get(ex.id);
-                          return (
-                            <button
-                              key={ex.id}
-                              type="button"
-                              onClick={() => {
-                                if (homeOwner) {
-                                  setSetupId(ex.id);
-                                  libraryDialogRef.current?.scrollTo(0, 0);
-                                  return;
-                                }
-                                selectFreeExercise(ex);
-                                libraryDialogRef.current?.close();
-                              }}
-                              className="elevated-pill rounded-2xl p-3.5 text-left hover:opacity-90"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-extrabold text-sm truncate">{ex.name}</span>
-                                <span className="surface-card px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold shrink-0">
-                                  {ex.accessory}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between text-[11px] opacity-75 mt-1">
-                                <span>
-                                  {formatArmTarget(ex)}
-                                </span>
-                                {pr && (
-                                  <span
-                                    className="font-mono font-bold"
-                                    style={{ color: 'var(--accent-ink)' }}
-                                  >
-                                    1RM {shownWeight(pr.oneRepMaxEst, activeUnit, isBarMove(ex))}{' '}
-                                    {activeUnit}
-                                    {totalSuffix(isBarMove(ex))}
-                                  </span>
-                                )}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </details>
-                  );
-                })
-              )}
+            <div className="console-filters" aria-label="Accessories">
+              {['ALL','HANDLES','BAR','ROPE','ANKLE_STRAPS','BODYWEIGHT'].map(acc=>
+                <button key={acc} aria-pressed={accessoryFilter===acc} onClick={()=>setAccessoryFilter(acc)}>
+                  {acc==='ALL'?'Any accessory':accessoryLabel(acc)}</button>)}
             </div>
-          </div>
+            <h2>Movements</h2>
+            {!filteredExercises.length && <p>No matching exercises found.</p>}
+            {filteredExercises.map(ex=>{
+              const pr=prByExerciseId.get(ex.id);
+              return <button key={ex.id} className="console-row" onClick={()=>{
+                setSetupId(ex.id); libraryDialogRef.current?.scrollTo(0,0);
+              }}>
+                <Dumbbell size={68} className="shrink-0 rounded-xl p-3 bg-[var(--accent-muted)] text-[var(--accent-ink)]"/>
+                <span className="flex-1">{ex.name}<small>{ex.muscleGroup} · {accessoryLabel(ex.accessory)}</small></span>
+                {pr && <small>1RM {shownWeight(pr.oneRepMaxEst,activeUnit,isBarMove(ex))} {activeUnit}{totalSuffix(isBarMove(ex))}</small>}›
+              </button>;
+            })}
+          </section>
         )}
         </div>
           </>
         )}
+        </div>
+        <footer className="console-status">
+          <span>{swonal.daemonConnected ? 'Trainer connected' : 'Trainer offline'}</span>
+          <button type="button" onClick={() => setWeightEnabled(false)}>WEIGHT OFF</button>
+        </footer>
       </dialog>
 
       {/* DIALOG 4: PROFILE & ACCENT CUSTOMIZER */}
@@ -3646,12 +3629,13 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
       {/* POST-WORKOUT SUMMARY MODAL */}
       <PostWorkoutSummaryModal
-        summary={lastCompletedWorkoutSummary}
+        summary={telemetry.weight_enabled || safetyEvent || lastCompletedWorkoutSummary?.userId !== activeUser?.id ? null : lastCompletedWorkoutSummary}
+        session={sessions.find(s=>s.id===lastCompletedWorkoutSummary?.sessionId)}
         unit={activeUnit}
         accentColor={activeUser?.accentColor ?? '#00F0FF'}
         onClose={() => {
           dismissWorkoutSummary();
-          if (activeUser && !inTraining && !safetyEvent) openLibrary('routines', true);
+          if (activeUser && (!inTraining || sessionState.activeSessionId === lastCompletedWorkoutSummary?.sessionId) && !safetyEvent) openLibrary('routines', true);
         }}
         isBarExercise={(exerciseId) => isBarExerciseId(exercises, exerciseId)}
       />

@@ -1,3 +1,4 @@
+import { ConsolePrograms } from './ConsolePrograms';
 import { readCurrentTemplate } from '../utils/workoutStart';
 import { useProgramShelf } from './useProgramShelf';
 import { CompanionLibrary } from './CompanionLibrary';
@@ -465,6 +466,8 @@ export async function readPlans(userId: string, signal: AbortSignal): Promise<Pl
 
 export function TrainingPrograms({
   initialWorkouts = false,
+  consolePage = false,
+  initialProgram,
   beginSelection,
   sessions,
   companion,
@@ -485,10 +488,12 @@ export function TrainingPrograms({
   beginSelection: () => () => boolean;
   sessions: readonly unknown[];
   initialWorkouts?: boolean;
+  consolePage?: boolean;
+  initialProgram?: string;
   companion?: 'available' | 'locked';
   server?: boolean;
   action?: string;
-  onStart: (template: WorkoutTemplate) => void;
+  onStart: (template: WorkoutTemplate, plan?: Plan, extra?: string) => void;
 }) {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [browsing, setBrowsing] = useState(false);
@@ -498,6 +503,7 @@ export function TrainingPrograms({
       setOrder('All');
     }
   }, [companion]);
+  const [advanced,setAdvanced] = useState(false);
   const [workouts, setWorkouts] = useState(initialWorkouts);
   const [library, setLibrary] = useState<Reference[]>([]);
   const [reference, setReference] = useState<Reference>();
@@ -577,7 +583,7 @@ export function TrainingPrograms({
         return;
       }
       const verified = await readCurrentTemplate(userId, template.id, controller.signal, template);
-      if (!controller.signal.aborted && current()) onStart(verified);
+      if (!controller.signal.aborted && current()) onStart(verified,plan,extra);
     } catch {
       if (!controller.signal.aborted && current()) {
         setError('Could not verify this workout. Refresh the calendar and try again.');
@@ -703,7 +709,7 @@ export function TrainingPrograms({
         <button type="button" className={control} onClick={() => shelf('stars', p.id)}>
           {saved.stars.includes(p.id) ? '★ Favorite' : '☆ Favorite'}
         </button>
-        <ReferenceSchedule
+        <ReferenceSchedule confirmEnrollment={consolePage}
           plan={p}
           beginSelection={beginSelection}
           routines={routines}
@@ -716,11 +722,11 @@ export function TrainingPrograms({
             refresh((n) => n + 1);
           }}
           action={action}
-          onStart={(tpl) => {
+          onStart={(tpl,program) => {
             setBrowsing(false);
             clearFilters();
             refresh((n) => n + 1);
-            onStart(tpl);
+            onStart(tpl,program);
           }}
           onCopy={(schedule, weekdays) => {
             setPreferred(weekdays);
@@ -736,8 +742,17 @@ export function TrainingPrograms({
     );
   }
 
+  if (consolePage && !editing && !advanced) {
+    return workouts ? <section className="console-page"><h1>Choose a workout</h1>
+      <CatalogWorkouts preview saved={routines} beginSelection={beginSelection} key={reload} userId={userId}
+        disabled={busy || pending} queue={false} onStart={onStart}/></section>
+      : <ConsolePrograms initial={initialProgram} plans={plans} library={library} templates={byId}
+          busy={busy || pending} notice={error} advanced={()=>setAdvanced(true)}
+          renderReference={renderReference} preview={(p,t)=>void startCurrent(p,t)}/>;
+  }
   return (
     <section className="surface-card rounded-3xl p-5 space-y-4">
+      {consolePage && !editing && <button onClick={()=>setAdvanced(false)}>‹ Explore programs</button>}
       <div className="flex flex-wrap gap-2 items-center justify-between">
         <h2 className="font-black text-lg">
           {plans.length ? userName + ' · Training calendar' : 'Training programs'}
@@ -799,7 +814,7 @@ export function TrainingPrograms({
         />
       )}
       {workouts ? (
-        <CatalogWorkouts beginSelection={beginSelection} key={reload} userId={userId} disabled={busy || pending} queue={action === 'Queue next'} onStart={onStart} />
+        <CatalogWorkouts preview={consolePage} beginSelection={beginSelection} key={reload} userId={userId} disabled={busy || pending} queue={action === 'Queue next'} onStart={onStart} />
       ) : editing ? (
         <form
           className="space-y-3"
@@ -1137,7 +1152,7 @@ export function TrainingPrograms({
                     type="button"
                     onClick={() => void startCurrent(p, next)}
                   >
-                    {action} · {next.name}
+                    {consolePage ? 'Preview' : action} · {next.name}
                   </button>
                 ) : (
                   <b>{p.completed === days.length ? 'Program complete' : 'Next workout unavailable'}</b>
@@ -1240,6 +1255,7 @@ type LibraryDay = {
 };
 
 function ReferenceSchedule({
+  confirmEnrollment,
   beginSelection,
   plan,
   routines,
@@ -1251,7 +1267,8 @@ function ReferenceSchedule({
   busy,
 }: {
   onEnroll: () => void;
-  onStart: (template: WorkoutTemplate) => void;
+  confirmEnrollment: boolean;
+  onStart: (template: WorkoutTemplate, plan?:Plan) => void;
   userId: string;
   action: string;
   busy: boolean;
@@ -1269,6 +1286,7 @@ function ReferenceSchedule({
   const [customize, setCustomize] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
+  const [confirm,setConfirm] = useState(false);
   async function startLibrary() {
     if (busy || request.current) return;
     const current = beginSelection();
@@ -1311,7 +1329,7 @@ function ReferenceSchedule({
             latest.completed !== program.completed || latest.weeks.flat()[latest.completed] !== id) onEnroll();
         else {
           const next = await readCurrentTemplate(userId, id, controller.signal);
-          if (!controller.signal.aborted && current()) onStart(next);
+          if (!controller.signal.aborted && current()) onStart(next,latest);
         }
       }
     } catch {
@@ -1342,17 +1360,18 @@ function ReferenceSchedule({
     <div className="space-y-3">
       <p className="text-sm font-bold">{[plan.goals, plan.trainingType].filter(Boolean).join(' · ')}</p>
       <p className="text-sm">{plan.description}</p>
-      <Weekdays value={preferred} onChange={setPreferred} />
+      <Weekdays value={preferred} onChange={days=>{setConfirm(false);setPreferred(days);}} />
+      {confirm && <p>Confirm this schedule for {plan.name}. Your current program may be paused.</p>}
       <button
         type="button"
         className={control + ' w-full'}
         style={accent}
         disabled={busy || preparing}
-        onClick={startLibrary}
+        onClick={()=>{if (confirmEnrollment && !confirm) setConfirm(true); else {setConfirm(false);void startLibrary();}}}
       >
         {preparing
           ? 'Preparing workouts…'
-          : preferred.length && !preferred.includes(new Date().getDay())
+          : confirm ? 'Confirm enrollment' : preferred.length && !preferred.includes(new Date().getDay())
             ? 'Enroll for next training day'
             : action === 'Queue next'
               ? 'Queue program workout'

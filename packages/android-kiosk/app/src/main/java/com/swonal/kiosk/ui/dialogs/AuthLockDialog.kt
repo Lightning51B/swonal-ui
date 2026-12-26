@@ -1,6 +1,7 @@
 package com.swonal.kiosk.ui.dialogs
 
 import android.os.Bundle
+import com.swonal.kiosk.theme.SwonalFonts
 import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
@@ -17,7 +18,7 @@ import kotlinx.coroutines.launch
  */
 class AuthLockDialog : BaseSwonalDialog() {
 
-    override val maxDialogWidthDp: Int = 380
+    override val isFullScreen = true
     override val cancelableOnOutside: Boolean = false
 
     private var showServerEditor = false
@@ -28,12 +29,13 @@ class AuthLockDialog : BaseSwonalDialog() {
         savedInstanceState: Bundle?
     ): View {
         val p = palette
-        val root = createCardRoot(22)
-        root.addView(createDialogHeader("Swonal Gym Locked", showClose = false))
+        val root = createCardRoot(38)
+        root.addView(createDialogHeader("Sign in", showClose = false))
+        root.addView(makeSectionLabel("Welcome back").apply { textSize = 42f })
 
         val subtitle = TextView(requireContext()).apply {
             text = "Enter your Swonal passcode to unlock ${repo.uiStateFlow.value.serverUrl}."
-            textSize = 12.5f
+            textSize = 22f
             setTextColor(p.textMuted)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -43,13 +45,13 @@ class AuthLockDialog : BaseSwonalDialog() {
         root.addView(subtitle)
 
         val passcodeInput = makeInput(
-            "Passcode",
+            "Gym passcode",
             "",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         ).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(44)
+                dp(72)
             ).apply { bottomMargin = dp(8) }
         }
         root.addView(passcodeInput)
@@ -69,9 +71,16 @@ class AuthLockDialog : BaseSwonalDialog() {
             val code = passcodeInput.text.toString()
             if (code.isNotBlank()) repo.submitPasscode(code)
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(72))
         }
         root.addView(unlockBtn)
+        root.addView(makePillButton("WEIGHT OFF") { repo.disableWeight(reportIfUnanswered = true) }.apply {
+            minimumHeight = dp(66)
+            textSize = 22f
+            typeface = SwonalFonts.interExtraBold(requireContext())
+            background = p.criticalBannerDrawable(resources.displayMetrics.density,12f,interactive = true)
+            setTextColor(p.criticalText)
+        }, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(18) })
 
         // Escape hatch: edit server URL if kiosk was pointed at a locked or unreachable server
         val serverEditorBox = LinearLayout(requireContext()).apply {
@@ -85,7 +94,7 @@ class AuthLockDialog : BaseSwonalDialog() {
         val urlInput = makeInput("Server URL", repo.uiStateFlow.value.serverUrl).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(40)
+                dp(64)
             ).apply { bottomMargin = dp(8) }
         }
         serverEditorBox.addView(urlInput)
@@ -97,7 +106,7 @@ class AuthLockDialog : BaseSwonalDialog() {
             serverEditorBox.visibility = View.GONE
             showServerEditor = false
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60))
         })
 
         val toggleServerBtn = makePillButton("Change Server URL") {
@@ -107,7 +116,7 @@ class AuthLockDialog : BaseSwonalDialog() {
             textSize = 11.5f
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(36)
+                dp(60)
             ).apply { topMargin = dp(10) }
         }
         root.addView(toggleServerBtn)

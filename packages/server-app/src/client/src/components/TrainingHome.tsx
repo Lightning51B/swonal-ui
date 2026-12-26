@@ -1,3 +1,4 @@
+import { Avatar } from './ConsoleProfiles';
 import React, { useEffect, useState } from 'react';
 import { Activity, CalendarDays, Dumbbell, Play, Search, Settings, Star } from 'lucide-react';
 import { readPlans } from './TrainingPrograms';
@@ -13,8 +14,8 @@ export function nextProgram(plans: Plan[]) {
   return plans.find(p => p.run?.status === 'active' && p.weeks.flat()[p.completed]);
 }
 
-function ProgramCard({ owner, templates, open }: {
-  owner: string; templates: State['templates']; open: () => void;
+function ProgramCard({ owner, templates, open, preview }: {
+  owner: string; templates: State['templates']; open: (id?:string) => void; preview?: (workout: State['templates'][number], plan: Plan) => void;
 }) {
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<Plan | 'loading' | 'error' | undefined>('loading');
@@ -32,11 +33,12 @@ function ProgramCard({ owner, templates, open }: {
   const next = result && templates.find(t => t.userId === owner && t.id === ids[result.completed]);
   const dates = result ? calendarDays(result) : [];
   const day = result && dates[result.completed];
+  const week = result ? result.weeks.findIndex((_,i)=>result.weeks.slice(0,i+1).flat().length>result.completed)+1 : 0;
   const completed = result?.history?.filter(h => !h.skipped).length ?? result?.completed ?? 0;
   return <section className="surface-card rounded-3xl p-6 space-y-4" style={{ border: '1px solid var(--accent-ink)' }}>
     {result && day != null ? <>
-      <p className="text-sm font-bold tracking-widest" style={{ color: 'var(--accent-ink)' }}>YOUR CURRENT PROGRAM</p>
-      <button className="text-3xl font-black text-left break-words" onClick={open}>{result.name}</button>
+      <p className="text-sm font-bold tracking-widest" style={{ color: 'var(--accent-ink)' }}>YOUR CURRENT PROGRAM<span className="float-right rounded-lg border px-6">WEEK {week} / {result.weeks.length}</span></p>
+      <button className="text-[48px] font-black text-left break-words" onClick={()=>open(result.id)}>{result.name}</button>
       <h3 className="text-xl font-bold">{next?.name ?? 'View scheduled workout'}</h3>
       <div className="grid grid-cols-7 gap-2">
         {Array.from({ length: 7 }, (_, n) => {
@@ -54,7 +56,7 @@ function ProgramCard({ owner, templates, open }: {
       <p>{completed} of {ids.length} workouts completed</p>
     </> : <><h3 className="text-3xl font-bold">Find your next program</h3>
       <p>Choose a training plan or start a session below.</p></>}
-    <button onClick={open} className="rounded-xl w-full min-h-16 text-xl font-black"
+    <button onClick={() => result && next && preview ? preview(next,result) : open()} className="rounded-xl w-full min-h-24 text-[30px] font-black"
       style={{ background: 'var(--accent-primary)', color: 'var(--accent-ink-contrast, #101522)' }}>
       {result ? 'Continue program' : 'Browse programs'}
     </button>
@@ -66,43 +68,31 @@ export function trainingInProgress(swonal: State) {
   return !!(session.activeSessionId || swonal.routineSteps.length || session.partnerModeEnabled || session.queuedWorkout);
 }
 
-export function ProfilePage({users, choose}: {users: State['users']; choose: (id: string) => void}) {
-  return <section className="min-h-[75vh] flex flex-col justify-center items-center gap-16">
-    <h1 id="library-dialog-title" className="text-6xl font-black">Who’s training?</h1>
-    <div className={`grid gap-12 ${users.length > 4 ? 'grid-cols-3' : users.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-      {users.map(user => <button key={user.id} onClick={() => choose(user.id)}
-        className="flex flex-col gap-5 items-center text-3xl font-bold max-w-60 break-all">
-        <span aria-hidden="true" className="grid place-items-center size-44 rounded-full text-7xl bg-black/40 border-4"
-          style={{borderColor: user.accentColor, color: user.accentColor}}>{user.name.slice(0,1).toUpperCase()}</span>
-        {user.name}
-      </button>)}
-    </div>
-  </section>;
-}
-
-export function TrainingHome({ swonal, go, accentTextColor }: {
-  swonal: State; go: (destination: Destination) => void; accentTextColor: string;
+export { ProfilePage } from './ConsoleProfiles';
+export function TrainingHome({ swonal, go, accentTextColor, preview }: {
+  preview?: (workout: State['templates'][number], plan: Plan) => void;
+  swonal: State; go: (destination: Destination, id?: string) => void; accentTextColor: string;
 }) {
   const { activeUser, sessionState, users, templates, programsAvailable, telemetry } = swonal;
   if (!activeUser) return null;
   const resume = trainingInProgress(swonal);
-  const tile = 'elevated-pill rounded-2xl p-5 min-h-32 flex items-center gap-4 text-left';
+  const tile = 'elevated-pill rounded-2xl p-5 min-h-48 flex items-center gap-4 text-left';
   const icon = 'p-3 rounded-xl shrink-0 bg-[var(--accent-muted)] text-[var(--accent-ink)]';
   function card(title: string, description: string, Icon: typeof Play, action: Destination) {
     return <button className={tile} onClick={() => go(action)}>
-      <Icon className={icon} size={56}/><span><b className="block text-2xl">{title}</b>
-      <span className="text-[var(--text-muted)]">{description}</span></span>
+      <Icon className={icon} size={56}/><span><b className="block text-[33px]">{title}</b>
+      <span className="text-[24px] text-[var(--text-muted)]">{description}</span></span>
     </button>;
   }
-  return <div className="mx-auto max-w-5xl space-y-6">
+  return <div className="console-home mx-auto max-w-5xl space-y-8">
     <header className="flex items-center justify-between surface-card rounded-2xl p-4 font-bold">
-      {resume ? <span/> : <button className="min-h-12 px-4" onClick={() => go('profiles')}>Profiles</button>}
+      {resume ? <span/> : <button aria-label="Profiles" className="flex gap-3 items-center text-2xl" onClick={() => go('profiles')}><Avatar user={activeUser}/>{activeUser.name} ⌄</button>}
       <h2 id="library-dialog-title" className="text-2xl">Home</h2>
       <a className="p-3" href="/settings" aria-label="Settings"><Settings/></a>
     </header>
-    <h1 className="text-4xl font-black break-words">Welcome back, {activeUser.name}</h1>
+    <h1 className="text-[58px] font-black break-words">Welcome back, {activeUser.name}</h1>
     {resume ? card('Return to training', swonal.activeTemplateName ?? 'Session in progress', Dumbbell, 'lift') : <>
-      {programsAvailable && <ProgramCard key={activeUser.id} owner={activeUser.id} templates={templates} open={() => go('programs')}/>}
+      {programsAvailable && <ProgramCard preview={preview} key={activeUser.id} owner={activeUser.id} templates={templates} open={id => go('programs',id)}/>}
       <h2 className="text-3xl font-bold">Train your way</h2>
       <div className="grid sm:grid-cols-2 gap-4">
         {card('Free Lift', 'Open session · Full control', Dumbbell, swonal.activeExercise ? 'lift' : 'exercises')}
@@ -120,6 +110,6 @@ export function TrainingHome({ swonal, go, accentTextColor }: {
         </div>}
       </div>
     </>}
-    <p className="text-[var(--text-muted)]">{swonal.daemonConnected ? 'Trainer connected' : 'Trainer disconnected'}</p>
+
   </div>;
 }

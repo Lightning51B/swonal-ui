@@ -9,6 +9,15 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class TrainingHomeTest {
+    @Test fun onlyMovementChangesWithinTheSameSessionRequestSetup() {
+        val first = StageKey("a","s",0,"row","HANDLES")
+        assertFalse(first.copy(step = 1).newMovement(first))
+        assertTrue(first.copy(step = 1, accessory = "BAR").newMovement(first))
+        assertTrue(first.copy(step = 1, exercise = "curl").newMovement(first))
+        assertFalse(first.copy(step = 1, owner = "b", exercise = "curl").newMovement(first))
+        assertFalse(first.copy(step = 1, session = "replacement", exercise = "curl").newMovement(first))
+    }
+
     private val ui = KioskUiState(users = listOf(User("a", "Alex")))
     private fun route(state: KioskUiState) = TrainingHome.forLifter(state, "a", false)
 

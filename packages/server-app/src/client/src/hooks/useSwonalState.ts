@@ -2266,7 +2266,7 @@ export function useSwonalState() {
   );
 
   const updateUserPreferences = useCallback(
-    async (userId: string, updates: Partial<Pick<UserProfile, 'themeMode' | 'accentColor' | 'avatarColor' | 'weightUnit' | 'preferredMusicProvider' | 'name'>>) => {
+    async (userId: string, updates: Partial<Pick<UserProfile, 'themeMode' | 'accentColor' | 'avatarColor' | 'weightUnit' | 'preferredMusicProvider' | 'name'>>, saved?: (profile: UserProfile) => void) => {
       const resp = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -2275,13 +2275,14 @@ export function useSwonalState() {
       if (resp.ok) {
         const updated = (await resp.json()) as UserProfile;
         setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+        saved?.(updated);
       }
     },
     []
   );
 
   const createUser = useCallback(
-    async (name: string, accentColor: string, weightUnit: WeightUnit = 'LB') => {
+    async (name: string, accentColor: string, weightUnit: WeightUnit = 'LB', saved?: (profile: UserProfile) => void) => {
       const resp = await fetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2296,7 +2297,7 @@ export function useSwonalState() {
       if (resp.ok) {
         const created = (await resp.json()) as UserProfile;
         setUsers((prev) => [...prev, created]);
-        await switchUser(created.id);
+        if (saved) saved(created); else await switchUser(created.id);
       }
     },
     [activeUser?.themeMode, switchUser]

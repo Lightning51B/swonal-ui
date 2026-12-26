@@ -110,16 +110,25 @@ class PostWorkoutSummaryDialog : BaseSwonalDialog() {
         )
         root.addView(header.view, v.matchWidth())
 
+        val detail = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (breakdownExpanded) View.VISIBLE else View.GONE
+        }
         val hero = v.hero(heroValue(totalVolLb, unit), unit, motion)
         content.addView(hero)
         // The earlier workout's volume counts the owner's own live sets, so this one counts the same sets.
         VsLastTimeChip.attach(this, hero, session, ownSets.sumOf { setVolumeLb(it) }, repo, v)
         content.addView(v.statStrip(listOf(
             StatCell("DURATION", stripDuration(durationSec), "Duration", spokenDuration(durationSec)),
-            StatCell("SETS", "$totalSets", "Sets"),
-            StatCell("REPS", "$totalReps", "Reps"),
-            StatCell("AVG RPE", avgRpe, "Average RPE")
+            StatCell("SETS", "$totalSets", "Sets")
         )))
+        content.addView(v.statStrip(listOf(
+            StatCell("REPS", "$totalReps", "Reps"),
+            StatCell("VOLUME", "${heroValue(totalVolLb,unit)} $unit", "Volume")
+        )))
+        content.addView(makeSectionLabel("Personal progress"))
+        content.addView(v.note("✓   Workout logged"))
+        detail.addView(v.note("Average RPE   $avgRpe"))
         if (prHits.isNotEmpty()) {
             content.addView(v.prSection(prHits.map { prCardText(it, ownSets, unit, isBarMove) }, motion))
         }
@@ -137,16 +146,26 @@ class PostWorkoutSummaryDialog : BaseSwonalDialog() {
         if (ownSets.isEmpty()) {
             content.addView(v.note("No sets were logged in this workout."))
         } else {
-            muscleSplit(ownSets)?.let { content.addView(v.muscleSection(it, motion)) }
+            muscleSplit(ownSets)?.let { detail.addView(v.muscleSection(it, motion)) }
             lateinit var breakdown: View
             breakdown = v.breakdown(exerciseBreakdown(ownSets, prHits, unit, isBarMove), breakdownExpanded) { open ->
                 breakdownExpanded = open
                 // The breakdown is the last section: bring the rows that just opened into view, but never
                 // past its top, so the toggle just tapped stays on screen when the rows are taller than the view.
-                if (open) scroll.post { scroll.smoothScrollTo(0, minOf(breakdown.top, content.bottom - scroll.height)) }
+                if (open) scroll.post { scroll.smoothScrollTo(0, minOf(detail.top + breakdown.top, content.bottom - scroll.height)) }
             }
-            content.addView(breakdown)
+            detail.addView(breakdown)
         }
+
+        lateinit var toggle: TextView
+        toggle = makePillButton(if (breakdownExpanded) "Hide workout details" else "View workout details") {
+            val opening = detail.visibility != View.VISIBLE
+            detail.visibility = if (opening) View.VISIBLE else View.GONE
+            toggle.text = if (opening) "Hide workout details" else "View workout details"
+            if (opening) scroll.post { scroll.smoothScrollTo(0,toggle.top) }
+        }.apply { minimumHeight = dp(66); textSize = 21f }
+        content.addView(toggle, v.matchWidth())
+        content.addView(detail, v.matchWidth())
 
         // The one weighted child: when the card would be taller than the screen allows, only this shrinks.
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
