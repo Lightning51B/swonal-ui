@@ -110,12 +110,6 @@
 .console-filters {display:flex;gap:14px;overflow:auto;scrollbar-width:thin}
 .console-filters button {flex:none;padding:12px 24px;border-radius:14px;background:var(--bg-elevated,#172337);color:var(--text-primary);border:2px solid transparent}
 .console-filters button[aria-pressed="true"] {color:var(--accent-ink);background:var(--accent-muted);border-color:currentColor}
-.console-window .console-countdown {text-align:center}
-.console-next {float:left;width:32%;margin:8px 32px 0 0}
-.console-next .console-demo {height:180px}
-.console-window progress {appearance:none;height:14px;border-radius:14px;overflow:hidden}
-.console-window progress::-webkit-progress-bar {background:#283648}
-.console-window progress::-webkit-progress-value {background:var(--accent-primary);border-radius:14px}
 .console-window .console-home .grid .col-span-full button {min-height:140px}
 .console-window .console-page .console-card {border-color:rgba(135,161,185,.25)}
 .console-window .console-page .console-row {background:var(--bg-elevated,var(--bg-surface-solid))}

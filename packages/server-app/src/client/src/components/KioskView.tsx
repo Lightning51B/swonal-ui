@@ -2868,8 +2868,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         onClose={() => { setLibraryOpen(false); setHomeOwner(undefined); setPage('library'); setSetupId(undefined); setSelection(undefined); setFromLift(false); }}
         style={homeOwner || fromLift ? { width: '100%', maxWidth: '100%', height: '100%', maxHeight: '100%', borderRadius: 0,
           background: 'radial-gradient(ellipse at top right, var(--accent-muted), transparent 50%), var(--bg-canvas)' } : undefined}
-        aria-labelledby="library-dialog-title"
-        className="console-window rounded-3xl p-8 max-w-4xl w-full max-h-[82vh] overflow-y-auto"
+        aria-labelledby={page === 'rest' ? 'rest-heading' : 'library-dialog-title'}
+        className={`console-window rounded-3xl p-8 max-w-4xl w-full max-h-[82vh] overflow-y-auto ${page==='rest'?'rest-window':''}`}
       >
 
         {libraryOpen && page === 'rest' && recovering &&
@@ -3119,10 +3119,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </>
         )}
         </div>
-        <footer className="console-status">
+        {page !== 'rest' && <footer className="console-status">
           <span>{swonal.daemonConnected ? 'Trainer connected' : 'Trainer offline'}</span>
           <button type="button" onClick={() => setWeightEnabled(false)}>WEIGHT OFF</button>
-        </footer>
+        </footer>}
       </dialog>
 
       {/* DIALOG 4: PROFILE & ACCENT CUSTOMIZER */}

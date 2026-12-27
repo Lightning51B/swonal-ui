@@ -7,10 +7,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
+import android.view.TextureView
+import androidx.media3.ui.AspectRatioFrameLayout
+import com.swonal.kiosk.ui.views.RestScreen
+import com.swonal.kiosk.ui.views.RestScreen.Action
 import com.swonal.kiosk.ui.MainActivity
 import com.swonal.kiosk.ui.views.FormDemoImage
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import android.widget.ScrollView
 import android.widget.TextView
@@ -19,7 +21,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.swonal.kiosk.model.BarWeight
 import com.swonal.kiosk.model.Units
-import com.swonal.kiosk.model.ArmPositionSets
 import com.swonal.kiosk.net.KioskUiState
 import com.swonal.kiosk.theme.SwonalFonts
 import com.swonal.kiosk.ui.currentSetLogs
@@ -48,9 +49,7 @@ internal class RestPresentation {
 class SessionPageDialog : BaseSwonalDialog() {
     override val isFullScreen = true
     private lateinit var body: LinearLayout
-    private var timer: TextView? = null
-    private var remaining: android.widget.ProgressBar? = null
-    private var pause: TextView? = null
+    private var recovery: RestScreen? = null
     private var selected: String? = null
     private var confirming = false
     private var lastUi: KioskUiState? = null
@@ -94,10 +93,14 @@ class SessionPageDialog : BaseSwonalDialog() {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         confirming = state?.getBoolean("confirm") ?: requireArguments().getBoolean("exit")
+        if (rest) return RestScreen(requireContext(), palette, previewOnly).also {
+            recovery = it
+            it.onAction = ::restAction
+        }
         val root = createCardRoot(32)
         val header = LinearLayout(requireContext()).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(button("‹") { dismiss() },dp(78),dp(68))
-        header.addView(label(if (rest) "Workout" else "Training history",25).apply { gravity = Gravity.CENTER },
+        header.addView(label("Training history",25).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(0,-2,1f))
         header.addView(makePillButton("WEIGHT OFF") { repo.disableWeight(reportIfUnanswered = true); dismiss() }
             .apply {
@@ -131,79 +134,136 @@ class SessionPageDialog : BaseSwonalDialog() {
                         return@collect
                     }
                     val previous = lastUi
-                    if (previous == null || previous.currentSetLogs() != ui.currentSetLogs() ||
-                        previous.activeUnit != ui.activeUnit || previous.currentStep != ui.currentStep) draw(ui)
-                    if (rest) {
-                        remaining?.let { bar ->
-                            bar.max = maxOf(bar.max,ui.restSecondsRemaining)
-                            bar.progress = ui.restSecondsRemaining
+                    val changed = previous == null || previous.currentSetLogs() != ui.currentSetLogs() ||
+                        previous.activeUnit != ui.activeUnit || previous.currentStep != ui.currentStep
+                    val screen = recovery
+                    if (screen != null) {
+                        if (previous == null) {
+                            screen.showTarget(ui)
+                            loadDemo(screen,ui)
                         }
-                        timer?.text = Units.formatCountdown(ui.restSecondsRemaining)
-                        pause?.text = if (ui.restPaused) "Resume" else "Pause"
-                    }
+                        if (changed) screen.result(ui,ui.lastSet(),selected != null)
+                        if (previous?.restSecondsRemaining != ui.restSecondsRemaining || previous.restPaused != ui.restPaused) {
+                            screen.tick(ui.restSecondsRemaining,ui.restPaused)
+                        }
+                    } else if (changed) draw(ui)
+                    lastUi = ui
                 }
             }
         }
     }
 
-    private var previewJob: Job? = null
+    private fun KioskUiState.lastSet() = currentSetLogs()?.maxByOrNull { it.timestamp.ifBlank { it.createdAt } }
+    private var player: ExoPlayer? = null
+    private var diagram: FormDemoImage? = null
 
-    private fun preview(ui: KioskUiState): View? {
-        if (!ui.showDemoPip) return null
-        val host = activity as? MainActivity ?: return null
-        val url = host.resolveMediaUrl(ui.serverUrl, ui.activeExercise?.mediaUrl) ?: return null
-        val scope = viewLifecycleOwner.lifecycleScope
-        if (url.substringBefore('?').substringAfterLast('.').lowercase() !in listOf("mp4", "webm")) {
-            return FormDemoImage(host).apply { showDemo(url, scope) }
+    override fun onDestroyView() {
+        recovery = null
+        diagram = null
+        lastUi = null
+        super.onDestroyView()
+    }
+
+    private fun restAction(action: Action) {
+        if (action == Action.OFF) {
+            repo.disableWeight(reportIfUnanswered = true)
+            dismissAllowingStateLoss()
+            return
         }
-        val video = PlayerView(host).apply { useController = false }
-        previewJob = scope.launch {
+        val ui = repo.uiStateFlow.value
+        val screen = recovery ?: return
+        if (!isResumed || parentFragmentManager.isStateSaved || !valid(ui)) return
+        when (action) {
+            Action.BACK -> dismiss()
+            Action.EXTEND -> repo.addRestSeconds(15)
+            Action.PAUSE -> repo.toggleRestPause()
+            Action.SKIP -> if (previewOnly) dismiss() else repo.skipRestTimer()
+            Action.SETUP -> if (repo.workoutScreenMayChange()) {
+                dismiss()
+                (activity as? MainActivity)?.reviewCurrentSetup()
+            }
+            Action.PLAY -> {
+                val video = player
+                val playing = if (video != null) {
+                    video.playWhenReady = !video.playWhenReady
+                    video.playWhenReady
+                } else diagram?.togglePlayback()
+                if (playing == null) {
+                    if (repo.workoutScreenMayChange()) screen.toggleDemo()
+                } else screen.play.text = if (playing) "Ⅱ  Form demo" else "▶  Form demo"
+            }
+            Action.EXPAND -> if (repo.workoutScreenMayChange()) screen.toggleDemo()
+            Action.RESULT -> {
+                val log = ui.lastSet() ?: return
+                selected = log.id.takeUnless { it == selected }
+                screen.result(ui,log,selected != null)
+            }
+            Action.OFF -> Unit
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun loadDemo(screen: RestScreen, ui: KioskUiState) {
+        if (!ui.showDemoPip) return
+        val host = activity as? MainActivity ?: return
+        val exercise = ui.activeExercise ?: return
+        val url = host.resolveMediaUrl(ui.serverUrl, exercise.mediaUrl) ?: return
+        val scope = viewLifecycleOwner.lifecycleScope
+        if (url.substringBefore('?').substringBefore('#').substringAfterLast('.').lowercase() !in listOf("mp4", "webm")) {
+            diagram = FormDemoImage(host).apply {
+                setPadding(0, 0, 0, 58)
+                showDemo(url, scope)
+                screen.media.addView(this, -1, -1)
+            }
+            return
+        }
+        scope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                val player = ExoPlayer.Builder(host).build()
+                val video = ExoPlayer.Builder(host).build()
+                val texture = TextureView(host)
+                val frame = AspectRatioFrameLayout(host)
+                frame.addView(texture,-1,-1)
+                screen.media.removeAllViews()
+                screen.media.addView(frame,android.widget.FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
+                player = video
                 try {
-                    video.player = player
-                    player.volume = 0f
-                    player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
-                    host.prepareFormVideo(player, url)
-                    player.playWhenReady = true
+                    video.setVideoTextureView(texture)
+                    video.volume = 0f
+                    video.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                    video.addListener(object : androidx.media3.common.Player.Listener {
+                        override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
+                            if (size.height > 0) frame.setAspectRatio(size.width.toFloat()/size.height)
+                        }
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            if (player !== video || recovery !== screen) return
+                            player = null
+                            screen.play.text = "Demo unavailable"
+                        }
+                    })
+                    host.prepareFormVideo(video, url)
+                    video.playWhenReady = true
+                    screen.play.text = "Ⅱ  Form demo"
                     awaitCancellation()
                 } finally {
-                    video.player = null
-                    player.release()
+                    if (player === video) player = null
+                    video.release()
                 }
             }
         }
-        return video
     }
 
     private fun draw(ui: KioskUiState) {
-        previewJob?.cancel()
         lastUi = ui
         body.removeAllViews()
         val logs = ui.currentSetLogs()
-        val last = logs?.maxByOrNull { it.timestamp.ifBlank { it.createdAt } }
         fun result(log: com.swonal.kiosk.model.SetLog) {
             val bar = BarWeight.isBarMove(log.exerciseId,ui.exercises)
             val name = log.exercise?.name ?: ui.exercises.find { it.id == log.exerciseId }?.name ?: "Set ${log.setNumber}"
             val weight = BarWeight.compact(log.weightLb,ui.activeUnit,bar) + " " + BarWeight.unitLabel(ui.activeUnit,bar)
             val reps = log.repsCompleted + (log.assistedReps ?: 0)
             card().apply {
-                if (rest) addView(label("PREVIOUS SET",19,true))
                 block(label(name,29),6)
-                if (rest) {
-                    val stats = LinearLayout(context)
-                    fun metric(value: String, caption: String) {
-                        stats.addView(LinearLayout(context).apply {
-                            orientation = LinearLayout.VERTICAL
-                            addView(label(value, 38))
-                            addView(label(caption, 19, true))
-                        }, LinearLayout.LayoutParams(0, -2, 1f))
-                    }
-                    metric(reps.toString(), "Reps")
-                    metric(BarWeight.compact(log.weightLb,ui.activeUnit,bar), BarWeight.unitLabel(ui.activeUnit,bar))
-                    block(stats, 8)
-                    block(label("✓  Set logged", 19).apply { setTextColor(palette.accentInk) }, 8)
-                } else block(label("$reps reps   ·   $weight",24,true),6)
+                block(label("$reps reps   ·   $weight",24,true),6)
                 if (selected == log.id) block(label("Set ${log.setNumber}   ·   ${log.mode}",22))
                 isFocusable = true
                 setOnClickListener {
@@ -213,49 +273,6 @@ class SessionPageDialog : BaseSwonalDialog() {
                     }
                 }
             }
-        }
-        if (rest) {
-            body.block(label("SET COMPLETE",21).apply { setTextColor(palette.accentInk) },36)
-            body.block(label(if (previewOnly) "Up next" else "Take a breath",48))
-            if (!previewOnly) card().apply {
-                addView(label("REST REMAINING",20,true).apply { gravity = Gravity.CENTER })
-                timer = label(Units.formatCountdown(ui.restSecondsRemaining),108).apply { gravity = Gravity.CENTER }
-                block(requireNotNull(timer))
-                remaining = android.widget.ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply {
-                    max = maxOf(1,ui.restSecondsRemaining)
-                    progressTintList = android.content.res.ColorStateList.valueOf(palette.accentInk)
-                }
-                block(requireNotNull(remaining))
-                val controls = LinearLayout(context)
-                pause = button(if (ui.restPaused) "Resume" else "Pause") { repo.toggleRestPause() }
-                listOf(button("+15 seconds") { repo.addRestSeconds(15) },requireNotNull(pause),
-                    button("Skip rest",true) { repo.skipRestTimer() }).forEach {
-                    controls.addView(it, LinearLayout.LayoutParams(0,dp(76),1f).apply { marginEnd = dp(6) })
-                }
-                block(controls)
-            }
-            last?.let { result(it) }
-            ui.activeExercise?.let { ex ->
-                card().apply {
-                    addView(label("UP NEXT",19,true))
-                    block(label(ex.name,32))
-                    val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-                    preview(ui)?.let { row.addView(it, dp(312), dp(216)) }
-                    val details = LinearLayout(context).apply {
-                        orientation = LinearLayout.VERTICAL
-                        ui.currentStep?.let { block(label("Set ${it.setNumber} of ${it.totalSetsInItem}   ·   ${it.targetLabel()}",24)) }
-                        block(label("${ui.accessoryFor(ex,ui.currentStep)}  ·  ${ArmPositionSets.targetCoords(ex)}",24,true))
-                    }
-                    row.addView(details, LinearLayout.LayoutParams(0,-2,1f))
-                    block(row)
-                }
-            }
-            if (previewOnly) body.block(button("Ready", true) { dismiss() })
-            body.block(button("Review setup  ›") {
-                dismiss()
-                (activity as? com.swonal.kiosk.ui.MainActivity)?.reviewCurrentSetup()
-            })
-            return
         }
         body.block(label(if (confirming) "Finish session?" else "Session history",46),42)
         body.block(label((ui.activeTemplateName ?: "Free Lift") + "   ·   " + ui.activeUser?.name.orEmpty(),25,true))
