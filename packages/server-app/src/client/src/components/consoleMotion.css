@@ -30,19 +30,24 @@
 .console-window {
   --console-background:radial-gradient(ellipse at top right,var(--accent-muted),transparent 50%),var(--bg-canvas);
 }
-dialog.console-window[data-over-training]::backdrop {background:transparent}
-dialog.console-window[data-over-training] {
-  --console-surface:transparent;
-  border-color:transparent;
-  box-shadow:none;
-}
-/* Composite background and content once, leaving the live safety footer outside. */
-[data-training-surface] {isolation:isolate}
-[data-training-surface]::before {
-  content:"";
+dialog.console-window[data-console-loading] {--console-surface:var(--bg-canvas)}
+.console-loading-page {display:none}
+dialog.console-window[data-console-loading] > .console-loading-page {
+  display:flex;
   position:fixed;
   inset:0;
-  z-index:-1;
+  flex-direction:column;
+  justify-content:center;
+  align-items:center;
+  gap:28px;
+  color:var(--text-muted);
+  font-size:26px;
+  font-weight:700;
   pointer-events:none;
-  background:var(--console-background);
+}
+.console-loading-inline {display:inline-flex;align-items:center;gap:16px;color:var(--text-muted);font-size:20px}
+.console-loading-ring {flex:none;transform:rotate(-90deg)}
+@keyframes console-spin {from {transform:rotate(-90deg)} to {transform:rotate(270deg)}}
+@media (prefers-reduced-motion:no-preference) {
+  .console-loading-ring {animation:console-spin 1600ms linear infinite}
 }

@@ -1,3 +1,4 @@
+import { ConsoleLoading } from './ConsoleLoading';
 import { useConsoleMotion } from './consoleMotion';
 import { ExerciseLibrary } from './ExerciseLibrary';
 import { ConsoleBack } from './ConsoleBack';
@@ -3166,6 +3167,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </>
         )}
         </div>
+        {libraryOpen && (page === 'home' || page === 'library') && <ConsoleLoading
+          status={page === 'home' ? 'Loading Home…' : libraryTab === 'exercises' ? 'Loading exercises…' :
+            initialWorkouts ? 'Loading workouts…' : libraryTab === 'programs' ? 'Loading programs…' : 'Loading routines…'}/>}
         {page !== 'rest' && <footer className="console-status">
           <span>{swonal.daemonConnected ? 'Trainer connected' : 'Trainer offline'}</span>
           <button type="button" onClick={() => setWeightEnabled(false)}>WEIGHT OFF</button>

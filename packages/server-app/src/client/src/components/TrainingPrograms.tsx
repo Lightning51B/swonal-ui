@@ -1,3 +1,4 @@
+import { ConsoleLoading } from './ConsoleLoading';
 import { useConsoleMotion } from './consoleMotion';
 import { ConsoleBack } from './ConsoleBack';
 import { ConsoleCatalog } from './ConsoleCatalog';
@@ -1506,7 +1507,7 @@ function WorkoutSets({ day, consolePage }: { day: LibraryDay; consolePage?:boole
           {failed
             ? 'Unable to load sets.'
             : !sets
-              ? 'Loading sets…'
+              ? (consolePage ? <ConsoleLoading inline status="Loading sets…"/> : 'Loading sets…')
               : !sets.length
                 ? 'No sets available.'
                 : null}

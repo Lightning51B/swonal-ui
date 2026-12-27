@@ -81,7 +81,7 @@ abstract class BaseSwonalDialog : DialogFragment() {
     protected fun backToConsole() {
         if (leavingPage) return
         val surface = view
-        if (surface == null || !isFullScreen || preparingPage || !ConsoleMotion.enabled(surface) ||
+        if (surface == null || !isFullScreen || preparingPage || (this is WorkoutLibraryDialog && fromLift) || !ConsoleMotion.enabled(surface) ||
             !repo.workoutScreenMayChange() || (this !is WorkoutLibraryDialog && this !is AppSettingsDialog)) {
             dismiss()
             return
@@ -171,8 +171,8 @@ abstract class BaseSwonalDialog : DialogFragment() {
         val window = dialog?.window ?: return
         if (isFullScreen) {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            val overPrevious = this is WorkoutLibraryDialog || this is AppSettingsDialog ||
-                (this is TrainingHomeDialog && overTraining) || (this is SessionPageDialog && rest)
+            val overPrevious = (this is WorkoutLibraryDialog && !fromLift) || this is AppSettingsDialog ||
+                (this is SessionPageDialog && rest)
             window.setBackgroundDrawable(ColorDrawable(if (overPrevious) Color.TRANSPARENT else palette.bgCanvas))
             window.setDimAmount(0f)
             if (this is WorkoutLibraryDialog || this is TrainingHomeDialog || this is SessionPageDialog || this is AppSettingsDialog) {

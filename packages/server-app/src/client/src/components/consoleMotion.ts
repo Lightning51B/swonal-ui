@@ -1,13 +1,13 @@
 import { Component, createElement, useLayoutEffect, useRef, type RefObject } from 'react';
 
 // Only the route changes these values. Telemetry, filtering and timer ticks stay anchored.
-type Scene = 'wake' | 'profile' | 'training' | 'forward' | 'back';
-const duration: Record<Scene, number> = {wake:350, profile:250, training:200, forward:240, back:220};
+type Scene = 'loading' | 'wake' | 'profile' | 'training' | 'forward' | 'back';
+const duration: Record<Exclude<Scene, 'loading'>, number> = {wake:350, profile:250, training:200, forward:240, back:220};
 
 type Route = 'profiles' | 'switch' | 'home' | 'library' | 'session' | 'exit' | 'movement' | 'rest';
 export function consoleScene(route: Route | undefined, previous: Route | undefined, returning: boolean, fromTraining = false): Scene {
   if (route === 'profiles') return 'wake';
-  if (fromTraining) return 'training';
+  if (fromTraining && (route === 'home' || route === 'library')) return 'loading';
   if (route === 'home' && (previous === 'profiles' || previous === 'switch')) return 'profile';
   if (route === 'movement' || route === 'session' || route === 'exit' || route === 'rest') return 'training';
   return returning ? 'back' : 'forward';
@@ -16,7 +16,7 @@ export function consoleScene(route: Route | undefined, previous: Route | undefin
 // Capture presentation only. Never mount a second React tree or create a second media player.
 function copyVisible(node: Node, scroll: (() => void)[]): Node | null {
   if (!(node instanceof Element)) return node.cloneNode();
-  if (node.matches('[hidden], .console-status, [data-outgoing], [data-page-pending]')) return null;
+  if (node.matches('[hidden], .console-status, .console-loading-page, [data-outgoing], [data-page-pending]')) return null;
   if (node.classList.contains('catalog-card')) {
     const bounds = node.getBoundingClientRect();
     if (bounds.bottom < 0 || bounds.top > innerHeight) {
@@ -120,18 +120,6 @@ export function useConsoleMotion<T extends HTMLElement>(
     const container = target ? root.querySelector<HTMLElement>(target) : root;
     if (!container) return;
     const layer = saved?.();
-    // A new full-screen dialog has a live workout underneath. Its backdrop must
-    // not cover that workout before the complete destination can blend over it.
-    const windowSurface = fromTraining && root instanceof HTMLDialogElement ? root : null;
-    if (windowSurface) {
-      windowSurface.dataset.overTraining = '';
-      container.dataset.trainingSurface = '';
-    }
-    function restoreBackground() {
-      if (!windowSurface) return;
-      delete windowSurface.dataset.overTraining;
-      delete page.dataset.trainingSurface;
-    }
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const effects: Animation[] = [];
     const observer = new MutationObserver(present);
@@ -154,22 +142,24 @@ export function useConsoleMotion<T extends HTMLElement>(
     function release() {
       window.clearTimeout(timer);
       cancel?.remove();
+      if (kind === 'loading') root?.removeAttribute('data-console-loading');
       observer.disconnect();
       page.inert = false;
       if (!layer) page.style.removeProperty('visibility');
     }
     function present() {
       if (page.querySelector('[data-page-pending]')) {
+        if (kind === 'loading' && root) root.dataset.consoleLoading = '';
         page.inert = true;
         if (!layer) page.style.visibility = 'hidden';
         observer.observe(page, {childList:true, subtree:true, attributes:true, attributeFilter:['data-page-pending']});
         return;
       }
       release();
-      if (reduced || !page.animate) { restoreBackground(); layer?.remove(); return; }
+      if (kind === 'loading' || reduced || !page.animate) { layer?.remove(); return; }
       const options = {duration:duration[kind], easing:'cubic-bezier(0.2, 0.75, 0.25, 1)'};
       const x = kind === 'forward' ? 32 : kind === 'back' ? -32 : 0;
-      const incoming = windowSurface ? page : page.querySelector<HTMLElement>('.console-catalog:not([hidden])') ?? page;
+      const incoming = page.querySelector<HTMLElement>('.console-catalog:not([hidden])') ?? page;
       if (layer) {
         // A solid incoming page under a fading old frame keeps their combined opacity at 100%.
         const out = layer.animate([{opacity:1},{opacity:0}], options);
@@ -179,14 +169,12 @@ export function useConsoleMotion<T extends HTMLElement>(
       if (x || !layer) {
         const start = {...(!layer && {opacity:0}), ...(x && {transform:'translateX('+x+'px)'})};
         const animation = incoming.animate([start, {transform:'none',opacity:1}], options);
-        if (windowSurface) animation.onfinish = restoreBackground;
         effects.push(animation);
       }
     }
     present();
     return () => {
       release();
-      restoreBackground();
       effects.forEach(effect => effect.cancel());
       layer?.remove();
     };

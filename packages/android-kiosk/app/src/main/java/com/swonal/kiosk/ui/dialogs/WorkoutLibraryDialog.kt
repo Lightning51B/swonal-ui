@@ -4,6 +4,7 @@ import com.swonal.kiosk.ui.PageCrossfade
 import com.swonal.kiosk.ui.ConsoleMotion
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import com.swonal.kiosk.ui.views.LoadingIndicator
 import com.swonal.kiosk.ui.views.ExerciseBrowser
 import com.swonal.kiosk.ui.views.FormDemoImage
 import androidx.media3.exoplayer.ExoPlayer
@@ -98,7 +99,7 @@ import kotlinx.coroutines.withContext
  */
 class WorkoutLibraryDialog : BaseSwonalDialog() {
 
-    private val fromLift get() = arguments?.getBoolean("fromLift") == true
+    internal val fromLift get() = arguments?.getBoolean("fromLift") == true
     private val homeOwner get() = arguments?.getString("homeOwner")
     override val isFullScreen get() = homeOwner != null
     private var initialEntry: String? = null
@@ -315,13 +316,17 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
         libraryFrame = FrameLayout(requireContext()).apply { addView(root, -1, if (isFullScreen) -1 else -2) }
         transition = PageCrossfade(libraryFrame)
-        if (isFullScreen) {
-            libraryFrame.setBackgroundColor(palette.bgCanvas)
-            transition.overPreviousWindow(ConsoleMotion.FORWARD)
+        val surface = when {
+            !isFullScreen -> libraryFrame
+            fromLift -> transition.loadingSurface(palette, "Loading exercises…")
+            else -> libraryFrame.apply {
+                setBackgroundColor(palette.bgCanvas)
+                transition.overPreviousWindow(ConsoleMotion.FORWARD)
+            }
         }
         renderContent()
         if (selectedTab != 2) pageReady()
-        return libraryFrame
+        return surface
     }
 
     private fun renderContent() {
@@ -1796,7 +1801,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         info.visibility = View.VISIBLE
                         result.text = "−   $name"
                         if (info.childCount != 0) return@dayClick
-                        info.addView(makeSectionLabel("Loading sets…"))
+                        info.addView(LoadingIndicator(requireContext(), palette, "Loading sets…", inline = true))
                         viewLifecycleOwner.lifecycleScope.launch {
                             val sets = try {
                                 library.sets(entry.workoutId, repo.localEngine.listExercises())

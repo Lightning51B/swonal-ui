@@ -6,9 +6,13 @@ import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.core.view.doOnPreDraw
+import com.swonal.kiosk.theme.SwonalPalette
+import com.swonal.kiosk.ui.views.LoadingIndicator
 
 /**
  * Keep one non-interactive, viewport-sized frame over an in-place page replacement.
@@ -20,7 +24,20 @@ internal class PageCrossfade(private val viewport: ViewGroup) {
     private var blend: ValueAnimator? = null
     private var generation = 0
     private var pending: ConsoleMotion? = null
-    val waiting get() = pending != null
+    private var loading: View? = null
+    val waiting get() = pending != null || loading != null
+
+    /** Keep workout text and gauges out of the incoming frame while the destination loads. */
+    fun loadingSurface(palette: SwonalPalette, status: String): FrameLayout {
+        val indicator = LoadingIndicator(viewport.context, palette, status)
+        loading = indicator
+        viewport.visibility = View.INVISIBLE
+        return FrameLayout(viewport.context).apply {
+            setBackgroundColor(palette.bgCanvas)
+            addView(viewport, -1, -1)
+            addView(indicator, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        }
+    }
 
     fun begin(motion: ConsoleMotion) {
         if (waiting) return
@@ -54,12 +71,13 @@ internal class PageCrossfade(private val viewport: ViewGroup) {
     }
 
     fun ready(incoming: View, allowed: () -> Boolean) {
-        val motion = pending ?: return
+        if (!waiting) return
+        val motion = pending
         val ticket = ++generation
         viewport.doOnPreDraw {
             if (ticket != generation) return@doOnPreDraw
             pending = null
-            if (!allowed() || !ConsoleMotion.enabled(viewport)) {
+            if (motion == null || !allowed() || !ConsoleMotion.enabled(viewport)) {
                 clear()
                 return@doOnPreDraw
             }
@@ -97,6 +115,11 @@ internal class PageCrossfade(private val viewport: ViewGroup) {
     fun clear() {
         generation++
         pending = null
+        if (loading != null) {
+            loading?.visibility = View.INVISIBLE
+            loading = null
+            viewport.visibility = View.VISIBLE
+        }
         blend?.cancel()
         frame?.let { viewport.overlay.remove(it) }
         frame = null
