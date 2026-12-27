@@ -1,3 +1,4 @@
+import { MovementPreview } from './ExerciseLibrary';
 import { ConsoleBack } from './ConsoleBack';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { flattenTemplateBlocks, type useSwonalState } from '../hooks/useSwonalState';
@@ -74,12 +75,25 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
 }) {
   const {workout,plan,extra} = selection;
   const steps = React.useMemo(()=>flattenTemplateBlocks(workout.blocks),[workout]);
+  // Imported rounds can each be a separate item. Only group the preview, never execution.
+  const moves = React.useMemo(()=>{
+    const groups = new Map<string,RoutineStep[]>();
+    const defaults = new Map(state.exercises.map(ex=>[ex.id,ex.accessory]));
+    for (const step of steps) {
+      const key = JSON.stringify([step.exerciseId,step.accessory ?? defaults.get(step.exerciseId)]);
+      const group = groups.get(key);
+      if (group) group.push(step);
+      else groups.set(key,[step]);
+    }
+    return Array.from(groups.values());
+  },[steps,state.exercises]);
   const [picked,pick] = useState<number | 'start'>();
+  const [selected,select] = useState(0);
   const [error,report] = useState('');
   const [busy,setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(()=>()=>pending.current?.abort(),[]);
-  const step = picked == null ? undefined : steps[picked==='start'?0:picked];
+  const step = picked == null ? undefined : moves[picked==='start'?0:picked]?.[0];
   const exercise = state.exercises.find(e=>e.id===step?.exerciseId);
   const start = async () => {
     if (!allowed() || pending.current || state.busy) return;
@@ -103,23 +117,22 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
   if (step && exercise) return <MovementPage state={state} exercise={exercise} step={step} busy={busy} error={error}
     back={()=>pick(undefined)} inspecting={picked!=='start'}
     ready={picked==='start'?start:()=>pick(undefined)}/>;
-  const moves = steps.filter((s,i)=>needsSetup(steps[i-1],s) || s.setNumber===1);
-  return <section className="console-page">
+  const items = moves.map(group=>{
+    const s = group[0];
+    const targets = [...new Set(group.map(target))];
+    return {exercise:state.exercises.find(e=>e.id===s.exerciseId),accessory:s.accessory,cue:s.note,
+      target:group.length+(group.length===1?' set':' sets')+' · '+targets.join(' / ')};
+  });
+  return <section className="console-page workout-preview">
     <header><ConsoleBack onClick={back}>{backLabel}</ConsoleBack>Workout preview<span/></header>
     <h1>{workout.name}</h1><p>{moves.length} {moves.length===1?'movement':'movements'} · {steps.length} {steps.length===1?'set':'sets'}</p>
-    {plan && <section className="console-card"><small>PROGRAM · WORKOUT {plan.completed+1}</small>{plan.name}</section>}
-    <button className="console-action" disabled={!steps.length || !state.exercises.some(e=>e.id===steps[0]?.exerciseId)}
-      onClick={()=>pick('start')}>▶ Start workout</button>
-    <h2>Workout sequence</h2>
-    {moves.map((s,i)=>{
-      const ex = state.exercises.find(e=>e.id===s.exerciseId);
-      const group = steps.slice(s.stepIndex,moves[i+1]?.stepIndex);
-      const targets = [...new Set(group.map(target))];
-      return <button key={s.stepIndex} className="console-row" disabled={!ex} onClick={()=>pick(s.stepIndex)}>
-        <b className="text-[var(--accent-ink)]">{i+1}</b><span className="flex-1">{ex?.name ?? 'Movement unavailable'}<small>{s.accessory ?? ex?.accessory}</small></span>
-        <span className="text-right">{group.length} {group.length===1?'set':'sets'}<small>{targets.join(' / ')}</small></span>
-      </button>;
-    })}
+    {plan && <p>{plan.name} · Workout {plan.completed+1}</p>}
+    {!items.length ? <p>Workout unavailable. Refresh the library.</p> :
+      <div className="exercise-browser">
+        <MovementPreview items={items} index={selected} pick={select}
+          inspect={()=>pick(selected)} disabled={!items[0].exercise}
+          action={()=>pick('start')} label="Start workout"/>
+      </div>}
   </section>;
 }
 

@@ -3316,7 +3316,7 @@ class MainActivity : AppCompatActivity() {
         } }
     }
 
-    private fun profilePill(user: User, isActive: Boolean, isTrigger: Boolean = false, onClick: (View) -> Unit): View {
+    internal fun profilePill(user: User, isActive: Boolean, isTrigger: Boolean = false, onClick: (View) -> Unit): View {
         val p = currentPalette
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()

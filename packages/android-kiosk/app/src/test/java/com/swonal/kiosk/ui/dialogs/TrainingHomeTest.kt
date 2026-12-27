@@ -1,5 +1,7 @@
 package com.swonal.kiosk.ui.dialogs
 
+import com.swonal.kiosk.db.LibraryWorkout
+import com.swonal.kiosk.ui.views.WorkoutCard
 import com.swonal.kiosk.db.TrainingProgram
 import com.swonal.kiosk.db.localDay
 import com.swonal.kiosk.model.Exercise
@@ -9,6 +11,27 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class TrainingHomeTest {
+    @Test fun catalogNamesAndTimeChoicesPreserveTheOriginalWorkout() {
+        val original = LibraryWorkout("id","SL: Twelve Weeks to Jacked (Joe) - Part 1/Weeks1-4 - WO10(W3D2)",
+            2760,"ADVANCED","UPPER BODY","12 Weeks to Jacked")
+        val card = WorkoutCard(original)
+        assertEquals("Workout 14",WorkoutCard(original.copy(title="WO14 (W4D2")).name)
+        assertSame(original,card.workout)
+        assertEquals("Workout 10",card.name)
+        assertEquals("WO10 (W3D2)",card.sub)
+        assertEquals("Twelve Weeks to Jacked (Joe)",card.source)
+        assertEquals("Upper body",card.area)
+        assertEquals("Advanced",card.level)
+        assertTrue(card.search.contains("12 weeks"))
+        listOf(29 to 1,30 to 2,44 to 2,45 to 3).forEach { (minutes,choice) ->
+            val item = WorkoutCard(original.copy(seconds=minutes*60))
+            assertEquals(listOf(choice),(1..3).filter(item::matchesTime))
+        }
+        val plain = WorkoutCard(original.copy(title="Custom",programs="Add On, Burn Out",seconds=null))
+        assertEquals("Add On, Burn Out",plain.source)
+        assertFalse((1..3).any(plain::matchesTime))
+    }
+
     @Test fun onlyMovementChangesWithinTheSameSessionRequestSetup() {
         val first = StageKey("a","s",0,"row","HANDLES")
         assertFalse(first.copy(step = 1).newMovement(first))

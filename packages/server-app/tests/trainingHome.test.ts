@@ -1,10 +1,11 @@
+import { workoutCard, matchesDuration } from '../src/client/src/components/ConsoleWorkouts';
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FreeLiftBack, ProfilePage, TrainingHome, nextProgram } from '../src/client/src/components/TrainingHome';
 
 describe('Kiosk training home', () => {
-  const ui = { activeUser: { id: 'a', name: 'Alex' }, users: [{}], telemetry: {}, routineSteps: [] };
+  const ui = { activeUser: { id: 'a', name: 'Alex', accentColor:'#ff007a' }, users: [{}], telemetry: {}, routineSteps: [] };
   const render = (sessionState = {}) => renderToStaticMarkup(createElement(TrainingHome, {
     swonal: { ...ui, sessionState } as any, go: () => {}, accentTextColor: 'black',
   }));
@@ -19,6 +20,8 @@ describe('Kiosk training home', () => {
     expect(html).not.toMatch(/sign in|password|passcode|profile pin/i);
     expect(html).not.toContain('Free Lift');
     expect(render()).toContain('Profiles');
+    expect(render()).toContain('Switch profile, current profile: Alex');
+    expect(render()).toContain('aria-label="Settings"');
     expect(render({activeSessionId:'s'})).not.toContain('Profiles');
   });
   it('offers Home from idle Free Lift and protects an active session', () => {
@@ -50,7 +53,7 @@ describe('Kiosk training home', () => {
   });
 });
 
-import { sameSlot, needsSetup, restDestination, RecoveryPage, type Plan, SessionPage } from '../src/client/src/components/ConsoleTraining';
+import { WorkoutPreview, sameSlot, needsSetup, restDestination, RecoveryPage, type Plan, SessionPage } from '../src/client/src/components/ConsoleTraining';
 import type { RoutineStep } from '../src/client/src/types';
 
 describe('console transitions', () => {
@@ -161,4 +164,33 @@ it('shows muscle groups and the last two distinct movements logged by the curren
   const recent = html.split('Recently used')[1];
   expect(recent).toMatch(/Curl.*Press/);
   expect(recent).not.toMatch(/Row|Squat/);
+});
+
+it('formats standalone workouts without changing their identity or splitting program names at commas', () => {
+  const row = {id:'id',title:'SL: Twelve Weeks to Jacked (Joe) - Part 1/Weeks1-4 - WO10(W3D2)',
+    programs:'12 Weeks to Jacked',seconds:2760,level:'ADVANCED',area:'UPPER BODY'};
+  expect(workoutCard(row)).toMatchObject({name:'Workout 10',sub:'WO10 (W3D2)',source:'Twelve Weeks to Jacked (Joe)',
+    area:'Upper body',level:'Advanced',minutes:46,id:'id'});
+  expect(workoutCard({...row,title:'WO14 (W4D2'}).name).toBe('Workout 14');
+  expect(workoutCard({...row,title:'Custom',programs:'Add On, Burn Out'}).source).toBe('Add On, Burn Out');
+  const choices = ['Under 30 min','30–45 min','45+ min'];
+  for (const [minutes,index] of [[29,0],[30,1],[44,1],[45,2]]) {
+    expect(choices.filter(c=>matchesDuration(minutes,c))).toEqual([choices[index]]);
+  }
+  expect(choices.some(c=>matchesDuration(0,c))).toBe(false);
+});
+
+it('previews program movements with the prescribed accessory, cue and distinct set targets', () => {
+  const exercise = {id:'curl',name:'Bicep Curl',mediaUrl:'/media/curl.svg',accessory:'HANDLES',notes:'Default'};
+  const item = {exerciseId:'curl',sets:2,accessory:'BAR',setTargets:[{reps:10,note:'Steady'},{reps:8}]};
+  const workout = {name:'Arms',blocks:[{blockType:'SUPERSET',items:[item,{...item,sets:1,setTargets:undefined,targetReps:6,accessory:'ROPE'}]},
+    {blockType:'STRAIGHT_SET',items:[{exerciseId:'curl',sets:1,accessory:'BAR',targetReps:5}]}]};
+  const html = renderToStaticMarkup(createElement(WorkoutPreview,{
+    selection:{workout,plan:{name:'Power',completed:1}} as any,state:{exercises:[exercise]} as any,
+    allowed:()=>true,back:()=>{},close:()=>{},
+  }));
+  for (const value of ['2 movements · 4 sets','Power','/media/curl.svg','Steady','BAR','ROPE','10 reps / 8 reps / 5 reps','6 reps','Start workout','Review setup']) {
+    expect(html).toContain(value);
+  }
+  expect(html).not.toContain('Use exercise');
 });

@@ -40,3 +40,10 @@
 .movement-list :is(span,svg:first-of-type) {color:var(--text-muted)}
 .movement-list span {width:185px;font-size:25px}
 .exercise-browser .more-movements {min-height:70px;margin:auto;font-weight:450;color:var(--text-muted);font-size:26px}
+
+.workout-preview.console-page {gap:14px}
+.workout-preview h1 {font-size:49px;margin:0}
+.workout-preview .movement-setup {color:var(--accent-ink);font-size:28px;min-height:64px}
+.workout-preview .movement-list small {font-size:23px;line-height:1.24}
+.workout-preview .movement-list {max-height:690px}
+.workout-preview .exercise-browser .movement-list button {min-height:92px}

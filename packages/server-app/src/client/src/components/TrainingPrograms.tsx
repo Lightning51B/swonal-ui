@@ -468,6 +468,7 @@ export async function readPlans(userId: string, signal: AbortSignal): Promise<Pl
 
 export function TrainingPrograms({
   initialWorkouts = false,
+  workoutHome,
   consolePage = false,
   closeCatalog,
   initialProgram,
@@ -491,6 +492,7 @@ export function TrainingPrograms({
   beginSelection: () => () => boolean;
   sessions: readonly unknown[];
   initialWorkouts?: boolean;
+  workoutHome?: ()=>void;
   consolePage?: boolean;
   closeCatalog?: ()=>void;
   initialProgram?: string;
@@ -756,9 +758,10 @@ export function TrainingPrograms({
         setWorkouts(to==='workouts');
         if(to==='create'){setEditing(true);setWeeks([[]]);setReference(undefined);setPreferred([]);setError('');}
       }}/>;
-    return workouts ? <section className="console-page"><ConsoleBack data-program-back onClick={()=>{setWorkouts(false);setBrowsing(true);}}>Program library</ConsoleBack><h1>Choose a workout</h1>
-      <CatalogWorkouts preview saved={routines} beginSelection={beginSelection} key={reload} userId={userId}
-        disabled={busy || pending} queue={false} onStart={onStart}/></section>
+    return workouts ? <CatalogWorkouts preview saved={routines} beginSelection={beginSelection} key={reload} userId={userId}
+        navigation={initialWorkouts && workoutHome ? {origin:'Home',back:workoutHome} :
+          {origin:'Program library',back:()=>{setWorkouts(false);setBrowsing(true);}}}
+        disabled={busy || pending} queue={false} onStart={onStart}/>
       : <ConsolePrograms browse={()=>{clearFilters();setBrowsing(true);}} initial={initialProgram} plans={plans} library={library} templates={byId}
           busy={busy || pending} notice={error} advanced={()=>setAdvanced(true)}
           renderReference={renderReference} preview={(p,t)=>void startCurrent(p,t)}/>;

@@ -1,18 +1,10 @@
+import { ConsoleWorkouts, type CatalogWorkout } from './ConsoleWorkouts';
 import { readCurrentTemplate } from '../utils/workoutStart';
 import { useEffect, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import type { WorkoutTemplate } from '../types';
 
 const button = 'elevated-pill min-h-12 rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50';
-type Workout = {
-  id: string;
-  title: string;
-  programs: string;
-  level?: string;
-  area?: string;
-  seconds?: number;
-};
-
 export function CatalogImport({ disabled, server, onImported }: {
   disabled: boolean;
   server: boolean;
@@ -77,7 +69,8 @@ export function CatalogImport({ disabled, server, onImported }: {
   );
 }
 
-export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onStart, preview, saved }: {
+export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onStart, preview, saved, navigation }: {
+  navigation?: {origin:string;back:()=>void};
   saved?: WorkoutTemplate[];
   preview?: boolean;
   userId: string;
@@ -86,7 +79,8 @@ export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onSta
   beginSelection: () => () => boolean;
   onStart: (template: WorkoutTemplate) => void;
 }) {
-  const [workouts, setWorkouts] = useState<Workout[]>();
+  const [workouts, setWorkouts] = useState<CatalogWorkout[]>();
+  const [attempt,retry] = useState(0);
   const [filter,pick] = useState('All');
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(20);
@@ -104,7 +98,7 @@ export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onSta
       })
       .catch(() => { if (!controller.signal.aborted) setError('Could not load catalog workouts.'); });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   async function start(workoutId: string) {
     const current = beginSelection();
@@ -128,6 +122,10 @@ export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onSta
       if (!signal?.aborted) setStarting('');
     }
   }
+
+  if (navigation) return <ConsoleWorkouts {...navigation} catalog={workouts} saved={saved ?? []}
+    busy={disabled || !!starting} choose={start} preview={onStart} error={error}
+    retry={()=>{setError('');setWorkouts(undefined);retry(n=>n+1);}}/>;
 
   const search = query.trim().toLowerCase();
   const matches = workouts?.filter((w) =>

@@ -37,13 +37,11 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 
 internal class ExerciseBrowser(
-    private val host: MainActivity, private val owner: LifecycleOwner,
-    private val p: SwonalPalette, ui: KioskUiState, private val search: EditText,
+    host: MainActivity, owner: LifecycleOwner,
+    p: SwonalPalette, ui: KioskUiState, private val search: EditText,
     private val use: (Exercise) -> Unit
-) : LinearLayout(host) {
-    private val density = resources.displayMetrics.density
+) : MovementPreview(host,owner,p,ui.serverUrl) {
     private val exercises = ui.exercises.sortedBy { it.name.lowercase() }
-    private val server = ui.serverUrl
     private val active = ui.activeExercise?.id
     private val recent = ui.recentSessions.flatMap { session ->
         session.setLogs.filter { it.userId.ifBlank { session.userId } == ui.activeUser?.id }
@@ -51,33 +49,9 @@ internal class ExerciseBrowser(
     private var group: String? = null
     private var accessory: String? = null
     private var picked: String? = null
-    private var video: Job? = null
-    private val body = LinearLayout(host).apply { orientation = VERTICAL }
     private val random = row()
     private val query get() = search.text.toString().trim()
     val inGroup get() = group != null || query.isNotEmpty()
-
-    private fun dp(n: Int) = (n * density).toInt()
-    private fun row() = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
-    private fun tile() = GradientDrawable().apply {
-        setColor(p.bgElevated)
-        setStroke(dp(1), 0x888092ab.toInt())
-        cornerRadius = dp(14).toFloat()
-    }
-    private fun label(value: String, size: Int, muted: Boolean = false) = TextView(host).apply {
-        text = value
-        textSize = size.toFloat()
-        typeface = if (muted) SwonalFonts.sansBold(context) else SwonalFonts.sansExtraBold(context)
-        setTextColor(if (muted) p.textMuted else p.textPrimary)
-        gravity = Gravity.CENTER_VERTICAL
-        maxLines = 2
-        ellipsize = TextUtils.TruncateAt.END
-    }
-    private fun LinearLayout.flex(view: View, gap: Int = 0) =
-        addView(view, LayoutParams(0, -1, 1f).apply { marginStart = dp(gap) })
-
-    private fun rule() = body.addView(View(host).apply { setBackgroundColor(0x888092ab.toInt()) },
-        LayoutParams(-1,dp(2)).apply { topMargin = dp(14); bottomMargin = dp(14) })
 
     init {
         orientation = VERTICAL
@@ -100,8 +74,8 @@ internal class ExerciseBrowser(
         val bar = row()
         bar.flex(input)
         bar.addView(random,LayoutParams(dp(192),-1).apply { marginStart=dp(18) })
-        addView(bar,-1,dp(66))
-        addView(body,LayoutParams(-1,-2).apply { topMargin=dp(12) })
+        addView(bar,0,LayoutParams(-1,dp(66)))
+        body.layoutParams = LayoutParams(-1,-2).apply { topMargin=dp(12) }
         search.doAfterTextChanged { picked = null; render() }
         render()
     }
@@ -110,11 +84,6 @@ internal class ExerciseBrowser(
         group = null
         picked = null
         search.setText("")
-    }
-
-    fun stopDemo() {
-        video?.cancel()
-        video = null
     }
 
     private fun select(ex: Exercise, firstRow: Int? = null) {
@@ -183,7 +152,7 @@ internal class ExerciseBrowser(
                 val button = row().apply {
                     background = p.elevatedPillDrawable(density, 16f)
                     setPadding(dp(10),dp(6),dp(16),dp(6))
-                    addView(if (name.isEmpty()) symbol("HANDLES") else figure(name),dp(135),-1)
+                    addView(if (name.isEmpty()) symbol("HANDLES") else ExerciseFigure(host,name),dp(135),-1)
                     flex(label(name.ifEmpty { "All movements" },32),8)
                     addView(label("›",42))
                     isFocusable = true
@@ -198,19 +167,12 @@ internal class ExerciseBrowser(
         if (last.isNotEmpty()) {
             rule()
             body.addView(label("Recently used",38),-1,dp(76))
-            movements(last,null)
+            movements(last.map { PreviewMove(it) },null,null) { i,_ -> select(last[i]) }
         }
     }
 
     private fun detail(items: List<Exercise>, ex: Exercise, firstRow: Int?) {
-        host.resolveMediaUrl(server,ex.mediaUrl)?.let { demo(it) }
-        val title = row()
-        title.flex(label(ex.name,36))
-        title.addView(symbol(ex.accessory),dp(48),dp(44))
-        title.addView(label("  "+AccessoryCatalog.label(ex.accessory,true),21,true))
-        body.addView(title,-1,dp(84))
-        ex.notes?.takeIf { it.isNotBlank() }?.let { body.addView(label(it,23,true)) }
-        body.addView(label("Use exercise",30).apply {
+        val action = label("Use exercise",30).apply {
             gravity = Gravity.CENTER
             background = p.accentPillDrawable(density,14f)
             setTextColor(Color.WHITE)
@@ -218,13 +180,92 @@ internal class ExerciseBrowser(
             setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,com.swonal.kiosk.R.drawable.ic_chevron_right,0)
             setPadding(dp(34),0,dp(10),0)
             setOnClickListener { if (isShown) use(ex) }
-        },LayoutParams(-1,dp(66)).apply { topMargin = dp(14) })
-        rule()
-        movements(items,ex,firstRow)
+        }
+        showMovement(items.map { PreviewMove(it) },items.indexOf(ex),firstRow,action) { i,first -> select(items[i],first) }
+    }
+}
+
+internal data class PreviewMove(
+    val exercise: Exercise?,
+    val accessory: String = exercise?.accessory.orEmpty(),
+    val cue: String? = exercise?.notes,
+    val target: String? = null
+)
+
+internal open class MovementPreview(
+    protected val host: MainActivity, private val owner: LifecycleOwner, protected val p: SwonalPalette,
+    private val server: String
+) : LinearLayout(host) {
+    protected val density = resources.displayMetrics.density
+    protected val body = LinearLayout(host).apply { orientation = VERTICAL }
+    private var video: Job? = null
+    init {
+        orientation = VERTICAL
+        addView(body,-1,-2)
     }
 
-    private fun movements(items: List<Exercise>, selected: Exercise?, firstRow: Int? = null) {
-        val h = dp(if (selected == null) 76 else 56)
+    protected fun dp(n: Int) = (n * density).toInt()
+    protected fun row() = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
+    protected fun tile() = GradientDrawable().apply {
+        setColor(p.bgElevated)
+        setStroke(dp(1), 0x888092ab.toInt())
+        cornerRadius = dp(14).toFloat()
+    }
+    protected fun label(value: String, size: Int, muted: Boolean = false) = TextView(host).apply {
+        text = value
+        textSize = size.toFloat()
+        typeface = if (muted) SwonalFonts.sansBold(context) else SwonalFonts.sansExtraBold(context)
+        setTextColor(if (muted) p.textMuted else p.textPrimary)
+        gravity = Gravity.CENTER_VERTICAL
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    protected fun LinearLayout.flex(view: View, gap: Int = 0) =
+        addView(view, LayoutParams(0, -1, 1f).apply { marginStart = dp(gap) })
+
+    protected fun rule() = body.addView(View(host).apply { setBackgroundColor(0x888092ab.toInt()) },
+        LayoutParams(-1,dp(2)).apply { topMargin = dp(14); bottomMargin = dp(14) })
+
+    fun stopDemo() {
+        video?.cancel()
+        video = null
+    }
+
+    override fun onDetachedFromWindow() {
+        stopDemo()
+        super.onDetachedFromWindow()
+    }
+
+    fun showMovement(items: List<PreviewMove>, index: Int, firstRow: Int?, action: View,
+                     inspect: ((Int) -> Unit)? = null, pick: (Int,Int) -> Unit) {
+        val move = items[index]
+        val ex = move.exercise
+        if (ex != null) host.resolveMediaUrl(server,ex.mediaUrl)?.let { demo(it) }
+        val title = row()
+        title.flex(label(ex?.name ?: "Movement unavailable",36))
+        title.addView(symbol(move.accessory),dp(48),dp(44))
+        title.addView(label("  "+AccessoryCatalog.label(move.accessory,true),21,true))
+        body.addView(title,-1,dp(84))
+        move.cue?.takeIf { it.isNotBlank() }?.let { body.addView(label(it,23,true)) }
+        if (inspect != null && ex != null) {
+            body.addView(label("${move.target}   ·   Review setup  ›",22).apply {
+                setTextColor(p.accentInk)
+                isFocusable = true
+                setOnClickListener { inspect(index) }
+            },-1,dp(56))
+        }
+        body.addView(action,LayoutParams(-1,dp(66)).apply { topMargin = dp(14) })
+        rule()
+        movements(items,index,firstRow,pick)
+    }
+
+    fun resetContent() {
+        stopDemo()
+        body.removeAllViews()
+    }
+
+    protected fun movements(items: List<PreviewMove>, selected: Int?, firstRow: Int?, pick: (Int,Int) -> Unit) {
+        val h = dp(if (selected == null || items.firstOrNull()?.target != null) 76 else 56)
         val list = ListView(host).apply {
             background = tile()
             divider = android.graphics.drawable.ColorDrawable(0x888092ab.toInt())
@@ -235,21 +276,27 @@ internal class ExerciseBrowser(
                 override fun getItem(position: Int) = items[position]
                 override fun getItemId(position: Int) = position.toLong()
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                    val ex = items[position]
+                    val move = items[position]
                     val line = row()
                     line.layoutParams = android.widget.AbsListView.LayoutParams(-1,h)
-                    val chosen = selected == ex
+                    val chosen = selected == position
                     if (chosen) line.setBackgroundColor(0x227a90bb)
                     line.addView(View(host).apply { if (chosen) setBackgroundColor(p.accentPrimary) },dp(7),-1)
-                    line.flex(label(ex.name,26),16)
-                    line.addView(symbol(ex.accessory),dp(46),dp(38))
-                    line.addView(label("   "+AccessoryCatalog.label(ex.accessory,true),20,true),dp(156),-1)
+                    val text = LinearLayout(host).apply {
+                        orientation = VERTICAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        addView(label(move.exercise?.name ?: "Movement unavailable",if (move.target==null) 26 else 23).apply { maxLines=1 })
+                        move.target?.let { addView(label(it,17,true).apply { maxLines=1 }) }
+                    }
+                    line.flex(text,16)
+                    line.addView(symbol(move.accessory),dp(46),dp(38))
+                    line.addView(label("   "+AccessoryCatalog.label(move.accessory,true),20,true),dp(156),-1)
                     line.addView(label("›",34),dp(38),-1)
                     return line
                 }
             }
-            setOnItemClickListener { _,_,position,_ -> select(items[position], if (selected != null) firstVisiblePosition else null) }
-            val index = selected?.let { items.indexOf(it) } ?: 0
+            setOnItemClickListener { _,_,position,_ -> pick(position, firstVisiblePosition) }
+            val index = selected ?: 0
             setSelection(firstRow ?: if (index < 8) 0 else index - 3)
         }
         body.addView(list,-1,(h+dp(1))*minOf(8,items.size))
@@ -286,7 +333,7 @@ internal class ExerciseBrowser(
         body.addView(media,-1,dp(342))
     }
 
-    private fun symbol(kind:String) = object : View(host) {
+    protected fun symbol(kind:String) = object : View(host) {
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = p.textMuted
             style = Paint.Style.STROKE
@@ -310,40 +357,44 @@ internal class ExerciseBrowser(
             canvas.drawPath(path,ink)
         }
     }
+}
 
-    private fun figure(name:String) = object : View(host) {
-        val side = if (name == "Back" || "Posterior" in name) 1 else 0
-        val lower = name.startsWith("Legs")
-        val focus = Regex(when(name) {
-            "Arms" -> "Biceps|Triceps|Forearms"
-            "Back" -> "traps|back|lats|erectors|cuff"
-            "Chest" -> "Pecs"
-            "Core" -> "Abs|Obliques"
-            "Shoulders" -> "delt"
-            else -> "Glutes|Quads|Hamstrings|Adductors"
-        },RegexOption.IGNORE_CASE)
-        val ink = Paint(Paint.ANTI_ALIAS_FLAG)
-        val regions = ReadinessPaths.regions.filter { it.figure == side }.map {
-            val box = android.graphics.RectF()
-            it.path.computeBounds(box,true)
-            val lit = focus.containsMatchIn(it.muscle)
-            it.path to RadialGradient(box.centerX(),box.centerY(),maxOf(1f,box.width(),box.height())*.6f,
-                if (lit) 0xffe1e7f1.toInt() else 0xff596477.toInt(),
-                if (lit) 0xff788498.toInt() else 0xff232c39.toInt(), Shader.TileMode.CLAMP)
-        }
-        override fun onDraw(canvas: Canvas) {
-            val scale = height / when { lower -> 118f; name=="Core" -> 106f; else -> 150f }
-            canvas.translate(width/2f,0f)
-            canvas.scale(scale,scale)
-            canvas.translate(-120f,when { lower -> -138f; name=="Core" -> -78f; else -> -23f })
-            ink.shader = null
-            ink.color = 0xff283243.toInt()
-            ReadinessPaths.outline.forEach { canvas.drawPath(it,ink) }
-            repeat(2) {
-                regions.forEach { (path,shader) -> ink.shader=shader; canvas.drawPath(path,ink) }
-                canvas.translate(240f,0f)
-                canvas.scale(-1f,1f)
-            }
+internal class ExerciseFigure(context: android.content.Context, name: String) : View(context) {
+    private val full = name == "Full body"
+    private val core = name == "Core"
+    val side = if (name == "Back" || "Posterior" in name) 1 else 0
+    val lower = name.startsWith("Legs")
+    val focus = Regex(when(name) {
+        "Full body" -> ".*"
+        "Upper body" -> "Biceps|delts|pecs|forearms"
+        "Arms" -> "Biceps|Triceps|Forearms"
+        "Back" -> "traps|back|lats|erectors|cuff"
+        "Chest" -> "Pecs"
+        "Core" -> "Abs|Obliques"
+        "Shoulders" -> "delt"
+        else -> "Glutes|Quads|Hamstrings|Adductors"
+    },RegexOption.IGNORE_CASE)
+    val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+    val regions = ReadinessPaths.regions.filter { it.figure == side }.map {
+        val box = android.graphics.RectF()
+        it.path.computeBounds(box,true)
+        val lit = focus.containsMatchIn(it.muscle)
+        it.path to RadialGradient(box.centerX(),box.centerY(),maxOf(1f,box.width(),box.height())*.6f,
+            if (lit) 0xffe1e7f1.toInt() else 0xff596477.toInt(),
+            if (lit) 0xff788498.toInt() else 0xff232c39.toInt(), Shader.TileMode.CLAMP)
+    }
+    override fun onDraw(canvas: Canvas) {
+        val scale = height / when { full -> 309f; lower -> 118f; core -> 106f; else -> 150f }
+        canvas.translate(width/2f,0f)
+        canvas.scale(scale,scale)
+        canvas.translate(-120f,when { full -> -12f; lower -> -138f; core -> -78f; else -> -23f })
+        ink.shader = null
+        ink.color = 0xff283243.toInt()
+        ReadinessPaths.outline.forEach { canvas.drawPath(it,ink) }
+        repeat(2) {
+            regions.forEach { (path,shader) -> ink.shader=shader; canvas.drawPath(path,ink) }
+            canvas.translate(240f,0f)
+            canvas.scale(-1f,1f)
         }
     }
 }

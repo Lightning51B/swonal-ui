@@ -40,6 +40,11 @@ import com.swonal.kiosk.db.shelfFilterKey
 import com.swonal.kiosk.db.DAY_MS
 import com.swonal.kiosk.db.calendarDays
 import com.swonal.kiosk.db.localDay
+import com.swonal.kiosk.db.LibraryWorkout
+import com.swonal.kiosk.ui.views.MovementPreview
+import com.swonal.kiosk.ui.views.PreviewMove
+import com.swonal.kiosk.ui.views.WorkoutBrowser
+import com.swonal.kiosk.ui.views.WorkoutCard
 import com.swonal.kiosk.db.LibraryDay
 import com.swonal.kiosk.db.LibraryProgram
 import com.swonal.kiosk.db.standaloneWorkout
@@ -178,6 +183,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private var resultPosition = 0
     private var resultOffset = 0
     private var searchIndex: ProgramSearch? = null
+    private var workoutBack: (() -> Unit)? = null
+    private var libraryHeading: TextView? = null
+    private var libraryBack: TextView? = null
     private lateinit var libraryFrame: FrameLayout
     private var catalogJob: kotlinx.coroutines.Job? = null
 
@@ -185,6 +193,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         (dialog?.currentFocus as? android.widget.EditText)?.let { dismissKeyboard(it) }
         catalogJob?.cancel()
         if (libraryFrame.childCount < 2) return
+        restorePreview = null
         previewOrigin = 0
         libraryFrame.removeViews(1,libraryFrame.childCount-1)
         libraryFrame.getChildAt(0).visibility = View.VISIBLE
@@ -256,14 +265,18 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
         tabRow.addView(tabPrograms, LinearLayout.LayoutParams(0, dp(48), 0.75f).apply { marginStart = dp(8) })
         if (isFullScreen) {
-            root.addView(makeBackButton(if (fromLift) "Free Lift" else "Home") { dismiss() }, -2, dp(64))
+            libraryBack = makeBackButton(if (fromLift) "Free Lift" else "Home") {
+                workoutBack?.invoke() ?: dismiss()
+            }
+            root.addView(libraryBack, -2, dp(64))
             if (arguments?.getString("planId") == null) {
-                root.addView(pageTitle(when(initialEntry) {
+                libraryHeading = pageTitle(when(initialEntry) {
                     HomeLibrary.EXERCISES.name -> "Exercise library"
                     HomeLibrary.WORKOUTS.name -> "Choose a workout"
                     HomeLibrary.PROGRAMS.name -> "Explore programs"
                     else -> "Your routines"
-                },40))
+                },40)
+                root.addView(libraryHeading)
             }
         } else root.addView(tabRow)
 
@@ -285,6 +298,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     private fun renderContent() {
+        clearWorkoutNavigation()
         browser?.stopDemo()
         browser = null
         recoveryAction = null
@@ -313,13 +327,16 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         dialog?.setOnKeyListener { _,key,event ->
             if (key != android.view.KeyEvent.KEYCODE_BACK || !isFullScreen) false
             else if (libraryFrame.childCount == 1) {
-                if (browser?.inGroup != true) false else {
+                if (workoutBack != null) {
+                    if (event.action == android.view.KeyEvent.ACTION_UP) workoutBack?.invoke()
+                    true
+                } else if (browser?.inGroup != true) false else {
                     if (event.action == android.view.KeyEvent.ACTION_UP) browser?.allGroups()
                     true
                 }
             } else {
                 if (event.action == android.view.KeyEvent.ACTION_UP) {
-                    if (libraryFrame.childCount == 2 && previewOrigin == 0 && selectedTab == 2) dismiss()
+                    if (libraryFrame.childCount == 2 && previewOrigin == 0 && selectedTab == 2 && workoutBack == null) dismiss()
                     else closePage()
                 }
                 true
@@ -354,7 +371,18 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
+    private fun clearWorkoutNavigation() {
+        workoutBack = null
+        libraryHeading?.visibility = View.VISIBLE
+        libraryBack?.text = if (fromLift) "Free Lift" else "Home"
+        libraryBack?.setPadding(0,0,0,0)
+    }
+
     override fun onDestroyView() {
+        restorePreview = null
+        libraryBack = null
+        libraryHeading = null
+        clearWorkoutNavigation()
         browser?.stopDemo()
         browser = null
         recoveryAction = null
@@ -694,7 +722,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             applyShelf(shelf)
             enrollmentHistory=plans
             if (entry == HomeLibrary.WORKOUTS.name) {
-                showWorkouts(host)
+                showWorkouts(host, fromHome = true)
                 return@launch
             }
             if (entry == HomeLibrary.PROGRAMS.name && arguments?.getString("planId") == null) {
@@ -931,15 +959,24 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         host.programRow(row)
     }
 
-    private fun showWorkouts(host: LinearLayout) {
+    private fun showWorkouts(host: LinearLayout, fromHome: Boolean = false) {
         host.removeAllViews()
         val userId = shelfUser
         if (!isFullScreen) host.programRow(makeBackButton("Program library") { loadLibrary(host) })
         val search = searchInput("Search workout, program, area or level").apply {
             if (isFullScreen) { textSize = 23f; minimumHeight = dp(68) }
         }
-        host.programRow(search)
-        host.addView(makeSectionLabel("Only your next scheduled workout counts toward progress"))
+        if (isFullScreen) {
+            libraryBack?.apply {
+                text = if (fromHome) "Home" else "Program library"
+                setPadding(dp(28),0,0,0)
+            }
+            libraryHeading?.visibility = View.GONE
+            workoutBack = { if (fromHome) dismiss() else loadLibrary(host) }
+        } else {
+            host.programRow(search)
+            host.addView(makeSectionLabel("Only your next scheduled workout counts toward progress"))
+        }
         val results = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         host.addView(results)
         fun ready() = isAdded && results.isAttachedToWindow && repo.uiStateFlow.value.activeUser?.id == userId &&
@@ -960,10 +997,66 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             if (!ready()) return@launch
             if (workouts == null) {
                 results.addView(makeSectionLabel("Could not load workouts"))
-                results.programRow(makePillButton("Retry catalog") { if (ready()) showWorkouts(host) })
+                results.programRow(makePillButton("Retry catalog") { if (ready()) showWorkouts(host,fromHome) })
                 return@launch
             }
             var starting = false
+            fun select(workout: LibraryWorkout) {
+                if (starting || !ready() || !isResumed || parentFragmentManager.isStateSaved) return
+                dismissKeyboard(search)
+                starting = true
+                val generation = repo.exerciseSelectionGeneration()
+                viewLifecycleOwner.lifecycleScope.launch {
+                    try {
+                        val r = repo
+                        val tpl = withContext(NonCancellable) {
+                            check(ready())
+                            val saved = r.localEngine.db.standaloneWorkout(userId, workout.id) {
+                                r.canEditProgramForActiveLifter(userId)
+                            }
+                            r.notifyDirtySync()
+                            r.refreshAppState()
+                            r.emitLocalBroadcast("templates_updated")
+                            saved
+                        }
+                        if (ready() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                            generation == r.exerciseSelectionGeneration()) {
+                            if (isFullScreen) preview(tpl)
+                            else if (r.startWorkoutTemplateIfCurrent(tpl, generation)) returnToLift()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        if (isAdded) Toast.makeText(requireContext(), "Workout unavailable. Check its movements.", Toast.LENGTH_LONG).show()
+                    } finally {
+                        starting = false
+                    }
+                }
+            }
+            if (isFullScreen) {
+                val cards = withContext(kotlinx.coroutines.Dispatchers.Default) { workouts.map(::WorkoutCard) }
+                repo.uiStateFlow.first { !it.authChecking || it.authRequired || it.activeUser?.id != userId }
+                if (!ready()) return@launch
+                val saved = repo.uiStateFlow.value.templates.filter { it.userId == userId && it.archivedAt == null }
+                val origin = if (fromHome) "Home" else "Program library"
+                val page = WorkoutBrowser(requireContext(),palette,search,cards,saved,
+                    navigate = { detail -> libraryBack?.text = if (detail) "Workouts" else origin },
+                    choose = ::select,
+                    preview = { if (ready() && !starting) { dismissKeyboard(search); preview(it) } })
+                workoutBack = {
+                    dismissKeyboard(search)
+                    when {
+                        page.inResults -> page.reset()
+                        fromHome -> dismiss()
+                        else -> loadLibrary(host)
+                    }
+                }
+                results.addView(page,-1,-2)
+                if (cards.isEmpty()) results.programRow(makePillButton("Retry catalog") {
+                    if (ready()) showWorkouts(host,fromHome)
+                })
+                return@launch
+            }
             fun render() {
                 val query = search.text.toString().trim()
                 val matches = workouts.filter {
@@ -971,18 +1064,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         it.level.orEmpty().contains(query, true) || it.area.orEmpty().contains(query, true)
                 }
                 results.removeAllViews()
-                if (isFullScreen) {
-                    val saved = repo.uiStateFlow.value.templates.filter {
-                        it.userId == userId && it.archivedAt == null && it.name.contains(query,true)
-                    }
-                    if (saved.isNotEmpty()) results.addView(pageTitle("Saved routines"))
-                    saved.take(3).forEach { template ->
-                        results.programRow(makePillButton(template.name + "   ›") {
-                            if (ready() && !starting) preview(template)
-                        }.apply { minimumHeight = dp(88); textSize = 23f })
-                    }
-                    results.addView(pageTitle("Browse workouts"))
-                }
                 results.addView(makeSectionLabel("${matches.size} workouts"))
                 if (workouts.isEmpty()) results.programRow(makePillButton("Retry catalog") {
                     if (ready()) showWorkouts(host)
@@ -993,47 +1074,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         val row = LinearLayout(requireContext()).apply { gravity = Gravity.CENTER_VERTICAL }
                         val meta = listOfNotNull(workout.area, workout.level,
                             workout.seconds?.let { "${(it + 59) / 60} min" }).joinToString(" · ")
-                        val heading = if (isFullScreen) makeCardHeading(workout.title,meta).apply {
-                            (getChildAt(0) as TextView).textSize = 25f
-                            (getChildAt(1) as? TextView)?.textSize = 20f
-                        } else makeCardHeading(workout.programs, "${workout.title}\n$meta")
-                        row.addView(heading,LinearLayout.LayoutParams(0, -2, 1f))
-                        row.addView(makePillButton(if (isFullScreen) "Preview workout" else "Start workout") {
-                            if (starting || !ready()) return@makePillButton
-                            starting = true
-                            val generation = repo.exerciseSelectionGeneration()
-                            viewLifecycleOwner.lifecycleScope.launch {
-                                try {
-                                    val r = repo
-                                    val tpl = withContext(NonCancellable) {
-                                        check(ready())
-                                        val saved = r.localEngine.db.standaloneWorkout(userId, workout.id) {
-                                            r.canEditProgramForActiveLifter(userId)
-                                        }
-                                        r.notifyDirtySync()
-                                        r.refreshAppState()
-                                        r.emitLocalBroadcast("templates_updated")
-                                        saved
-                                    }
-                                    if (ready() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                                        generation == r.exerciseSelectionGeneration()) {
-                                        if (isFullScreen) preview(tpl)
-                                        else if (r.startWorkoutTemplateIfCurrent(tpl, generation)) returnToLift()
-                                    }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    if (isAdded) Toast.makeText(requireContext(), "Workout unavailable. Check its movements.", Toast.LENGTH_LONG).show()
-                                } finally {
-                                    starting = false
-                                }
-                            }
-                        }, LinearLayout.LayoutParams(dp(144), dp(52)))
-                        if (isFullScreen) {
-                            row.background = palette.elevatedPillDrawable(resources.displayMetrics.density,16f)
-                            row.setPadding(dp(20),dp(16),dp(20),dp(12))
-                            row.setOnClickListener { row.getChildAt(1).performClick() }
-                        }
+                        row.addView(makeCardHeading(workout.programs, "${workout.title}\n$meta"), LinearLayout.LayoutParams(0,-2,1f))
+                        row.addView(makePillButton("Start workout") { select(workout) }, LinearLayout.LayoutParams(dp(144),dp(52)))
                         results.programRow(row)
                         shown++
                     }
@@ -1053,6 +1095,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val userId = shelfUser
         fun ready() = isAdded && host.isAttachedToWindow && repo.canEditProgramForActiveLifter(userId)
         if (!ready()) return
+        clearWorkoutNavigation()
         host.removeAllViews()
         host.programRow(makePillButton("My Programs") {
             if (isAdded && host.isAttachedToWindow && !repo.isWeightCurrentlyEngaged()) renderContent()
@@ -2574,6 +2617,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     private var preparing = false
     private var previewOrigin = 0
+    private var restorePreview: (() -> Unit)? = null
 
     private fun closePage() {
         if (preparing) return
@@ -2583,7 +2627,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         libraryFrame.removeViewAt(last)
         libraryFrame.getChildAt(last - 1).visibility = View.VISIBLE
         if (last == 1) browser?.render()
-        if (last <= previewOrigin) previewOrigin = 0
+        if (last <= previewOrigin) {
+            restorePreview = null
+            previewOrigin = 0
+        } else if (previewOrigin > 0) restorePreview?.invoke()
     }
 
     private fun pushPage(page: View) {
@@ -2627,83 +2674,58 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             addView(Space(context), dp(205), dp(64))
         })
         val title = plan?.let { programWorkoutName(it, template, exercises.mapValues { entry -> entry.value.muscleGroup }) }
-        page.addView(pageTitle(title ?: template.name,44))
-        val moves = steps.indices.filter { i -> i == 0 || steps[i].setNumber == 1 ||
-            steps[i].exerciseId != steps[i-1].exerciseId || steps[i].accessory != steps[i-1].accessory }
-        page.addView(pageTitle("${moves.size} ${if (moves.size == 1) "movement" else "movements"}  ·  ${steps.size} ${if (steps.size == 1) "set" else "sets"}",24))
+        page.addView(pageTitle(title ?: template.name,40).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
+        // Imported rounds can each be a separate item. Only group the preview, never execution.
+        val moves = steps.groupBy { it.exerciseId to (it.accessory ?: exercises[it.exerciseId]?.accessory) }.values.toList()
+        val count = "${moves.size} ${if (moves.size == 1) "movement" else "movements"}  ·  ${steps.size} ${if (steps.size == 1) "set" else "sets"}"
+        page.addView(pageTitle(count,23))
         if (plan != null) {
             val week = ProgramWeek(plan, plan.calendarDays(localDay(System.currentTimeMillis())))
             val day = (week.initial - week.start) % 7 + 1
-            page.programRow(previewCard().apply {
-                orientation = LinearLayout.VERTICAL
-                addView(previewText("PROGRAM  ·  WEEK ${week.page(week.initial) + 1}, DAY $day", 18, true))
-                addView(previewText(plan.name, 30))
+            page.addView(pageTitle("${plan.name}  ·  Week ${week.page(week.initial)+1}, Day $day",20).apply {
+                setTextColor(palette.textMuted)
             })
         }
         val first = steps.firstOrNull()
         val movement = exercises[first?.exerciseId]
-        if (resumeId != null && plan != null) {
-            val resume = makeAccentButton("▶   Resume workout") {
+        val preview = MovementPreview(requireActivity() as MainActivity,viewLifecycleOwner,palette,repo.uiStateFlow.value.serverUrl)
+        val action = if (resumeId != null && plan != null) {
+            makeAccentButton("Resume workout") {
                 if (page.isShown && canRecover(plan.userId)) startVerified(template, plan, resumeId)
-            }.apply { minimumHeight = dp(82); textSize = 28f }
-            recoveryAction = plan.userId to resume
-            page.addView(resume)
+            }.also { recoveryAction = plan.userId to it }
         } else if (first != null && movement != null) {
-            page.addView(makeAccentButton("▶   Start workout") {
+            makeAccentButton("Start workout") {
                 if (!page.isShown || !canBrowse(repo.uiStateFlow.value)) return@makeAccentButton
+                preview.stopDemo()
                 chooseMovement(movement, first) { startVerified(template, plan) }
-            }.apply { minimumHeight = dp(82); textSize = 28f })
-        } else page.addView(pageTitle("Workout unavailable. Refresh the library.",24))
-        page.addView(pageTitle("Workout sequence"))
-        val sequence = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
-        page.addView(android.widget.ScrollView(requireContext()).apply { addView(sequence) }, LinearLayout.LayoutParams(-1,0,1f))
-        moves.forEachIndexed { i, index ->
-            val step = steps[index]
-            val group = steps.subList(index, moves.getOrNull(i+1) ?: steps.size)
+            }
+        } else pageTitle("Workout unavailable. Refresh the library.",24)
+        action.textSize = 28f
+        val entries = moves.map { group ->
+            val step = group.first()
             val ex = exercises[step.exerciseId]
-            sequence.programRow(previewCard().apply {
-                addView(previewText("${i+1}", 23).apply {
-                    gravity = Gravity.CENTER
-                    setTextColor(palette.accentInk)
-                    background = palette.elevatedPillDrawable(resources.displayMetrics.density, 10f)
-                }, dp(64), dp(76))
-                addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(18),0,dp(12),0)
-                    addView(previewText(ex?.name ?: "Unavailable", 26))
-                    addView(previewText(step.accessory ?: ex?.accessory.orEmpty(), 19, true))
-                }, LinearLayout.LayoutParams(0,-2,1f))
-                addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.END
-                    addView(previewText(if (group.size == 1) "1 set" else "${group.size} sets", 22))
-                    addView(previewText(group.map { it.targetLabel() }.distinct().joinToString(" / "), 19, true).apply {
-                        maxWidth = dp(228)
-                        gravity = Gravity.END
-                    })
-                })
-                if (ex != null) {
-                    isFocusable = true
-                    setOnClickListener { if (isShown) chooseMovement(ex, step, inspecting = true) }
+            val sets = if (group.size==1) "1 set" else "${group.size} sets"
+            PreviewMove(ex,step.accessory ?: ex?.accessory.orEmpty(),step.note ?: ex?.notes,
+                "$sets  ·  " + group.map { it.targetLabel() }.distinct().joinToString(" / "))
+        }
+        fun show(index:Int, firstRow:Int) {
+            preview.resetContent()
+            restorePreview = { show(index,firstRow) }
+            preview.showMovement(entries,index,firstRow,action,inspect = { position ->
+                val ex = entries[position].exercise
+                if (ex != null && page.isShown && canBrowse(repo.uiStateFlow.value)) {
+                    preview.stopDemo()
+                    chooseMovement(ex,moves[position].first(),inspecting=true)
                 }
-            })
+            },pick = ::show)
+        }
+        if (entries.isEmpty()) page.addView(action) else {
+            page.addView(android.widget.ScrollView(requireContext()).apply { addView(preview,-1,-2) },
+                LinearLayout.LayoutParams(-1,0,1f))
+            show(0,0)
         }
         previewOrigin = libraryFrame.childCount
         pushPage(page)
-    }
-
-    private fun previewCard() = LinearLayout(requireContext()).apply {
-        background = palette.elevatedPillDrawable(resources.displayMetrics.density,16f)
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(20),dp(16),dp(20),dp(16))
-    }
-
-    private fun previewText(value: String, size: Int, muted: Boolean = false) = TextView(requireContext()).apply {
-        text = value
-        textSize = size.toFloat()
-        typeface = if (muted) SwonalFonts.sansRegular(context) else SwonalFonts.sansBold(context)
-        setTextColor(if (muted) palette.textMuted else palette.textPrimary)
-        setPadding(0,dp(3),0,dp(3))
     }
 
     private fun startVerified(template: WorkoutTemplate, plan: TrainingProgram?, resumeId: String? = null) {

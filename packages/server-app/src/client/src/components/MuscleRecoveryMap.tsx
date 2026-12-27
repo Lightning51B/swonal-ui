@@ -401,10 +401,10 @@ export function ExerciseFigure({group}: {group:string}) {
   const side = group === 'Back' || group.includes('Posterior') ? 'Back' : 'Front';
   const lower = group.startsWith('Legs');
   const focus = ({
-    Arms:/biceps|triceps|forearms/i, Back:/traps|back|lats|erectors|cuff/i, Chest:/pecs/i,
+    'Upper body':/biceps|delts|pecs|forearms/i, 'Full body':/.*/, Arms:/biceps|triceps|forearms/i, Back:/traps|back|lats|erectors|cuff/i, Chest:/pecs/i,
     Core:/abs|obliques/i, Shoulders:/delt/i
   } as Record<string,RegExp>)[group] ?? /glutes|quads|hamstrings|adductors/i;
-  const box = lower ? '73 138 94 118' : group === 'Core' ? '76 78 88 106' : '52 23 136 150';
+  const box = group==='Full body' ? '38 12 164 309' : lower ? '73 138 94 118' : group === 'Core' ? '76 78 88 106' : '52 23 136 150';
   return <svg aria-hidden="true" viewBox={box} fill="#283243" stroke="#111927" strokeWidth=".8">
     <BodyOutline/>
     {[false,true].map(mirror=><g key={String(mirror)} transform={mirror?'translate(240 0) scale(-1 1)':undefined}>
@@ -415,4 +415,12 @@ export function ExerciseFigure({group}: {group:string}) {
         </g>)}
     </g>)}
   </svg>;
+}
+
+export function ExerciseGradients() {
+  return <svg width="0" height="0" style={{position:'absolute'}} aria-hidden="true"><defs>
+        {['highlight','shade'].map((tone,i)=><radialGradient key={tone} id={'exercise-'+tone}>
+          <stop stopColor={i?'#596477':'#e1e7f1'}/><stop offset="1" stopColor={i?'#232c39':'#788498'}/>
+        </radialGradient>)}
+      </defs></svg>;
 }

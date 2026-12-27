@@ -1,5 +1,5 @@
 import { ConsoleBack } from './ConsoleBack';
-import { Avatar } from './ConsoleProfiles';
+import { ProfilePill } from './ProfilePill';
 import React, { useEffect, useState } from 'react';
 import { Activity, CalendarDays, Dumbbell, Play, Search, Settings, Star } from 'lucide-react';
 import { readPlans } from './TrainingPrograms';
@@ -97,10 +97,13 @@ export function TrainingHome({ swonal, go, accentTextColor, preview }: {
     </button>;
   }
   return <div className="console-home mx-auto max-w-5xl space-y-8">
-    <header className="flex items-center justify-between surface-card rounded-2xl p-4 font-bold">
-      {resume ? <span/> : <button aria-label="Profiles" className="flex gap-3 items-center text-2xl" onClick={() => go('profiles')}><Avatar user={activeUser}/>{activeUser.name} ⌄</button>}
-      <h2 id="library-dialog-title" className="text-2xl">Home</h2>
-      <a className="p-3" href="/settings" aria-label="Settings"><Settings/></a>
+    <header className="grid grid-cols-[1fr_auto_1fr] items-center font-bold min-h-16">
+      {resume ? <span/> : <div className="justify-self-start min-w-0 max-w-full" role="group" aria-label="Profiles">
+        <ProfilePill user={activeUser} active expanded={false} onClick={()=>go('profiles')}/>
+      </div>}
+      <h2 id="library-dialog-title" className="text-3xl">Home</h2>
+      <a className="justify-self-end elevated-pill rounded-2xl px-4 py-3 text-[var(--accent-ink)]"
+        href="/settings" aria-label="Settings"><Settings size={20}/></a>
     </header>
     <h1 className="text-[58px] font-black break-words">Welcome back, {activeUser.name}</h1>
     {resume ? card('Return to training', swonal.activeTemplateName ?? 'Session in progress', Dumbbell, 'lift') : <>

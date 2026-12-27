@@ -85,11 +85,20 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         val page = column().apply { setPadding(dp(28), dp(22), dp(28), dp(22)) }
         frame.addView(page, -1, -1)
         header = row()
-        header.addView(FrameLayout(context), dp(176), dp(64))
+        header.addView(FrameLayout(context), dp(200), dp(56))
         header.addView(label("Home", 23).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(makePillButton("Settings") {
-            if (state() != TrainingHome.CLOSED) host.openHomeSettings()
-        }, dp(124), dp(58))
+        header.addView(FrameLayout(context).apply {
+            val gear = ImageView(context).apply {
+                contentDescription = "Settings"
+                setImageResource(R.drawable.ic_settings)
+                setColorFilter(palette.accentInk)
+                setPadding(dp(11),dp(11),dp(11),dp(11))
+                background = palette.elevatedPillDrawable(resources.displayMetrics.density,12f)
+                isFocusable = true
+                setOnClickListener { if (state() != TrainingHome.CLOSED) host.openHomeSettings() }
+            }
+            addView(gear, FrameLayout.LayoutParams(dp(40),dp(40),Gravity.END or Gravity.CENTER_VERTICAL))
+        }, dp(200), dp(56))
         page.addView(header)
         body = column()
         page.addView(ScrollView(context).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -346,12 +355,13 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         top.visibility = if (mode.canBrowse) View.VISIBLE else View.INVISIBLE
         top.removeAllViews()
         val control = when (section) {
-            Section.HOME -> makePillButton(user.name + "  ⌄") { go(Section.SWITCH) }
+            Section.HOME -> host.profilePill(user, isActive = true, isTrigger = true) { go(Section.SWITCH) }
             Section.SWITCH -> makeBackButton("Home", ::back)
             Section.EDIT -> makeBackButton(if (editOrigin == Section.MANAGE) "Manage profiles" else "Profiles", ::back)
             else -> makeBackButton("Profiles", ::back)
         }
-        top.addView(control, -1, -1)
+        if (section == Section.HOME) top.addView(control, FrameLayout.LayoutParams(-2,dp(48),Gravity.CENTER_VERTICAL))
+        else top.addView(control, -1, -1)
         (header.getChildAt(1) as TextView).text = when (section) {
             Section.SWITCH -> "Profiles"
             Section.MANAGE -> "Manage profiles"
