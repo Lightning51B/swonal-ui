@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui.views
 
+import com.swonal.kiosk.ui.ConsoleMotion
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -118,7 +119,13 @@ internal class WorkoutBrowser(
         search.setText("")
     }
 
+    private var showingResults = false
+
     private fun render() {
+        if (showingResults != inResults) {
+            showingResults = inResults
+            (if (showingResults) ConsoleMotion.FORWARD else ConsoleMotion.BACK).enter(body)
+        }
         navigate(inResults)
         title.text = if (inResults) "Browse workouts" else "Choose a workout"
         count.visibility = if (inResults) GONE else VISIBLE

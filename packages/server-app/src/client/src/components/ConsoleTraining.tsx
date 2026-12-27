@@ -1,3 +1,4 @@
+import { useConsoleMotion } from './consoleMotion';
 import { MovementPreview } from './ExerciseLibrary';
 import { ConsoleBack } from './ConsoleBack';
 import React, { useLayoutEffect, useRef, useState } from 'react';
@@ -58,13 +59,13 @@ function setupLoad(step:RoutineStep, state:State, bar:boolean) {
     shownWeight(step.targetWeightLb,state.activeUnit,bar)+' '+state.activeUnit+(bar?' total':' per side');
 }
 
-export function MovementPage({exercise, step, state, back, ready, busy, error, backLabel='Workout preview', inspecting}: {
+export function MovementPage({exercise, step, state, back, ready, busy, error, backLabel='Workout preview', inspecting, screen}: {
   exercise: Exercise; step?: RoutineStep; state: State; back: () => void; ready: () => void;
-  busy?: boolean; error?: string; backLabel?: string; inspecting?: boolean;
+  busy?: boolean; error?: string; backLabel?: string; inspecting?: boolean; screen?: React.Ref<HTMLElement>;
 }) {
   const arms = state.telemetry.arm_positions;
   const bar = isBarExerciseId(state.exercises, exercise.id);
-  return <section className="console-page">
+  return <section ref={screen} className="console-page">
     <header><ConsoleBack disabled={busy} onClick={back}>{backLabel}</ConsoleBack>Exercise setup<span/></header>
     <h1>{exercise.name}</h1>
     {step && <p>Set {step.setNumber} of {step.totalSetsInItem} · {target(step)}</p>}
@@ -108,6 +109,8 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
   const [busy,setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(()=>()=>pending.current?.abort(),[]);
+  const screen = useRef<HTMLElement>(null);
+  useConsoleMotion(screen, picked == null ? 0 : 1);
   const step = picked == null ? undefined : moves[picked]?.[0];
   const exercise = state.exercises.find(e=>e.id===step?.exerciseId);
   const start = async () => {
@@ -129,7 +132,7 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
     } catch { if (!signal.aborted) report('Could not verify the workout. Return to the library to refresh it.'); }
     finally { pending.current = null; if (!signal.aborted) setBusy(false); }
   };
-  if (step && exercise) return <MovementPage state={state} exercise={exercise} step={step} busy={busy} error={error}
+  if (step && exercise) return <MovementPage screen={screen} state={state} exercise={exercise} step={step} busy={busy} error={error}
     back={()=>pick(undefined)} inspecting ready={()=>pick(undefined)}/>;
   const items = moves.map(group=>{
     const s = group[0];
@@ -139,7 +142,7 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
       setup:movement ? formatArmTarget(movement)+' · '+setupLoad(s,state,isBarExerciseId(state.exercises,s.exerciseId)) : undefined,
       target:group.length+(group.length===1?' set':' sets')+' · '+targets.join(' / ')};
   });
-  return <section className="console-page workout-preview">
+  return <section ref={screen} className="console-page workout-preview">
     <header><ConsoleBack disabled={busy} onClick={back}>{backLabel}</ConsoleBack>Workout preview<span/></header>
     <h1>{workout.name}</h1><p>{moves.length} {moves.length===1?'movement':'movements'} · {steps.length} {steps.length===1?'set':'sets'}</p>
     {plan && <p>{plan.name} · Workout {plan.completed+1}</p>}

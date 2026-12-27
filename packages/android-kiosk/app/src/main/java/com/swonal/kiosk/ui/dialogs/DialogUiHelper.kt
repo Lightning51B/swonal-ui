@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui.dialogs
 
+import com.swonal.kiosk.ui.ConsoleMotion
 import com.swonal.kiosk.ui.views.consoleBack
 import android.app.Dialog
 import android.content.Context
@@ -150,6 +151,10 @@ abstract class BaseSwonalDialog : DialogFragment() {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             window.setBackgroundDrawable(ColorDrawable(palette.bgCanvas))
             window.setDimAmount(0f)
+            if (this is WorkoutLibraryDialog || this is TrainingHomeDialog || this is SessionPageDialog || this is AppSettingsDialog) {
+                window.setWindowAnimations(0)
+            }
+            if (this is AppSettingsDialog && repo.workoutScreenMayChange()) view?.let { ConsoleMotion.FORWARD.enter(it) }
             applyImmersiveFlags(window)
         } else {
             val dm = resources.displayMetrics
@@ -174,6 +179,9 @@ abstract class BaseSwonalDialog : DialogFragment() {
 
     override fun onDismiss(dialog: android.content.DialogInterface) {
         super.onDismiss(dialog)
+        if (isAdded && isFullScreen && (this is WorkoutLibraryDialog || this is AppSettingsDialog)) {
+            (parentFragmentManager.findFragmentByTag(TrainingHomeDialog.TAG) as? TrainingHomeDialog)?.revealHome()
+        }
         (activity as? com.swonal.kiosk.ui.MainActivity)?.reapplyImmersiveFullscreen()
     }
 

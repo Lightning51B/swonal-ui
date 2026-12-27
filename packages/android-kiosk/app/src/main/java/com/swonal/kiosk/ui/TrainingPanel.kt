@@ -236,6 +236,12 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
             if (next == Page.REPS) updateReps(0)
             mainColumn.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             panelBackdrop.visibility = View.VISIBLE
+            when (next) {
+                Page.MODE -> ConsoleMotion.MODE
+                Page.PRECISION -> ConsoleMotion.PRECISION
+                Page.QUICK -> ConsoleMotion.QUICK
+                else -> ConsoleMotion.TRAINING
+            }.enter(trainingPanel)
             trainingPanelScroll.scrollTo(0, 0)
             dismissSheet.requestFocus()
         }

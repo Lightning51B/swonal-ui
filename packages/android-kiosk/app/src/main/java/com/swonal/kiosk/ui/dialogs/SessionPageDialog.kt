@@ -126,6 +126,7 @@ class SessionPageDialog : BaseSwonalDialog() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         lastUi = null
+        if (repo.workoutScreenMayChange()) recovery?.enter()
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {

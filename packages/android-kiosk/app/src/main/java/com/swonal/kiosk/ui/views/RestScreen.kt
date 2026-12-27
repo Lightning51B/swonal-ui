@@ -1,5 +1,7 @@
 package com.swonal.kiosk.ui.views
 
+import com.swonal.kiosk.ui.ConsoleMotion
+import com.swonal.kiosk.ui.PressFeedback
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.text.SpannableString
@@ -27,6 +29,7 @@ import com.swonal.kiosk.theme.SwonalPalette
  * composition into the available window without scrolling the weight-off control away. */
 internal class RestScreen(context: Context, private val p: SwonalPalette, private val immediate: Boolean, destination: String) :
     FrameLayout(context) {
+    private val canvas = FrameLayout(context)
     private val sheet = FrameLayout(context)
     private val art = RestArtwork(context,p)
     private val progress = RestProgress()
@@ -78,6 +81,7 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
     private fun View.action(event: Action) {
         isFocusable = true
         setOnClickListener { onAction(event) }
+        PressFeedback.attachSingle(this)
     }
 
     private fun control(title: String, event: Action, x: Int, y: Int, w: Int, size: Int, primary: Boolean = false) =
@@ -88,11 +92,12 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
 
     init {
         setBackgroundColor(p.bgCanvas)
-        addView(sheet,LayoutParams(941,1672,Gravity.CENTER))
-        sheet.put(art,0,0,941,1672)
-        sheet.put(consoleBack(context, p, destination, 1.12f) { onAction(Action.BACK) },24,16,205,80)
+        addView(canvas,LayoutParams(941,1672,Gravity.CENTER))
+        canvas.put(art,0,0,941,1672)
+        canvas.addView(sheet,LayoutParams(-1,-1))
+        canvas.put(consoleBack(context, p, destination, 1.12f) { onAction(Action.BACK) },24,16,205,80)
         sheet.textAt(if (immediate) "Workout" else "Workout / Rest",236,18,469,74,34,center=true)
-        sheet.textAt("WEIGHT OFF",710,22,207,70,22,p.criticalText,true).apply {
+        canvas.textAt("WEIGHT OFF",710,22,207,70,22,p.criticalText,true).apply {
             background = panel(0x33722032,0xffff6172.toInt())
             action(Action.OFF)
         }
@@ -130,11 +135,13 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         }
     }
 
+    internal fun enter() = ConsoleMotion.TRAINING.enter(sheet)
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w,h,oldw,oldh)
         val scale = minOf(w/941f,h/1672f)
-        sheet.scaleX = scale
-        sheet.scaleY = scale
+        canvas.scaleX = scale
+        canvas.scaleY = scale
     }
 
     var updateArms: ((TelemetryFrame) -> Unit)? = null

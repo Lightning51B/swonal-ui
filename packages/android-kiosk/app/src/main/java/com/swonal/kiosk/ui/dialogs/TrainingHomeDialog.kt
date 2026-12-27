@@ -1,5 +1,7 @@
 package com.swonal.kiosk.ui.dialogs
 
+import com.swonal.kiosk.ui.ConsoleMotion
+import com.swonal.kiosk.ui.PressFeedback
 import android.os.Bundle
 import androidx.core.widget.doAfterTextChanged
 import com.swonal.kiosk.model.User
@@ -165,7 +167,14 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     }
 
     private enum class Section { WAKE, SWITCH, MANAGE, EDIT, HOME }
+    private var shownSection: Section? = null
     private var section = Section.HOME
+
+    internal fun revealHome() {
+        if (view != null && section == Section.HOME && state().canBrowse && repo.workoutScreenMayChange()) {
+            ConsoleMotion.BACK.enter(body)
+        }
+    }
     private var manageOrigin = Section.WAKE
     private var editOrigin = Section.WAKE
     private var editing: User? = null
@@ -246,6 +255,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                     block(label(user?.name ?: "Add profile", 32).apply { gravity = Gravity.CENTER; maxLines = 2 }, 10)
                     isFocusable = true
                     setOnClickListener { if (user == null) edit(null) else select(user.id) }
+                    PressFeedback.attachSingle(this)
                 }
                 line.addView(tile, LinearLayout.LayoutParams(0,-2,1f))
             }
@@ -355,6 +365,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                 if (icon != 0) setPadding(dp(6),0,0,0)
             })
             setOnClickListener { if (isResumed && state() != TrainingHome.CLOSED) action() }
+            PressFeedback.attachSingle(this)
         }
         addView(button, LinearLayout.LayoutParams(if (caption) -2 else dp(40),dp(40)).apply {
             if (childCount > 0) marginStart = dp(8)
@@ -401,6 +412,18 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         val user = ui.activeUser ?: return
         body.removeAllViews()
         if (!mode.canBrowse) section = Section.HOME
+        val previous = shownSection
+        shownSection = section
+        if (previous != section && repo.workoutScreenMayChange()) {
+            val motion = when {
+                section == Section.WAKE && previous == null -> ConsoleMotion.WAKE
+                section == Section.HOME && (previous == null || previous == Section.WAKE || previous == Section.SWITCH) -> ConsoleMotion.PROFILE
+                previous == Section.EDIT || previous == Section.MANAGE && section != Section.EDIT || section == Section.WAKE -> ConsoleMotion.BACK
+                else -> ConsoleMotion.FORWARD
+            }
+            motion.enter(body)
+            motion.enter(header)
+        }
         header.visibility = if (section == Section.WAKE) View.GONE else View.VISIBLE
         val top = header.getChildAt(0) as FrameLayout
         val session = ui.sessionState.activeSessionId
@@ -541,5 +564,6 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         }, LinearLayout.LayoutParams(0, -2, 1f))
         isFocusable = true
         setOnClickListener { if (valid(mode)) action() }
+        PressFeedback.attachSingle(this)
     }
 }

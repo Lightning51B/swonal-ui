@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui.views
 
+import com.swonal.kiosk.ui.ConsoleMotion
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -92,7 +93,13 @@ internal class ExerciseBrowser(
         render(firstRow)
     }
 
+    private var showingResults = false
+
     fun render(firstRow: Int? = null) {
+        if (showingResults != inGroup) {
+            showingResults = inGroup
+            (if (showingResults) ConsoleMotion.FORWARD else ConsoleMotion.BACK).enter(body)
+        }
         stopDemo()
         body.removeAllViews()
         val available = exercises.filter { accessory == null || accessory == it.accessory }

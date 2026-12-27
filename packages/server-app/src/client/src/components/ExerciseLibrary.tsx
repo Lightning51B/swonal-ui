@@ -1,3 +1,4 @@
+import { useConsoleMotion } from './consoleMotion';
 import { useRef, useState } from 'react';
 import { ChevronRight, Dumbbell, Search, Shuffle } from 'lucide-react';
 import type { Exercise, WorkoutSession } from '../types';
@@ -36,7 +37,7 @@ export function MovementPreview({items,index,pick,inspect,hidden,action,label,di
     {!hidden && current?.mediaUrl && (/\.(mp4|webm)(\?|$)/i.test(current.mediaUrl) ?
       <video key={current.id} muted autoPlay loop playsInline controls src={current.mediaUrl}/> :
       <img src={current.mediaUrl} alt={current.name}/>)}
-    <div className="movement-name"><h2>{current?.name ?? 'Movement unavailable'}</h2>
+    <div key={current?.id} className="movement-name exercise-heading"><h2>{current?.name ?? 'Movement unavailable'}</h2>
       {accessory && <><Equipment kind={accessory}/>{accessoryLabel(accessory)}</>}</div>
     {cue && <p>{cue}</p>}
     {move?.setup && <p>{move.setup}</p>}
@@ -69,6 +70,7 @@ export function ExerciseLibrary({exercises,sessions,owner,activeId,hidden,titleI
     (!q || e.name.toLowerCase().includes(q) || e.muscleGroup.toLowerCase().includes(q)))
     .sort((a,b)=>a.name.localeCompare(b.name));
   const detail = group !== undefined || !!q;
+  useConsoleMotion(list, detail ? 1 : 0);
   const current = results.find(e=>e.id===picked) ?? results[0];
   const recent = new Set(sessions.flatMap(s=>(s.setLogs??[]).filter(l=>owner && (l.userId || s.userId)===owner))
     .sort((a,b)=>(b.timestamp ?? '').localeCompare(a.timestamp ?? '')).map(l=>l.exerciseId));

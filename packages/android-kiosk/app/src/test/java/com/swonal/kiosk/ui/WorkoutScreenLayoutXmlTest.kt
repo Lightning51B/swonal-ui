@@ -16,6 +16,18 @@ import javax.xml.parsers.DocumentBuilderFactory
  * name are real.
  */
 class WorkoutScreenLayoutXmlTest {
+    @Test
+    fun `only browsing travels sideways and workout controls move locally`() {
+        assertEquals(32f, ConsoleMotion.FORWARD.x)
+        assertEquals(-32f, ConsoleMotion.BACK.x)
+        assertEquals(240L, ConsoleMotion.FORWARD.millis)
+        assertEquals(220L, ConsoleMotion.BACK.millis)
+        assertTrue(ConsoleMotion.values().filter { it.x != 0f }.size == 2)
+        assertEquals(200L, ConsoleMotion.TRAINING.millis)
+        assertEquals(.98f, ConsoleMotion.PRECISION.scale)
+        assertEquals(-32f, ConsoleMotion.QUICK.y)
+    }
+
 
     private val root: Element = DocumentBuilderFactory.newInstance()
         .newDocumentBuilder()

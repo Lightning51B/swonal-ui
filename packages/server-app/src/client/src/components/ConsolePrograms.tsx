@@ -1,3 +1,4 @@
+import { useConsoleMotion } from './consoleMotion';
 import { ConsoleBack } from './ConsoleBack';
 import React, { useState } from 'react';
 import type { WorkoutTemplate } from '../types';
@@ -28,12 +29,14 @@ export function ConsolePrograms({plans,browse,library,templates,initial,advanced
   const [enrolled,setEnrolled] = useState(false);
   const current = plans.find(p=>p.id===open);
   const reference = library.find(p=>'library/'+p.id===open);
+  const page = React.useRef<HTMLElement>(null);
+  useConsoleMotion(page, current || reference ? 1 : 0);
   const matches = (text:string) => text.toLowerCase().includes(query.trim().toLowerCase()) &&
     (goal==='All' || text.toLowerCase().includes(goal.toLowerCase()));
   const fits = (weeks:number,days:number) => (!length || weeks<=length) && (!frequency || frequency===days);
   const mine = plans.filter(p=>(!enrolled || p.run?.status==='active') && fits(p.weeks.length,Math.max(...p.weeks.map(w=>w.length))) && matches([p.name,p.description,p.level].join(' ')));
   const back = <ConsoleBack data-program-back onClick={()=>{setOpen(undefined);setWeek(undefined);}}>Programs</ConsoleBack>;
-  if (reference) return <section className="console-page">{back}<h1>{reference.name}</h1>
+  if (reference) return <section ref={page} className="console-page">{back}<h1>{reference.name}</h1>
     <p>{reference.weeks} weeks · {reference.workoutsPerWeek} workouts per week</p>
     <p>{reference.description}</p>{renderReference(reference)}</section>;
   if (current) {
@@ -48,7 +51,7 @@ export function ConsolePrograms({plans,browse,library,templates,initial,advanced
     const selected = Math.max(0,Math.min(week??focus,current.weeks.length-1));
     const offset = current.weeks.slice(0,selected).flat().length;
     const next = templates.get(days[current.completed]);
-    return <section className="console-page">{back}<h1>{current.name}</h1>
+    return <section ref={page} className="console-page">{back}<h1>{current.name}</h1>
       <p>{current.weeks.length} weeks · {current.level}</p>
       <section className="console-card">
         <small>{current.run?.status?.toUpperCase()} PROGRAM</small>
@@ -75,7 +78,7 @@ export function ConsolePrograms({plans,browse,library,templates,initial,advanced
       <button className="console-row" onClick={advanced}>Manage schedule and enrollment ›</button>
     </section>;
   }
-  return <section className="console-page">
+  return <section ref={page} className="console-page">
     <h1>My programs</h1><button className="console-action" onClick={browse}>Program library</button>
     <input className="console-row" placeholder="Search programs" value={query} onChange={e=>{search(e.target.value);}}/>
     <div className="flex gap-3">{['All','Strength','Muscle','Athletic'].map(value=>

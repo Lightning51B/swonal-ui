@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui.dialogs
 
+import com.swonal.kiosk.ui.ConsoleMotion
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import com.swonal.kiosk.ui.views.ExerciseBrowser
@@ -324,6 +325,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        if (isFullScreen && repo.workoutScreenMayChange()) ConsoleMotion.FORWARD.enter(view)
         dialog?.setOnKeyListener { _,key,event ->
             if (key != android.view.KeyEvent.KEYCODE_BACK || !isFullScreen) false
             else if (libraryFrame.childCount == 1) {
@@ -1055,6 +1057,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     }
                 }
                 results.addView(page,-1,-2)
+                ConsoleMotion.FORWARD.enter(page)
                 if (cards.isEmpty()) results.programRow(makePillButton("Retry catalog") {
                     if (ready()) showWorkouts(host,fromHome)
                 })
@@ -1098,6 +1101,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val userId = shelfUser
         fun ready() = isAdded && host.isAttachedToWindow && repo.canEditProgramForActiveLifter(userId)
         if (!ready()) return
+        val returning = workoutBack != null
         clearWorkoutNavigation()
         host.removeAllViews()
         host.programRow(makePillButton("My Programs") {
@@ -1120,12 +1124,12 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             }
             if (ready() && loading.parent == host) {
                 searchIndex = null
-                showLibrary(host, plans)
+                showLibrary(host, plans, returning)
             }
         }
     }
 
-    private fun showLibrary(host: LinearLayout, plans: List<LibraryProgram>) {
+    private fun showLibrary(host: LinearLayout, plans: List<LibraryProgram>, returning: Boolean) {
         (contentContainer.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
         host.removeAllViews()
         if (plans.isEmpty()) {
@@ -1151,6 +1155,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
         libraryFrame.getChildAt(0).visibility = View.GONE
         libraryFrame.addView(catalog, -1, -1)
+        if (isFullScreen) (if (returning) ConsoleMotion.BACK else ConsoleMotion.FORWARD).enter(catalog)
         dialog?.window?.setLayout(-1, -1)
         catalog.requestFocus()
         fun ready() = isAdded && catalog.isAttachedToWindow && repo.uiStateFlow.value.activeUser?.id == user &&
@@ -1171,7 +1176,12 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         fun button(title: String, active: Boolean = false, click: () -> Unit) =
             makePillButton(title,active,onClick=click).apply { textSize = 20f }
         val header = LinearLayout(requireContext())
-        header.slot(makeBackButton("My programs") { if (ready()) renderContent() },196f)
+        header.slot(makeBackButton("My programs") {
+            if (ready()) {
+                renderContent()
+                ConsoleMotion.BACK.enter(libraryFrame)
+            }
+        },196f)
         header.slot(TextView(requireContext()).apply {
             text = "Program library"
             gravity = Gravity.CENTER
@@ -1578,6 +1588,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         host.removeAllViews()
         if (isFullScreen) {
             libraryHeading?.visibility = View.GONE
+            ConsoleMotion.FORWARD.enter(host)
             libraryBack?.text = "Program library"
             workoutBack = { loadLibrary(host) }
         } else host.programRow(makeBackButton("Program library") { loadLibrary(host) })
@@ -2656,6 +2667,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         catalogJob?.cancel()
         libraryFrame.removeViewAt(last)
         libraryFrame.getChildAt(last - 1).visibility = View.VISIBLE
+        ConsoleMotion.BACK.enter(libraryFrame.getChildAt(last - 1))
         if (last == 1) browser?.render()
         if (last <= previewOrigin) {
             restorePreview = null
@@ -2666,6 +2678,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private fun pushPage(page: View) {
         libraryFrame.getChildAt(libraryFrame.childCount - 1).visibility = View.GONE
         libraryFrame.addView(page, -1, -1)
+        ConsoleMotion.FORWARD.enter(page)
     }
 
     private fun pageTitle(text: String, size: Int = 30) = TextView(requireContext()).apply {

@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui.views
 
+import com.swonal.kiosk.ui.PressFeedback
 import android.content.Context
 import android.content.res.ColorStateList
 import android.util.TypedValue
@@ -19,6 +20,7 @@ internal fun consoleBack(
     styleConsoleBack(palette, scale)
     isFocusable = true
     setOnClickListener { action() }
+    PressFeedback.attachSingle(this)
 }
 
 internal fun TextView.styleConsoleBack(p: SwonalPalette, scale: Float = resources.displayMetrics.density) {

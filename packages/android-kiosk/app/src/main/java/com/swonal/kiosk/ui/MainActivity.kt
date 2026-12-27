@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui
 
+import com.swonal.kiosk.ui.ConsoleMotion
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
@@ -325,6 +326,9 @@ class MainActivity : AppCompatActivity() {
     private fun retryPendingStage() {
         if (retryStage && !isFinishing && !isDestroyed) updateStage(app.repository.uiStateFlow.value)
     }
+
+    internal val homeScore = kotlinx.coroutines.flow.MutableStateFlow<StrengthBadge.Shown?>(null)
+    internal val homeStreak = kotlinx.coroutines.flow.MutableStateFlow<StreakFlame.Shown?>(null)
 
     private var enteredOwner: String? = null
 
@@ -2677,6 +2681,9 @@ class MainActivity : AppCompatActivity() {
         val sidesTag = SidesLabel.tag(sides)
         binding.tvSidesTag.text = sidesTag ?: ""
         binding.tvSidesTag.visibility = if (sidesTag != null && step != null) View.VISIBLE else View.GONE
+        if (ex != null && binding.tvExerciseTitle.text.toString() != ex.name && app.repository.workoutScreenMayChange()) {
+            ConsoleMotion.TRAINING.enter(binding.tvExerciseTitle)
+        }
         binding.tvExerciseTitle.text = ex?.name ?: if (exerciseMissing) MISSING_EXERCISE_TITLE else "Select Movement"
         binding.setupCard.tvExerciseSubtitle.text = if (exerciseMissing) {
             MISSING_EXERCISE_HINT
@@ -3330,9 +3337,6 @@ class MainActivity : AppCompatActivity() {
             }
         } }
     }
-
-    internal val homeScore = kotlinx.coroutines.flow.MutableStateFlow<StrengthBadge.Shown?>(null)
-    internal val homeStreak = kotlinx.coroutines.flow.MutableStateFlow<StreakFlame.Shown?>(null)
 
     internal fun profilePill(user: User, isActive: Boolean, isTrigger: Boolean = false, onClick: (View) -> Unit): View {
         val p = currentPalette

@@ -1,3 +1,4 @@
+import { consoleScene } from '../src/client/src/components/consoleMotion';
 import { workoutCard, matchesDuration } from '../src/client/src/components/ConsoleWorkouts';
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
@@ -214,4 +215,13 @@ it('shows the upcoming demo and keeps the prescription visible without media', (
   for (const value of ['Form demo unavailable','Bicep Curl','Set 2 of 4','12 reps','ROPE','Pin elbows']) {
     expect(fallback).toContain(value);
   }
+});
+
+it('keeps workout motion stationary and reverses browsing navigation', () => {
+  expect(consoleScene('profiles', undefined, false)).toBe('wake');
+  expect(consoleScene('home', 'profiles', false)).toBe('profile');
+  expect(consoleScene('library', 'home', false)).toBe('forward');
+  expect(consoleScene('home', 'library', true)).toBe('back');
+  expect(consoleScene('movement', 'rest', false)).toBe('training');
+  expect(consoleScene('rest', 'movement', true)).toBe('training');
 });

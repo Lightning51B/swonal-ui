@@ -1,6 +1,8 @@
+import { useConsoleMotion } from './consoleMotion';
 import { ExerciseLibrary } from './ExerciseLibrary';
 import { ConsoleBack } from './ConsoleBack';
 import './workout.css';
+import './consoleMotion.css';
 import { UpcomingMovement, MovementPage, WorkoutPreview, SessionPage, RecoveryPage, needsSetup, restDestination, type Selection } from './ConsoleTraining';
 import { MAX_LOGGED_REPS } from '../utils/setReps';
 import { balanceAngle } from '../utils/balanceAngle';
@@ -305,6 +307,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const [libraryTab, setLibraryTab] = useState<'routines' | 'exercises' | 'programs'>('routines');
   const beginSelection = useWorkoutSelection(activeUser?.id, libraryTab);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const sessionPage = page === 'rest' || page === 'movement' || page === 'session' || page === 'exit';
+  const depth = !libraryOpen || safetyEvent || telemetry.weight_enabled ? -1 :
+    selection ? 3 : setupExercise ? 2 : page === 'library' || page === 'switch' ? 1 : 0;
+  useConsoleMotion(libraryDialogRef, depth, selection ? 'library' : page,
+    selection || sessionPage ? ':scope > .console-page' : ':scope > div:not([hidden])');
   const libraryEngaged = useRef(telemetry.weight_enabled);
   useLayoutEffect(() => {
     libraryEngaged.current = telemetry.weight_enabled;
@@ -1872,7 +1879,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 {routineSteps.map((step, i) => <span key={step.stepIndex} className="h-2 rounded-full flex-1"
                   style={{background: i <= currentStepIdx ? 'var(--accent-primary)' : 'var(--border-subtle)'}} />)}
               </div>}
-              <h1 className="pr-2 truncate font-bold leading-tight" style={{
+              <h1 key={activeExercise?.id} className="exercise-heading pr-2 truncate font-bold leading-tight" style={{
                 maxWidth: currentStep ? '100%' : '66%',
                 fontSize: Math.min(60, Math.max(32, (currentStep ? 1600 : 1060) / (activeExercise?.name.length || 1))),
               }}>
