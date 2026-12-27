@@ -150,7 +150,6 @@ class SessionPageDialog : BaseSwonalDialog() {
                             screen.showTarget(ui)
                             screen.updateArms?.invoke(repo.telemetryFlow.value)
                             loadDemo(screen,ui)
-                            if (repo.workoutScreenMayChange()) screen.enter()
                         }
                         if (changed) screen.result(ui,ui.lastSet(),selected != null)
                         if (previous?.restSecondsRemaining != ui.restSecondsRemaining || previous.restPaused != ui.restPaused) {

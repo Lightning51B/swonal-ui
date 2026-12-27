@@ -17,12 +17,16 @@ import javax.xml.parsers.DocumentBuilderFactory
  */
 class WorkoutScreenLayoutXmlTest {
     @Test
-    fun `only browsing travels sideways and workout controls move locally`() {
-        assertEquals(32f, ConsoleMotion.FORWARD.x)
-        assertEquals(-32f, ConsoleMotion.BACK.x)
-        assertEquals(240L, ConsoleMotion.FORWARD.millis)
-        assertEquals(220L, ConsoleMotion.BACK.millis)
-        assertTrue(ConsoleMotion.values().filter { it.x != 0f }.size == 2)
+    fun `fast pages show the ring and slow pages have no extra delay`() {
+        assertEquals(500L, loadingDelayMs(0L))
+        assertEquals(440L, loadingDelayMs(60L))
+        assertEquals(0L, loadingDelayMs(500L))
+        assertEquals(0L, loadingDelayMs(850L))
+    }
+
+    @Test
+    fun `only local controls animate without horizontal page motion`() {
+        assertTrue(ConsoleMotion.values().all { it.x == 0f })
         assertEquals(200L, ConsoleMotion.TRAINING.millis)
         assertEquals(.98f, ConsoleMotion.PRECISION.scale)
         assertEquals(-32f, ConsoleMotion.QUICK.y)

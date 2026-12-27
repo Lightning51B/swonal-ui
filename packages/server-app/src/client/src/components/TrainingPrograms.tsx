@@ -1,5 +1,4 @@
 import { ConsoleLoading } from './ConsoleLoading';
-import { useConsoleMotion } from './consoleMotion';
 import { ConsoleBack } from './ConsoleBack';
 import { ConsoleCatalog } from './ConsoleCatalog';
 import { ConsolePrograms } from './ConsolePrograms';
@@ -473,7 +472,6 @@ export function TrainingPrograms({
   workoutHome,
   consolePage = false,
   closeCatalog,
-  consoleRoot,
   initialCalendar,
   initialProgram,
   beginSelection,
@@ -499,7 +497,6 @@ export function TrainingPrograms({
   workoutHome?: ()=>void;
   consolePage?: boolean;
   closeCatalog?: ()=>void;
-  consoleRoot?: React.RefObject<HTMLDialogElement>;
   initialCalendar?: boolean;
   initialProgram?: string;
   companion?: 'available' | 'locked';
@@ -550,8 +547,6 @@ export function TrainingPrograms({
   const [loading, setLoading] = useState(true);
   const [saving, setPending] = useState(false);
   const pending = loading || saving;
-  const motion = useConsoleMotion(consoleRoot, editing || advanced ? 3 : workouts ? 2 : browsing ? 1 : 0,
-    undefined, '.console-library');
   const preparing = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => preparing.current?.abort(), []);
   const [reload, refresh] = useState(0);
@@ -760,7 +755,7 @@ export function TrainingPrograms({
   }
 
   if (consolePage && !editing && !advanced) {
-    if (browsing) return <>{motion}{(catalogPending || loading || ranking) && <span hidden data-page-pending/>}<ConsoleCatalog library={library} programs={visibleLibrary} filtersValue={saved.filters}
+    if (browsing) return <>{(catalogPending || loading || ranking) && <span hidden data-page-pending/>}<ConsoleCatalog library={library} programs={visibleLibrary} filtersValue={saved.filters}
       update={update} stars={saved.stars} shelf={shelf} order={order} setOrder={setOrder} notice={offline || error}
       detail={renderReference} exit={to=>{
         if (to==='close') return closeCatalog?.();
@@ -769,16 +764,16 @@ export function TrainingPrograms({
         setWorkouts(to==='workouts');
         if(to==='create'){setEditing(true);setWeeks([[]]);setReference(undefined);setPreferred([]);setError('');}
       }}/></>;
-    if (workouts) return <>{motion}<CatalogWorkouts preview saved={routines} beginSelection={beginSelection} key={reload} userId={userId}
+    if (workouts) return <><CatalogWorkouts preview saved={routines} beginSelection={beginSelection} key={reload} userId={userId}
         navigation={initialWorkouts && workoutHome ? {origin:'Home',back:workoutHome} :
           {origin:'Program library',back:()=>{setWorkouts(false);setBrowsing(true);}}}
         disabled={busy || pending} queue={false} onStart={onStart}/></>;
-    return <>{motion}{loading && <span hidden data-page-pending/>}<ConsolePrograms browse={()=>{clearFilters();setBrowsing(true);}} initial={initialProgram} plans={plans} library={library} templates={byId}
+    return <>{loading && <span hidden data-page-pending/>}<ConsolePrograms browse={()=>{clearFilters();setBrowsing(true);}} initial={initialProgram} plans={plans} library={library} templates={byId}
           busy={busy || pending} notice={error} advanced={()=>setAdvanced(true)}
           renderReference={renderReference} preview={(p,t)=>void startCurrent(p,t)}/></>;
   }
   return (
-    <>{consolePage && motion}<section className="surface-card rounded-3xl p-5 space-y-4">
+    <><section className="surface-card rounded-3xl p-5 space-y-4">
       {consolePage && !editing && <ConsoleBack onClick={()=>setAdvanced(false)}>Explore programs</ConsoleBack>}
       <div className="flex flex-wrap gap-2 items-center justify-between">
         <h2 className="font-black text-lg">

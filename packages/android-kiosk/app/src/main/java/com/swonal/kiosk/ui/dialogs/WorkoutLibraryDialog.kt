@@ -1,7 +1,6 @@
 package com.swonal.kiosk.ui.dialogs
 
-import com.swonal.kiosk.ui.PageCrossfade
-import com.swonal.kiosk.ui.ConsoleMotion
+import com.swonal.kiosk.ui.PageLoading
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import com.swonal.kiosk.ui.views.LoadingIndicator
@@ -99,7 +98,7 @@ import kotlinx.coroutines.withContext
  */
 class WorkoutLibraryDialog : BaseSwonalDialog() {
 
-    internal val fromLift get() = arguments?.getBoolean("fromLift") == true
+    private val fromLift get() = arguments?.getBoolean("fromLift") == true
     private val homeOwner get() = arguments?.getString("homeOwner")
     override val isFullScreen get() = homeOwner != null
     private var initialEntry: String? = null
@@ -189,23 +188,15 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private var workoutBack: (() -> Unit)? = null
     private var libraryHeading: TextView? = null
     private var libraryBack: TextView? = null
-    private lateinit var transition: PageCrossfade
+    private lateinit var transition: PageLoading
     override val preparingPage get() = isFullScreen && ::transition.isInitialized && transition.waiting
 
-    private fun beginPage(motion: ConsoleMotion) {
-        if (isFullScreen && ::transition.isInitialized && repo.workoutScreenMayChange()) transition.begin(motion)
-    }
-
-    private fun changePage(motion: ConsoleMotion) {
-        beginPage(motion)
-        pageReady()
+    private fun beginPage(status: String) {
+        if (isFullScreen && repo.workoutScreenMayChange()) transition.begin(status)
     }
 
     private fun pageReady() {
-        if (!isFullScreen || !::transition.isInitialized || !transition.waiting || libraryFrame.childCount == 0) return
-        transition.ready(libraryFrame.getChildAt(libraryFrame.childCount - 1)) {
-            isAdded && canBrowse(repo.uiStateFlow.value) && repo.workoutScreenMayChange()
-        }
+        if (preparingPage) transition.ready { isAdded && canBrowse(repo.uiStateFlow.value) }
     }
 
     private lateinit var libraryFrame: FrameLayout
@@ -288,7 +279,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         tabRow.addView(tabPrograms, LinearLayout.LayoutParams(0, dp(48), 0.75f).apply { marginStart = dp(8) })
         if (isFullScreen) {
             libraryBack = makeBackButton(if (fromLift) "Free Lift" else "Home") {
-                workoutBack?.invoke() ?: backToConsole()
+                workoutBack?.invoke() ?: dismiss()
             }
             root.addView(libraryBack, -2, dp(64))
             if (arguments?.getString("planId") == null) {
@@ -315,18 +306,18 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         } else root.addView(wrapScrollable(contentContainer, 720))
 
         libraryFrame = FrameLayout(requireContext()).apply { addView(root, -1, if (isFullScreen) -1 else -2) }
-        transition = PageCrossfade(libraryFrame)
-        val surface = when {
-            !isFullScreen -> libraryFrame
-            fromLift -> transition.loadingSurface(palette, "Loading exercises…")
-            else -> libraryFrame.apply {
-                setBackgroundColor(palette.bgCanvas)
-                transition.overPreviousWindow(ConsoleMotion.FORWARD)
-            }
+        if (isFullScreen) {
+            transition = PageLoading(libraryFrame, palette)
+            transition.begin(when (initialEntry) {
+                HomeLibrary.EXERCISES.name -> "Loading exercises…"
+                HomeLibrary.PROGRAMS.name -> "Loading programs…"
+                HomeLibrary.WORKOUTS.name -> "Loading workouts…"
+                else -> "Loading routines…"
+            })
         }
         renderContent()
         if (selectedTab != 2) pageReady()
-        return surface
+        return if (isFullScreen) transition.surface else libraryFrame
     }
 
     private fun renderContent() {
@@ -366,7 +357,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (event.action == android.view.KeyEvent.ACTION_UP) workoutBack?.invoke()
                     true
                 } else if (browser?.inGroup != true) {
-                    if (event.action == android.view.KeyEvent.ACTION_UP) backToConsole()
+                    if (event.action == android.view.KeyEvent.ACTION_UP) dismiss()
                     true
                 } else {
                     if (event.action == android.view.KeyEvent.ACTION_UP) browser?.allGroups()
@@ -374,7 +365,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 }
             } else {
                 if (event.action == android.view.KeyEvent.ACTION_UP) {
-                    if (libraryFrame.childCount == 2 && previewOrigin == 0 && selectedTab == 2 && workoutBack == null) backToConsole()
+                    if (libraryFrame.childCount == 2 && previewOrigin == 0 && selectedTab == 2 && workoutBack == null) dismiss()
                     else closePage()
                 }
                 true
@@ -418,7 +409,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     override fun onDestroyView() {
-        transition.clear()
+        if (::transition.isInitialized) transition.clear()
         restorePreview = null
         libraryBack = null
         libraryHeading = null
@@ -1028,7 +1019,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 setPadding(dp(28),0,0,0)
             }
             libraryHeading?.visibility = View.GONE
-            workoutBack = { if (fromHome) backToConsole() else loadLibrary(host) }
+            workoutBack = { if (fromHome) dismiss() else loadLibrary(host) }
         } else {
             host.programRow(search)
             host.addView(makeSectionLabel("Only your next scheduled workout counts toward progress"))
@@ -1096,7 +1087,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 if (!ready()) return@launch
                 val saved = repo.uiStateFlow.value.templates.filter { it.userId == userId && it.archivedAt == null }
                 val origin = if (fromHome) "Home" else "Program library"
-                val page = WorkoutBrowser(requireContext(),palette,search,::changePage,cards,saved,
+                val page = WorkoutBrowser(requireContext(),palette,search,cards,saved,
                     navigate = { detail -> libraryBack?.text = if (detail) "Workouts" else origin },
                     choose = ::select,
                     preview = { if (ready() && !starting) { dismissKeyboard(search); preview(it) } })
@@ -1104,7 +1095,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     dismissKeyboard(search)
                     when {
                         page.inResults -> page.reset()
-                        fromHome -> backToConsole()
+                        fromHome -> dismiss()
                         else -> loadLibrary(host)
                     }
                 }
@@ -1153,7 +1144,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val userId = shelfUser
         fun ready() = isAdded && host.isAttachedToWindow && repo.canEditProgramForActiveLifter(userId)
         if (!ready()) return
-        beginPage(if (workoutBack != null) ConsoleMotion.BACK else ConsoleMotion.FORWARD)
+        beginPage("Loading programs…")
         clearWorkoutNavigation()
         host.removeAllViews()
         host.programRow(makePillButton("My Programs") {
@@ -1230,7 +1221,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val header = LinearLayout(requireContext())
         header.slot(makeBackButton("My programs") {
             if (ready()) {
-                beginPage(ConsoleMotion.BACK)
+                beginPage("Loading programs…")
                 renderContent()
             }
         },196f)
@@ -1243,7 +1234,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         },352f)
         header.slot(button("Workouts") {
             if (ready()) {
-                beginPage(ConsoleMotion.FORWARD)
+                beginPage("Loading workouts…")
                 closeCatalog()
                 showWorkouts(host)
             }
@@ -1254,7 +1245,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             background = palette.accentPillDrawable(resources.displayMetrics.density,10f)
             setTextColor(palette.accentTextColor)
         },118f)
-        header.slot(button("×") { backToConsole() }.apply { textSize=34f; contentDescription="Close" },54f)
+        header.slot(button("×") { dismiss() }.apply { textSize=34f; contentDescription="Close" },54f)
         catalog.band(header,52,24)
         val search = searchInput("Search programs, exercises or goals", programQuery).apply {
             textSize = 23f
@@ -1311,7 +1302,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         rows.open = { plan ->
             if (ready() && plan in rows.items) {
                 remember()
-                beginPage(ConsoleMotion.FORWARD)
+                beginPage("Loading program…")
                 closeCatalog()
                 showLibraryDetail(host,plan)
             }
@@ -2517,7 +2508,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val ui = repo.uiStateFlow.value
         if (isFullScreen) {
             val search = searchInput("Search movements...")
-            val library = ExerciseBrowser(requireActivity() as MainActivity, viewLifecycleOwner, palette, ui, search, ::changePage) { ex ->
+            val library = ExerciseBrowser(requireActivity() as MainActivity, viewLifecycleOwner, palette, ui, search) { ex ->
                 val state = repo.uiStateFlow.value
                 if (isResumed && !parentFragmentManager.isStateSaved && canBrowse(state) &&
                     repo.workoutScreenMayChange() && ex in state.exercises) {
@@ -2735,7 +2726,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val last = libraryFrame.childCount - 1
         if (last <= 0) return
         catalogJob?.cancel()
-        beginPage(ConsoleMotion.BACK)
         libraryFrame.removeViewAt(last)
         libraryFrame.getChildAt(last - 1).visibility = View.VISIBLE
         pageReady()
@@ -2747,7 +2737,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     private fun pushPage(page: View) {
-        beginPage(ConsoleMotion.FORWARD)
         libraryFrame.getChildAt(libraryFrame.childCount - 1).visibility = View.GONE
         libraryFrame.addView(page, -1, -1)
         pageReady()

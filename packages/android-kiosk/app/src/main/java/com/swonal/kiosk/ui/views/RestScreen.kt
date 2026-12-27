@@ -1,6 +1,5 @@
 package com.swonal.kiosk.ui.views
 
-import com.swonal.kiosk.ui.ConsoleMotion
 import com.swonal.kiosk.ui.PressFeedback
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
@@ -92,7 +91,6 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         }
 
     init {
-        // Only the content crossfades over lifting. Back and WEIGHT OFF stay live.
         addView(surface,LayoutParams(-1,-1))
         surface.setBackgroundColor(p.bgCanvas)
         surface.addView(sheet,LayoutParams(941,1672,Gravity.CENTER))
@@ -138,7 +136,6 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         }
     }
 
-    internal fun enter() = ConsoleMotion.TRAINING.enter(surface)
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w,h,oldw,oldh)

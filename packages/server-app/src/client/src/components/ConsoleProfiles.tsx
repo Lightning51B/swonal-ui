@@ -1,4 +1,3 @@
-import { useConsoleMotion } from './consoleMotion';
 import { ConsoleBack } from './ConsoleBack';
 import React, { useEffect, useRef, useState } from 'react';
 import { getContrastTextColor } from '../utils/units';
@@ -31,8 +30,6 @@ export function ProfilePage({ users, choose, swonal, account, back, allowed }: {
   users: UserProfile[]; choose: (id: string) => void; swonal?: State; account?: boolean; back?: () => void; allowed?: () => boolean;
 }) {
   const [page,go] = useState<Page>(account ? 'switch' : 'wake');
-  const screen = useRef<HTMLElement>(null);
-  const motion = useConsoleMotion(screen, page==='wake' || page==='switch' ? 0 : page==='manage' ? 1 : 2);
   const [userId,setId] = useState('');
   const [name,setName] = useState('');
   const [accent,setAccent] = useState(colors[0]);
@@ -71,7 +68,7 @@ export function ProfilePage({ users, choose, swonal, account, back, allowed }: {
   const title = {wake:'Who’s training?', switch:'Switch profile', manage:'Manage profiles', edit:'Edit profile',create:'Create profile'}[page];
   const draftUser = {id:userId,name,accentColor:accent};
   const add = <button className="console-add" onClick={() => edit()}><span>＋</span>Add profile</button>;
-  return <section ref={screen} className="console-page">{motion}
+  return <section className="console-page">
     {wake ? <Clock/> : <header><ConsoleBack onClick={previous} disabled={busy}>
       {page === 'switch' ? 'Home' : page !== 'manage' && origin === 'manage' ? 'Manage profiles' : 'Profiles'}
     </ConsoleBack>{title}<span/></header>}

@@ -46,6 +46,7 @@ internal class LoadingIndicator(
         addView(ring, size, size)
         addView(TextView(context).apply {
             text = status
+            gravity = Gravity.CENTER
             typeface = SwonalFonts.sansBold(context)
             textSize = if (inline) 16f else 21f
             setTextColor(palette.textMuted)

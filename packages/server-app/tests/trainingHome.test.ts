@@ -1,4 +1,5 @@
-import { consoleScene } from '../src/client/src/components/consoleMotion';
+import { ConsoleLoading } from '../src/client/src/components/ConsoleLoading';
+import { loadingComplete } from '../src/client/src/components/consoleMotion';
 import { workoutCard, matchesDuration } from '../src/client/src/components/ConsoleWorkouts';
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
@@ -217,16 +218,12 @@ it('shows the upcoming demo and keeps the prescription visible without media', (
   }
 });
 
-it('keeps workout motion stationary and reverses browsing navigation', () => {
-  expect(consoleScene('home', 'library', false, true)).toBe('loading');
-  expect(consoleScene('library', 'library', false, true)).toBe('loading');
-  expect(consoleScene('session', 'library', false, true)).toBe('training');
-  expect(consoleScene('profiles', undefined, false)).toBe('wake');
-  expect(consoleScene('home', 'profiles', false)).toBe('profile');
-  expect(consoleScene('library', 'home', false)).toBe('forward');
-  expect(consoleScene('home', 'library', true)).toBe('back');
-  expect(consoleScene(undefined, undefined, true)).toBe('back');
-  expect(consoleScene(undefined, undefined, false)).toBe('forward');
-  expect(consoleScene('movement', 'rest', false)).toBe('training');
-  expect(consoleScene('rest', 'movement', true)).toBe('training');
+it('requires both the visible ring interval and complete page data', () => {
+  expect(loadingComplete(false, false)).toBe(false);
+  expect(loadingComplete(true, true)).toBe(false);
+  expect(loadingComplete(true, false)).toBe(true);
+  const ring = renderToStaticMarkup(createElement(ConsoleLoading, { status: 'Loading Home…' }));
+  expect(ring).toContain('Loading Home…');
+  expect(ring).toContain('width="144"');
+  expect(ring).toContain('var(--accent-primary)');
 });

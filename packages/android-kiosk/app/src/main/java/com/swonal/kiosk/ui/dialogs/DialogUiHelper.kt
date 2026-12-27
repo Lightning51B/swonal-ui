@@ -1,6 +1,5 @@
 package com.swonal.kiosk.ui.dialogs
 
-import com.swonal.kiosk.ui.ConsoleMotion
 import com.swonal.kiosk.ui.views.consoleBack
 import android.app.Dialog
 import android.content.Context
@@ -75,30 +74,10 @@ abstract class BaseSwonalDialog : DialogFragment() {
 
     protected open val maxDialogWidthDp: Int = 460
     protected open val cancelableOnOutside: Boolean = true
-    private var leavingPage = false
-
-    /** Only explicit navigation uses this path. Safety and lifecycle dismissals always bypass it. */
-    protected fun backToConsole() {
-        if (leavingPage) return
-        val surface = view
-        if (surface == null || !isFullScreen || preparingPage || (this is WorkoutLibraryDialog && fromLift) || !ConsoleMotion.enabled(surface) ||
-            !repo.workoutScreenMayChange() || (this !is WorkoutLibraryDialog && this !is AppSettingsDialog)) {
-            dismiss()
-            return
-        }
-        leavingPage = true
-        surface.animate().cancel()
-        surface.animate().alpha(0f).translationX(-ConsoleMotion.BACK.x)
-            .setDuration(ConsoleMotion.BACK.millis).setInterpolator(ConsoleMotion.standard)
-            .withEndAction { if (isAdded && view === surface) dismissAllowingStateLoss() }
-            .start()
-    }
-
     protected open val preparingPage: Boolean get() = false
     protected open val isFullScreen: Boolean = false
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        leavingPage = false
         val themeRes = if (isFullScreen) {
             android.R.style.Theme_Black_NoTitleBar_Fullscreen
         } else {
@@ -110,7 +89,7 @@ abstract class BaseSwonalDialog : DialogFragment() {
 
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                 IdleActivityTracker.noteActivity()
-                if (preparingPage || leavingPage) return true
+                if (preparingPage) return true
                 if (dismissKeyboardOnOutsideTap && ev.actionMasked == MotionEvent.ACTION_UP) {
                     val editor = currentFocus as? EditText
                     if (editor != null) {
@@ -171,14 +150,11 @@ abstract class BaseSwonalDialog : DialogFragment() {
         val window = dialog?.window ?: return
         if (isFullScreen) {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            val overPrevious = (this is WorkoutLibraryDialog && !fromLift) || this is AppSettingsDialog ||
-                (this is SessionPageDialog && rest)
-            window.setBackgroundDrawable(ColorDrawable(if (overPrevious) Color.TRANSPARENT else palette.bgCanvas))
+            window.setBackgroundDrawable(ColorDrawable(palette.bgCanvas))
             window.setDimAmount(0f)
             if (this is WorkoutLibraryDialog || this is TrainingHomeDialog || this is SessionPageDialog || this is AppSettingsDialog) {
                 window.setWindowAnimations(0)
             }
-            if (this is AppSettingsDialog && repo.workoutScreenMayChange()) view?.let { ConsoleMotion.FORWARD.enter(it) }
             applyImmersiveFlags(window)
         } else {
             val dm = resources.displayMetrics
@@ -239,7 +215,7 @@ abstract class BaseSwonalDialog : DialogFragment() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(24), dp(18), dp(24), dp(18))
 
-                addView(makeBackButton("Kiosk") { backToConsole() }, LinearLayout.LayoutParams(-2, dp(54)).apply {
+                addView(makeBackButton("Kiosk") { dismiss() }, LinearLayout.LayoutParams(-2, dp(54)).apply {
                     marginEnd = dp(18)
                 })
 

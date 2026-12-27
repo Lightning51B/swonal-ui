@@ -1,7 +1,6 @@
 package com.swonal.kiosk.ui.dialogs
 
-import com.swonal.kiosk.ui.PageCrossfade
-import com.swonal.kiosk.ui.ConsoleMotion
+import com.swonal.kiosk.ui.PageLoading
 import com.swonal.kiosk.ui.PressFeedback
 import android.os.Bundle
 import androidx.core.widget.doAfterTextChanged
@@ -57,7 +56,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     private val refresh = MutableStateFlow(0)
 
     private lateinit var profileSlot: android.widget.HorizontalScrollView
-    private lateinit var transition: PageCrossfade
+    private lateinit var transition: PageLoading
     private lateinit var content: LinearLayout
     private lateinit var header: LinearLayout
     private lateinit var body: LinearLayout
@@ -92,7 +91,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         frame.addView(AtmosphericBackdropView(context).apply { applyPalette(palette) })
         val page = column().apply { setPadding(dp(28), dp(22), dp(28), dp(90)) }
         frame.addView(page, -1, -1)
-        transition = PageCrossfade(frame)
+        transition = PageLoading(frame, palette)
         content = column()
         page.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         profileSlot = android.widget.HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
@@ -125,7 +124,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         overTraining = section == Section.HOME && savedInstanceState == null
         // Keep the stop control outside the loading surface.
         return FrameLayout(context).apply {
-            addView(if (overTraining) transition.loadingSurface(palette, "Loading Home…") else frame, -1, -1)
+            addView(transition.surface, -1, -1)
             addView(footer, FrameLayout.LayoutParams(-1, dp(58), Gravity.BOTTOM).apply {
                 setMargins(dp(28), 0, dp(28), dp(22))
             })
@@ -431,6 +430,11 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         val user = ui.activeUser ?: return
         if (!mode.canBrowse) section = Section.HOME
         val destination = section
+        if (destination == Section.HOME && shownSection != destination) {
+            transition.begin("Loading Home…")
+        } else if (destination != Section.HOME) {
+            transition.clear()
+        }
         val session = ui.sessionState.activeSessionId
         val active = mode == TrainingHome.RESUME && session != null
         val hero = column().apply {
@@ -443,23 +447,8 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             if (section != destination || state() != mode || live.activeUser?.id != user.id ||
                 live.sessionState.activeSessionId != session || live.authRequired) return
         }
-        val previous = shownSection
         shownSection = section
-        if (previous == null && overTraining) {
-            // Reveal the complete page on its first laid-out frame.
-            transition.ready(content) { state() == mode && repo.workoutScreenMayChange() }
-        } else if (previous != section && repo.workoutScreenMayChange()) {
-            val motion = when {
-                section == Section.WAKE && previous == null -> ConsoleMotion.WAKE
-                section == Section.HOME && (previous == null || previous == Section.WAKE || previous == Section.SWITCH) -> ConsoleMotion.PROFILE
-                previous == Section.EDIT || previous == Section.MANAGE && section != Section.EDIT || section == Section.WAKE -> ConsoleMotion.BACK
-                else -> ConsoleMotion.FORWARD
-            }
-            if (previous == null) motion.enter(content) else {
-                transition.begin(motion)
-                transition.ready(content) { state() == mode && repo.workoutScreenMayChange() }
-            }
-        }
+        transition.ready { isAdded && state() == mode && section == destination }
         body.removeAllViews()
         header.visibility = if (section == Section.WAKE) View.GONE else View.VISIBLE
         val top = header.getChildAt(0) as FrameLayout

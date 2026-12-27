@@ -1,4 +1,4 @@
-.console-window:has(> div:not([data-outgoing]) .console-catalog:not([hidden])) {padding:0;overflow:hidden}
+.console-window:has(> div .console-catalog:not([hidden])) {padding:0;overflow:hidden}
 .console-library:has(.console-catalog:not([hidden])) > :first-child {display:none}
 .console-window .console-library .console-catalog:not([hidden]) {
   position:absolute;inset:0;display:flex;flex-direction:column;overflow:auto;

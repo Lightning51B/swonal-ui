@@ -1,4 +1,3 @@
-import { useConsoleMotion } from './consoleMotion';
 import { ConsoleBack } from './ConsoleBack';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, Clock, Dumbbell, Heart, LayoutGrid, List, Search, SlidersHorizontal, X, ChartNoAxesColumnIncreasing, Activity } from 'lucide-react';
@@ -58,8 +57,6 @@ export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filt
   const [movements,index] = useState<Record<string,string>>({});
   const results = useRef<HTMLDivElement>(null);
   const current = library.find(p=>p.id===selected);
-  const page = useRef<HTMLElement>(null);
-  const motion = useConsoleMotion(page, current ? 1 : 0);
   useEffect(()=>{
     const controller = new AbortController();
     fetch('/api/program-library/movements',{signal:controller.signal})
@@ -100,12 +97,11 @@ export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filt
     top();
   }
   return <>
-    {motion}
-    {current && <section ref={page} className="console-page program-detail"><ConsoleBack data-program-back onClick={()=>select(undefined)}>Program library</ConsoleBack>
+    {current && <section className="console-page program-detail"><ConsoleBack data-program-back onClick={()=>select(undefined)}>Program library</ConsoleBack>
       <h1>{current.name}</h1>
       <div className="program-facts">{current.weeks} weeks · {current.workoutsPerWeek} days/week · {current.workouts} workouts · {current.level}</div>
       {detail(current)}</section>}
-    <section ref={current ? undefined : page} className="console-catalog" hidden={!!current}>
+    <section className="console-catalog" hidden={!!current}>
       <div className="catalog-head">
         <ConsoleBack data-program-back={!current||undefined} onClick={()=>exit('mine')}>My programs</ConsoleBack>
         <h1>Program library</h1>

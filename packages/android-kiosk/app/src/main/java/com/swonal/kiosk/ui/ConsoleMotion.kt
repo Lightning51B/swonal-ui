@@ -8,7 +8,6 @@ import android.view.animation.PathInterpolator
 
 /** Presentation only. A transition never owns a navigation or hardware callback. */
 internal enum class ConsoleMotion(val millis: Long, val x: Float = 0f, val y: Float = 0f, val scale: Float = 1f) {
-    WAKE(350), PROFILE(250), FORWARD(240, x = 32f), BACK(220, x = -32f),
     TRAINING(200), MODE(180, scale = .96f), PRECISION(180, scale = .98f), QUICK(220, y = -32f);
 
     fun enter(view: View) {

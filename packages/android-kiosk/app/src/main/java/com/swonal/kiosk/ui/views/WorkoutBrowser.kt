@@ -1,6 +1,5 @@
 package com.swonal.kiosk.ui.views
 
-import com.swonal.kiosk.ui.ConsoleMotion
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -40,7 +39,7 @@ internal class WorkoutCard(val workout: LibraryWorkout) {
 }
 
 internal class WorkoutBrowser(
-    context: Context, private val p: SwonalPalette, private val search: EditText, private val changePage: (ConsoleMotion) -> Unit,
+    context: Context, private val p: SwonalPalette, private val search: EditText,
     private val rows: List<WorkoutCard>, private val saved: List<WorkoutTemplate>,
     private val navigate: (Boolean) -> Unit, private val choose: (LibraryWorkout) -> Unit,
     private val preview: (WorkoutTemplate) -> Unit
@@ -119,13 +118,7 @@ internal class WorkoutBrowser(
         search.setText("")
     }
 
-    private var showingResults = false
-
     private fun render() {
-        if (showingResults != inResults) {
-            showingResults = inResults
-            changePage(if (showingResults) ConsoleMotion.FORWARD else ConsoleMotion.BACK)
-        }
         navigate(inResults)
         title.text = if (inResults) "Browse workouts" else "Choose a workout"
         count.visibility = if (inResults) GONE else VISIBLE

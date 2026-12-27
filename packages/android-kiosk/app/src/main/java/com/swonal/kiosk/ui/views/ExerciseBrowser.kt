@@ -1,6 +1,5 @@
 package com.swonal.kiosk.ui.views
 
-import com.swonal.kiosk.ui.ConsoleMotion
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -39,7 +38,7 @@ import kotlinx.coroutines.launch
 
 internal class ExerciseBrowser(
     host: MainActivity, owner: LifecycleOwner,
-    p: SwonalPalette, ui: KioskUiState, private val search: EditText, private val changePage: (ConsoleMotion) -> Unit,
+    p: SwonalPalette, ui: KioskUiState, private val search: EditText,
     private val use: (Exercise) -> Unit
 ) : MovementPreview(host,owner,p,ui.serverUrl) {
     private val exercises = ui.exercises.sortedBy { it.name.lowercase() }
@@ -93,13 +92,7 @@ internal class ExerciseBrowser(
         render(firstRow)
     }
 
-    private var showingResults = false
-
     fun render(firstRow: Int? = null) {
-        if (showingResults != inGroup) {
-            showingResults = inGroup
-            changePage(if (showingResults) ConsoleMotion.FORWARD else ConsoleMotion.BACK)
-        }
         stopDemo()
         body.removeAllViews()
         val available = exercises.filter { accessory == null || accessory == it.accessory }

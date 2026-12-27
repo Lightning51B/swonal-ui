@@ -1,4 +1,3 @@
-import { useConsoleMotion } from './consoleMotion';
 import { useMemo, useState, useRef } from 'react';
 import { ChevronDown, ChevronRight, Dumbbell, Search, X } from 'lucide-react';
 import type { WorkoutTemplate } from '../types';
@@ -62,7 +61,6 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
   const sources = useMemo(()=>[...new Set(rows.map(r=>r.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b)),[rows]);
   const levels = [...new Set(rows.map(r=>r.level).filter(v=>v && v!=='All levels'))].sort();
   const q = query.trim().toLowerCase();
-  const motion = useConsoleMotion(root, browse || q ? 1 : 0);
   const routines = saved.filter(t=>!t.archivedAt && t.name.toLowerCase().includes(q));
   const result = (browse || q) ? rows.filter(r=>
     (!q || r.search.includes(q)) && (!area || r.area===area) && (!level || level===r.level) &&
@@ -84,7 +82,7 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
   const searchBox = <label className="workout-search"><Search/><input type="search" value={query}
     aria-label="Search workouts" placeholder="Search workout, program, area or level"
     onChange={e=>{search(e.target.value);more(20);}}/></label>;
-  return <section ref={root} className="workout-browser">{motion}
+  return <section ref={root} className="workout-browser">
     <ConsoleBack data-program-back disabled={busy} onClick={browse || q ? reset : back}>
       {browse || q ? 'Workouts' : origin}</ConsoleBack>
     <h1>{browse || q ? 'Browse workouts' : 'Choose a workout'}</h1>

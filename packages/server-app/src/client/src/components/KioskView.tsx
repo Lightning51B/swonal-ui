@@ -1,5 +1,5 @@
 import { ConsoleLoading } from './ConsoleLoading';
-import { useConsoleMotion } from './consoleMotion';
+import { useConsoleLoading } from './consoleMotion';
 import { ExerciseLibrary } from './ExerciseLibrary';
 import { ConsoleBack } from './ConsoleBack';
 import './workout.css';
@@ -308,11 +308,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const [libraryTab, setLibraryTab] = useState<'routines' | 'exercises' | 'programs'>('routines');
   const beginSelection = useWorkoutSelection(activeUser?.id, libraryTab);
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const sessionPage = page === 'rest' || page === 'movement' || page === 'session' || page === 'exit';
-  const depth = !libraryOpen || safetyEvent || telemetry.weight_enabled ? -1 :
-    selection ? 3 : setupExercise ? 2 : page === 'library' || page === 'switch' ? 1 : 0;
-  const motion = useConsoleMotion(libraryDialogRef, depth, selection ? 'library' : page,
-    selection || sessionPage ? ':scope > .console-page' : ':scope > div:not([hidden])');
+  useConsoleLoading(libraryDialogRef, libraryOpen && !selection && !setupExercise &&
+    !safetyEvent && !telemetry.weight_enabled && (page === 'home' || page === 'library') ? page : undefined);
   const libraryEngaged = useRef(telemetry.weight_enabled);
   useLayoutEffect(() => {
     libraryEngaged.current = telemetry.weight_enabled;
@@ -2935,7 +2932,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         className={`console-window rounded-3xl p-8 max-w-4xl w-full max-h-[82vh] overflow-y-auto ${page==='rest'?'rest-window':''}`}
       >
 
-        {motion}
         {libraryOpen && page === 'rest' && recovering &&
           <RecoveryPage state={swonal} back={()=>libraryDialogRef.current?.close()}
             ready={()=>{
@@ -3046,7 +3042,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
         )}
         {libraryTab === 'programs' && swonal.programsAvailable ? (
-          activeUser && swonal.programsAvailable && <TrainingPrograms consolePage consoleRoot={libraryDialogRef} workoutHome={()=>setPage('home')} closeCatalog={()=>libraryDialogRef.current?.close()} initialProgram={initialProgram} initialWorkouts={initialWorkouts} initialCalendar={programEntry === 'calendar'} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
+          activeUser && swonal.programsAvailable && <TrainingPrograms consolePage workoutHome={()=>setPage('home')} closeCatalog={()=>libraryDialogRef.current?.close()} initialProgram={initialProgram} initialWorkouts={initialWorkouts} initialCalendar={programEntry === 'calendar'} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
             busy={swonal.busy !== null} onStart={showPreview}/>
         ) : libraryTab !== 'exercises' ? (
           <div className="space-y-4">
