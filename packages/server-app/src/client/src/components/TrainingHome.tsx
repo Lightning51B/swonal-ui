@@ -1,7 +1,7 @@
 import { ConsoleBack } from './ConsoleBack';
 import { ProfilePill } from './ProfilePill';
 import React, { useEffect, useState } from 'react';
-import { Activity, CalendarDays, Dumbbell, Play, Search, Settings, Star, Users } from 'lucide-react';
+import { Activity, CalendarDays, Dumbbell, Play, Search, Settings, Star, Trophy, Users } from 'lucide-react';
 import { readPlans } from './TrainingPrograms';
 import { WorkInControl } from './WorkInControl';
 import { calendarDays, dayMs } from '../utils/programCalendar';
@@ -9,7 +9,7 @@ import type { useSwonalState } from '../hooks/useSwonalState';
 
 type State = ReturnType<typeof useSwonalState>;
 type Plan = Awaited<ReturnType<typeof readPlans>>[number];
-type Destination = 'profiles' | 'routines' | 'exercises' | 'programs' | 'workouts' | 'lift' | 'finish';
+type Destination = 'profiles' | 'routines' | 'exercises' | 'programs' | 'workouts' | 'calendar' | 'lift' | 'finish';
 
 export function nextProgram(plans: Plan[]) {
   return plans.find(p => p.run?.status === 'active' && p.weeks.flat()[p.completed]);
@@ -81,7 +81,8 @@ export function FreeLiftBack({state,home,exit}: {state: State; home: ()=>void; e
 }
 
 export { ProfilePage } from './ConsoleProfiles';
-export function TrainingHome({ swonal, go, accentTextColor, preview }: {
+export function TrainingHome({ swonal, go, accentTextColor, preview, tools }: {
+  tools?: React.ReactNode;
   preview?: (workout: State['templates'][number], plan: Plan) => void;
   swonal: State; go: (destination: Destination, id?: string) => void; accentTextColor: string;
 }) {
@@ -98,13 +99,23 @@ export function TrainingHome({ swonal, go, accentTextColor, preview }: {
     </button>;
   }
   return <div className="console-home mx-auto max-w-5xl space-y-8">
-    <header className="grid grid-cols-[1fr_auto_1fr] items-center font-bold min-h-16">
+    <header className="home-tools flex items-center gap-2 font-bold min-h-16">
+      <div className="flex items-center gap-2 flex-1 min-w-0">
       {resume && !active ? <span/> : <div className="justify-self-start min-w-0 max-w-full" role="group" aria-label={active ? 'Current profile' : 'Profiles'}>
         <ProfilePill user={activeUser} active disabled={active} expanded={active ? undefined : false} onClick={()=>go('profiles')}/>
       </div>}
+      {programsAvailable && <button className="elevated-pill rounded-2xl px-3 min-h-12" onClick={()=>go(active ? 'finish' : 'calendar')}>Calendar</button>}
+      <WorkInControl users={users} activeUser={activeUser} sessionState={sessionState}
+        weightEnabled={telemetry.weight_enabled || !!swonal.safetyEvent} accentTextColor={accentTextColor}
+        onChange={(enabled, ids) => { go('lift'); swonal.togglePartnerMode(enabled, ids); }}/>
+      </div>
       <h2 id="library-dialog-title" className="text-3xl">Home</h2>
+      <div className="home-utilities flex items-center justify-end gap-2 flex-1 min-w-0">
+      {tools}
+      <a className="elevated-pill rounded-2xl text-[var(--accent-ink)]" href="/history" aria-label="History"><Trophy size={20}/></a>
       <a className="justify-self-end elevated-pill rounded-2xl px-4 py-3 text-[var(--accent-ink)]"
         href="/settings" aria-label="Settings"><Settings size={20}/></a>
+      </div>
     </header>
     <h1 className="text-[58px] font-black break-words">Welcome back, {activeUser.name}</h1>
     {resume && !active ? card('Return to training', swonal.activeTemplateName ?? 'Session in progress', Dumbbell, 'lift') : <>

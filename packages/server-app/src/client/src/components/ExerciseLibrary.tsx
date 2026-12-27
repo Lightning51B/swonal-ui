@@ -20,6 +20,7 @@ export interface PreviewMove {
   accessory?: string|null;
   cue?: string|null;
   target?: string;
+  setup?: string;
 }
 
 export function MovementPreview({items,index,pick,inspect,hidden,action,label,disabled}: {
@@ -38,6 +39,7 @@ export function MovementPreview({items,index,pick,inspect,hidden,action,label,di
     <div className="movement-name"><h2>{current?.name ?? 'Movement unavailable'}</h2>
       {accessory && <><Equipment kind={accessory}/>{accessoryLabel(accessory)}</>}</div>
     {cue && <p>{cue}</p>}
+    {move?.setup && <p>{move.setup}</p>}
     {inspect && current && <button className="movement-setup" onClick={inspect}>{move.target} · Review setup <ChevronRight/></button>}
     <button className="use-movement" disabled={disabled} onClick={action}>{label}<ChevronRight/></button>
     <div className="movement-list" ref={list}>{items.map((item,i)=>{

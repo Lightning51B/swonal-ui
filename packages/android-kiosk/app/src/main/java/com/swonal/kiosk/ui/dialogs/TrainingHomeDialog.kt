@@ -25,6 +25,7 @@ import com.swonal.kiosk.theme.SwonalFonts
 import com.swonal.kiosk.ui.MainActivity
 import com.swonal.kiosk.ui.ProgramWeekView
 import com.swonal.kiosk.ui.StreakFlame
+import com.swonal.kiosk.ui.StrengthBadge
 import com.swonal.kiosk.ui.history.HistoryEntry
 import com.swonal.kiosk.ui.views.AtmosphericBackdropView
 import kotlinx.coroutines.CancellationException
@@ -51,6 +52,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     private val scale get() = resources.displayMetrics.density
     private val refresh = MutableStateFlow(0)
 
+    private lateinit var profileSlot: android.widget.HorizontalScrollView
     private lateinit var header: LinearLayout
     private lateinit var body: LinearLayout
     private lateinit var status: TextView
@@ -84,21 +86,12 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         frame.addView(AtmosphericBackdropView(context).apply { applyPalette(palette) })
         val page = column().apply { setPadding(dp(28), dp(22), dp(28), dp(22)) }
         frame.addView(page, -1, -1)
+        profileSlot = android.widget.HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
         header = row()
-        header.addView(FrameLayout(context), dp(200), dp(56))
-        header.addView(label("Home", 23).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(FrameLayout(context).apply {
-            val gear = ImageView(context).apply {
-                contentDescription = "Settings"
-                setImageResource(R.drawable.ic_settings)
-                setColorFilter(palette.accentInk)
-                setPadding(dp(11),dp(11),dp(11),dp(11))
-                background = palette.elevatedPillDrawable(resources.displayMetrics.density,12f)
-                isFocusable = true
-                setOnClickListener { if (state() != TrainingHome.CLOSED) host.openHomeSettings() }
-            }
-            addView(gear, FrameLayout.LayoutParams(dp(40),dp(40),Gravity.END or Gravity.CENTER_VERTICAL))
-        }, dp(200), dp(56))
+        header.addView(FrameLayout(context), LinearLayout.LayoutParams(0,dp(56),1f))
+        header.addView(label("Home", 23).apply { gravity = Gravity.CENTER }, dp(110), dp(56))
+        header.addView(row().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL },
+            LinearLayout.LayoutParams(0,dp(56),1f))
         page.addView(header)
         body = column()
         page.addView(ScrollView(context).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -133,6 +126,8 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { host.homeScore.collect { StrengthBadge.show(profileSlot, it, palette) } }
+                launch { host.homeStreak.collect { StreakFlame.show(profileSlot, it, palette) } }
                 launch { repo.telemetryFlow.collect { if (it.weightEnabled) dismissAllowingStateLoss() } }
                 launch { repo.localDaemon.localTelemetry.collect { if (it.weightEnabled) dismissAllowingStateLoss() } }
                 launch {
@@ -140,7 +135,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                         status.text = if (it) "Trainer connected" else "Trainer disconnected"
                     }
                 }
-                val states = repo.uiStateFlow.map { Triple(state(), it.users, it.sessionState.activeSessionId) }.distinctUntilChanged()
+                val states = repo.uiStateFlow.map { Triple(state(), it.users, it.sessionState.activeSessionId to it.hardwareConnected) }.distinctUntilChanged()
                 combine(states, repo.setsLoggedFlow, StreakFlame.dayTicks(), refresh) { state, _, _, _ -> state.first }
                     .collectLatest { mode ->
                         if (mode == TrainingHome.CLOSED) {
@@ -345,6 +340,62 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         }
     }
 
+    private fun LinearLayout.tool(name: String, icon: Int = 0, caption: Boolean = false, action: () -> Unit) {
+        val button = row().apply {
+            gravity = Gravity.CENTER
+            contentDescription = name
+            isFocusable = true
+            background = palette.elevatedPillDrawable(scale, 12f)
+            setPadding(dp(10),0,dp(10),0)
+            if (icon != 0) addView(ImageView(context).apply {
+                setImageResource(icon)
+                setColorFilter(palette.accentInk)
+            },dp(18),dp(18))
+            if (caption) addView(label(name,13).apply {
+                if (icon != 0) setPadding(dp(6),0,0,0)
+            })
+            setOnClickListener { if (isResumed && state() != TrainingHome.CLOSED) action() }
+        }
+        addView(button, LinearLayout.LayoutParams(if (caption) -2 else dp(40),dp(40)).apply {
+            if (childCount > 0) marginStart = dp(8)
+        })
+    }
+
+    private fun homeTools(profile: View, left: FrameLayout, right: LinearLayout, mode: TrainingHome) {
+        val ui = repo.uiStateFlow.value
+        val actions = row()
+        actions.tool("Calendar", caption = true) { host.openHomeTool(R.id.btnCalendar) }
+        if (ui.users.size > 1) actions.tool("Work In", R.drawable.ic_users, true) {
+            if (repo.workoutScreenMayChange()) {
+                dismiss()
+                host.openHomeWorkIn()
+            }
+        }
+        val group = row()
+        (profileSlot.parent as? ViewGroup)?.removeView(profileSlot)
+        profileSlot.removeAllViews()
+        if (mode.canBrowse || ui.sessionState.activeSessionId != null) profileSlot.addView(profile, -2, dp(48))
+        // Home always has a single active pill, even for a two-person household.
+        val single = ui.copy(users = listOfNotNull(ui.activeUser))
+        StreakFlame.onPillsRebuilt(profileSlot, single, palette)
+        StrengthBadge.onPillsRebuilt(profileSlot, single, palette)
+        group.addView(profileSlot, LinearLayout.LayoutParams(0,-2,1f))
+        group.addView(actions)
+        left.addView(group,-1,-1)
+        right.removeAllViews()
+        right.tool("Phone",R.drawable.ic_qr_code,true) { host.openHomeTool(R.id.btnCompanionQr) }
+        right.tool("Swocial",R.drawable.ic_users) { host.openHomeTool(R.id.btnSwocial) }
+        right.tool("History",R.drawable.ic_trophy) { host.openHomeTool(R.id.btnHistory) }
+        right.tool("Settings",R.drawable.ic_settings) { host.openHomeSettings() }
+        right.tool("Hardware diagnostics") { host.openHomeTool(R.id.btnHardwareStatus) }
+        (right.getChildAt(right.childCount - 1) as LinearLayout).addView(View(requireContext()).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (ui.hardwareConnected) palette.accentPrimary else palette.warningText)
+            }
+        },dp(12),dp(12))
+    }
+
     private suspend fun render(mode: TrainingHome) {
         val ui = repo.uiStateFlow.value
         val user = ui.activeUser ?: return
@@ -360,7 +411,12 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             dismiss()
             host.openSessionPage(live, exit = true)
         }
-        top.visibility = if (mode.canBrowse || active) View.VISIBLE else View.INVISIBLE
+        val tools = header.getChildAt(2) as LinearLayout
+        val home = section == Section.HOME
+        for (side in listOf<View>(top, tools)) {
+            side.layoutParams = LinearLayout.LayoutParams(if (home) 0 else dp(182), dp(56), if (home) 1f else 0f)
+        }
+        header.getChildAt(1).layoutParams = LinearLayout.LayoutParams(if (home) dp(110) else 0,dp(56),if (home) 0f else 1f)
         top.removeAllViews()
         val control = when (section) {
             Section.HOME -> host.profilePill(user, isActive = true, isTrigger = !active) { go(Section.SWITCH) }
@@ -369,7 +425,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             Section.EDIT -> makeBackButton(if (editOrigin == Section.MANAGE) "Manage profiles" else "Profiles", ::back)
             else -> makeBackButton("Profiles", ::back)
         }
-        if (section == Section.HOME) top.addView(control, FrameLayout.LayoutParams(-2,dp(48),Gravity.CENTER_VERTICAL))
+        if (home) homeTools(control, top, tools, mode)
         else top.addView(control, -1, -1)
         (header.getChildAt(1) as TextView).text = when (section) {
             Section.SWITCH -> "Profiles"

@@ -97,8 +97,10 @@ export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filt
     top();
   }
   return <>
-    {current && <section className="console-page"><ConsoleBack data-program-back onClick={()=>select(undefined)}>Program library</ConsoleBack>
-      <h1>{current.name}</h1><p>{current.description}</p>{detail(current)}</section>}
+    {current && <section className="console-page program-detail"><ConsoleBack data-program-back onClick={()=>select(undefined)}>Program library</ConsoleBack>
+      <h1>{current.name}</h1>
+      <div className="program-facts">{current.weeks} weeks · {current.workoutsPerWeek} days/week · {current.workouts} workouts · {current.level}</div>
+      {detail(current)}</section>}
     <section className="console-catalog" hidden={!!current}>
       <div className="catalog-head">
         <ConsoleBack data-program-back={!current||undefined} onClick={()=>exit('mine')}>My programs</ConsoleBack>

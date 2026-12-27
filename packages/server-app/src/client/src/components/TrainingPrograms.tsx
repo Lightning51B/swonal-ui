@@ -471,6 +471,7 @@ export function TrainingPrograms({
   workoutHome,
   consolePage = false,
   closeCatalog,
+  initialCalendar,
   initialProgram,
   beginSelection,
   sessions,
@@ -495,6 +496,7 @@ export function TrainingPrograms({
   workoutHome?: ()=>void;
   consolePage?: boolean;
   closeCatalog?: ()=>void;
+  initialCalendar?: boolean;
   initialProgram?: string;
   companion?: 'available' | 'locked';
   server?: boolean;
@@ -502,7 +504,7 @@ export function TrainingPrograms({
   onStart: (template: WorkoutTemplate, plan?: Plan, extra?: string) => void;
 }) {
   const [plans, setPlans] = useState<Plan[]>([]);
-  const [browsing, setBrowsing] = useState(consolePage && !initialWorkouts && !initialProgram);
+  const [browsing, setBrowsing] = useState(consolePage && !initialCalendar && !initialWorkouts && !initialProgram);
   useEffect(() => {
     if (companion === 'locked') {
       setBrowsing(false);
@@ -711,7 +713,7 @@ export function TrainingPrograms({
 
   function renderReference(p: Reference) {
     return (
-      <div className="p-3">
+      <div className={consolePage ? "program-reference" : "p-3"}>
         <button type="button" className={control} onClick={() => shelf('stars', p.id)}>
           {saved.stars.includes(p.id) ? '★ Favorite' : '☆ Favorite'}
         </button>
@@ -1405,7 +1407,7 @@ function ReferenceSchedule({
           <h4 className="font-bold">Week {i + 1}</h4>
           {week.map((d) => (
             <div key={d.number} className="text-sm py-2">
-              <WorkoutSets day={d} />
+              <WorkoutSets day={d} consolePage={confirmEnrollment} />
               {customize && (
                 <select
                   aria-label={`Week ${d.week} day ${d.day} routine`}
@@ -1458,7 +1460,7 @@ type LibrarySet = {
   weightPercentage?: number;
 };
 
-function WorkoutSets({ day }: { day: LibraryDay }) {
+function WorkoutSets({ day, consolePage }: { day: LibraryDay; consolePage?:boolean }) {
   const [open, setOpen] = useState(false);
   const [sets, setSets] = useState<LibrarySet[]>();
   const [failed, setFailed] = useState(false);
@@ -1485,8 +1487,8 @@ function WorkoutSets({ day }: { day: LibraryDay }) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <b style={{ color: 'var(--accent-ink)' }}>D{day.day}</b>
-        <span className="flex-1">{day.title}</span>
+        <b style={{ color: 'var(--accent-ink)' }}>{consolePage ? 'Day ' : 'D'}{day.day}</b>
+        <span className="flex-1">{consolePage && new RegExp('^(Week '+day.week+' - )?Day '+day.day+'$', 'i').test(day.title) ? '' : day.title}</span>
         {day.seconds ? <span className="text-xs opacity-70">{Math.round(day.seconds / 60)} min</span> : null}
         <span aria-hidden>{open ? '−' : '+'}</span>
       </button>

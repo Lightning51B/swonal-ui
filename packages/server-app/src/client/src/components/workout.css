@@ -110,3 +110,9 @@
 .console-window .console-page .console-card {border-color:rgba(135,161,185,.25)}
 .console-window .console-page .console-row {background:var(--bg-elevated,var(--bg-surface-solid))}
 .console-window .console-library .console-page .console-filters button {font-size:28px}
+
+.home-tools {position:relative;z-index:2}
+.home-tools > div:first-child > [role=group] {flex:1;overflow:hidden}
+.home-tools > div:first-child button {white-space:nowrap}
+.home-utilities > :is(button,a) {display:flex;align-items:center;justify-content:center;flex:none;min-width:48px;height:48px;padding:0 12px}
+.home-utilities button[aria-pressed] span,.home-utilities button[aria-label="Open Music & Speakers"] span {display:none}

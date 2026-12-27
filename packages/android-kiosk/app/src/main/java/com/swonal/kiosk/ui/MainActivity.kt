@@ -2129,7 +2129,10 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     val pills = binding.profilePillsContainer
                     StrengthBadge.scores(pills, repo.localDb, repo.uiStateFlow, repo.setsLoggedFlow)
-                        .collect { shown -> StrengthBadge.show(pills, shown, currentPalette) }
+                        .collect { shown ->
+                            homeScore.value = shown
+                            StrengthBadge.show(pills, shown, currentPalette)
+                        }
                 }
 
                 // 6. Weekly streak flame on the active lifter's pill ("Try new History" only): read on IO
@@ -2137,7 +2140,10 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     val pills = binding.profilePillsContainer
                     StreakFlame.streaks(this@MainActivity, pills, repo.localDb, repo.uiStateFlow, repo.setsLoggedFlow, app.prefs)
-                        .collect { shown -> StreakFlame.show(pills, shown, currentPalette) }
+                        .collect { shown ->
+                            homeStreak.value = shown
+                            StreakFlame.show(pills, shown, currentPalette)
+                        }
                 }
 
                 // 7. Motor software not answering (no live telemetry): the banner pointing at the
@@ -3325,6 +3331,9 @@ class MainActivity : AppCompatActivity() {
         } }
     }
 
+    internal val homeScore = kotlinx.coroutines.flow.MutableStateFlow<StrengthBadge.Shown?>(null)
+    internal val homeStreak = kotlinx.coroutines.flow.MutableStateFlow<StreakFlame.Shown?>(null)
+
     internal fun profilePill(user: User, isActive: Boolean, isTrigger: Boolean = false, onClick: (View) -> Unit): View {
         val p = currentPalette
         val d = resources.displayMetrics.density
@@ -4404,6 +4413,18 @@ class MainActivity : AppCompatActivity() {
 
     internal fun openHomeLibrary(args: android.os.Bundle) {
         showDialogOnce("library") { WorkoutLibraryDialog().apply { arguments = args } }
+    }
+
+    internal fun openHomeTool(id: Int) {
+        val ui = app.repository.uiStateFlow.value
+        if (ui.authChecking || ui.authRequired || ui.safetyEvent != null || app.repository.isWeightCurrentlyEngaged()) return
+        when (id) {
+            R.id.btnCalendar -> binding.btnCalendar.performClick()
+            R.id.btnCompanionQr -> binding.btnCompanionQr.performClick()
+            R.id.btnSwocial -> binding.btnSwocial.performClick()
+            R.id.btnHistory -> binding.btnHistory.performClick()
+            R.id.btnHardwareStatus -> binding.btnHardwareStatus.performClick()
+        }
     }
 
     internal fun openHomeSettings() {

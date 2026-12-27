@@ -297,7 +297,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const enteredOwner = useRef<string | undefined>(undefined);
   const inTraining = trainingInProgress(swonal);
   const [initialProgram,setInitialProgram] = useState<string>();
-  const [initialWorkouts, setInitialWorkouts] = useState(false);
+  const [programEntry, setProgramEntry] = useState<'workouts' | 'calendar'>();
+  const initialWorkouts = programEntry === 'workouts';
   useLayoutEffect(() => {
     if (homeOwner && (homeOwner !== activeUser?.id || safetyEvent)) libraryDialogRef.current?.close();
   }, [homeOwner, activeUser?.id, safetyEvent]);
@@ -326,7 +327,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     setSelection(undefined);
     setSetupId(undefined);
     setInitialProgram(undefined);
-    setInitialWorkouts(false);
+    setProgramEntry(undefined);
     setLibraryTab(tab);
     setLibraryOpen(true);
     libraryDialogRef.current?.showModal();
@@ -1337,6 +1338,121 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       ? Math.min(100, (musicState.progressMs / musicState.durationMs) * 100)
       : 0;
 
+  const audioTools = <>
+          {/* Prominent Hands-Free AirPods / Voice Control Toggle Button */}
+          <button
+            type="button"
+            onClick={toggleVoiceListening}
+            aria-pressed={isListening}
+            title="Hands-Free AirPods Voice Control & Live Audio Coach"
+            className={`px-2 py-3 rounded-2xl flex items-center gap-1.5 text-sm font-extrabold transition ${
+              isListening
+                ? 'bg-red-500 text-white shadow-lg ring-2 ring-red-400/60 animate-pulse'
+                : 'elevated-pill hover:opacity-90'
+            }`}
+          >
+            {isListening ? (
+              <Mic size={18} />
+            ) : (
+              <Mic size={18} style={{ color: 'var(--accent-ink)' }} />
+            )}
+            <span>{isListening ? 'Voice Active' : 'AirPods Voice'}</span>
+            {isListening && (
+              <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+            )}
+          </button>
+
+          {/* Spotify & On-Device Music Trigger */}
+          <button
+            type="button"
+            onClick={() => {
+              void refreshMusicNow();
+              musicDialogRef.current?.showModal();
+            }}
+            aria-label="Open Music & Speakers"
+            title="Spotify Playlists & Tonal Speakers"
+            className="elevated-pill px-2 py-3 rounded-2xl flex items-center gap-1.5 text-sm font-bold hover:opacity-90 transition"
+          >
+            <Music size={18} style={{ color: 'var(--accent-ink)' }} />
+            <span className="max-w-[90px] truncate">
+              {musicState.isPlaying && musicState.trackName
+                ? musicState.trackName
+                : 'Music'}
+            </span>
+            {musicState.isPlaying && (
+              <span
+                className="w-2 h-2 rounded-full animate-pulse shrink-0"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              />
+            )}
+          </button>
+
+  </>;
+  const connectionTools = <>
+          {/* Swocial Friends Feed (Icon-Only) */}
+          <button
+            type="button"
+            onClick={() => {
+              setFriendsKioskTab('feed');
+              void loadKioskFriendsData();
+              friendsDialogRef.current?.showModal();
+            }}
+            aria-label="Open Swocial Feed"
+            title="Swocial Feed"
+            className="elevated-pill p-3 rounded-2xl flex items-center justify-center hover:opacity-90 transition"
+          >
+            <Users size={18} style={{ color: 'var(--accent-ink)' }} />
+          </button>
+
+          {/* Companion QR Remote Modal */}
+          <button
+            type="button"
+            onClick={() => qrDialogRef.current?.showModal()}
+            title="Open Companion QR Code Remote"
+            className="elevated-pill px-3 py-3 rounded-2xl flex items-center gap-2 text-sm font-bold hover:opacity-90 transition"
+          >
+            <QrCode size={18} style={{ color: 'var(--accent-ink)' }} />
+            <span>Phone</span>
+          </button>
+
+          {/* Hardware Telemetry Status Dot (shows full Tonal CDC details on press) */}
+          <button
+            type="button"
+            onClick={() => {
+              void refreshHaStatus();
+              void refreshCalibration();
+              mockDialogRef.current?.showModal();
+            }}
+            aria-label={daemonConnected ? (isMockMode ? 'MOCK 30Hz' : 'TONAL CDC 30Hz') : 'DAEMON WAIT'}
+            title={
+              daemonConnected
+                ? `${isMockMode ? 'MOCK 30Hz' : 'TONAL CDC 30Hz'} — Tap for Hardware Diagnostics`
+                : 'DAEMON WAIT — Tap for Hardware Diagnostics'
+            }
+            className={`p-3 rounded-2xl border flex items-center justify-center ${
+              daemonConnected && wsConnected
+                ? ''
+                : 'bg-amber-500/10 border-amber-500/40 text-amber-400'
+            }`}
+            style={
+              daemonConnected && wsConnected
+                ? {
+                    backgroundColor: 'var(--accent-muted)',
+                    borderColor: 'var(--accent-primary)',
+                    color: 'var(--accent-ink)',
+                  }
+                : undefined
+            }
+          >
+            <span
+              className={`w-3 h-3 rounded-full ${
+                daemonConnected ? 'animate-pulse' : 'bg-amber-400'
+              }`}
+              style={daemonConnected ? { backgroundColor: 'var(--accent-primary)' } : undefined}
+            />
+          </button>
+  </>;
+
   return (
     <div
       className={`relative swonal-canvas w-[1080px] h-[1920px] flex flex-col justify-between px-7 py-6 select-none overflow-hidden transition-colors duration-300 ${
@@ -1400,54 +1516,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
         {/* Right Utility Controls (Consolidated Quick-Settings Popover + AirPods Voice + Phone + Hardware + Original Tonal) */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Prominent Hands-Free AirPods / Voice Control Toggle Button */}
-          <button
-            type="button"
-            onClick={toggleVoiceListening}
-            aria-pressed={isListening}
-            title="Hands-Free AirPods Voice Control & Live Audio Coach"
-            className={`px-2 py-3 rounded-2xl flex items-center gap-1.5 text-sm font-extrabold transition ${
-              isListening
-                ? 'bg-red-500 text-white shadow-lg ring-2 ring-red-400/60 animate-pulse'
-                : 'elevated-pill hover:opacity-90'
-            }`}
-          >
-            {isListening ? (
-              <Mic size={18} />
-            ) : (
-              <Mic size={18} style={{ color: 'var(--accent-ink)' }} />
-            )}
-            <span>{isListening ? 'Voice Active' : 'AirPods Voice'}</span>
-            {isListening && (
-              <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-            )}
-          </button>
-
-          {/* Spotify & On-Device Music Trigger */}
-          <button
-            type="button"
-            onClick={() => {
-              void refreshMusicNow();
-              musicDialogRef.current?.showModal();
-            }}
-            aria-label="Open Music & Speakers"
-            title="Spotify Playlists & Tonal Speakers"
-            className="elevated-pill px-2 py-3 rounded-2xl flex items-center gap-1.5 text-sm font-bold hover:opacity-90 transition"
-          >
-            <Music size={18} style={{ color: 'var(--accent-ink)' }} />
-            <span className="max-w-[90px] truncate">
-              {musicState.isPlaying && musicState.trackName
-                ? musicState.trackName
-                : 'Music'}
-            </span>
-            {musicState.isPlaying && (
-              <span
-                className="w-2 h-2 rounded-full animate-pulse shrink-0"
-                style={{ backgroundColor: 'var(--accent-primary)' }}
-              />
-            )}
-          </button>
-
+          {audioTools}
           {/* Quick Settings Popover Trigger (Theme, Units, Accent Color / Profiles) */}
           <div ref={quickSettingsRef} className="relative">
             <button
@@ -1692,68 +1761,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             )}
           </div>
 
-          {/* Swocial Friends Feed (Icon-Only) */}
-          <button
-            type="button"
-            onClick={() => {
-              setFriendsKioskTab('feed');
-              void loadKioskFriendsData();
-              friendsDialogRef.current?.showModal();
-            }}
-            aria-label="Open Swocial Feed"
-            title="Swocial Feed"
-            className="elevated-pill p-3 rounded-2xl flex items-center justify-center hover:opacity-90 transition"
-          >
-            <Users size={18} style={{ color: 'var(--accent-ink)' }} />
-          </button>
-
-          {/* Companion QR Remote Modal */}
-          <button
-            type="button"
-            onClick={() => qrDialogRef.current?.showModal()}
-            title="Open Companion QR Code Remote"
-            className="elevated-pill px-3 py-3 rounded-2xl flex items-center gap-2 text-sm font-bold hover:opacity-90 transition"
-          >
-            <QrCode size={18} style={{ color: 'var(--accent-ink)' }} />
-            <span>Phone</span>
-          </button>
-
-          {/* Hardware Telemetry Status Dot (shows full Tonal CDC details on press) */}
-          <button
-            type="button"
-            onClick={() => {
-              void refreshHaStatus();
-              void refreshCalibration();
-              mockDialogRef.current?.showModal();
-            }}
-            aria-label={daemonConnected ? (isMockMode ? 'MOCK 30Hz' : 'TONAL CDC 30Hz') : 'DAEMON WAIT'}
-            title={
-              daemonConnected
-                ? `${isMockMode ? 'MOCK 30Hz' : 'TONAL CDC 30Hz'} — Tap for Hardware Diagnostics`
-                : 'DAEMON WAIT — Tap for Hardware Diagnostics'
-            }
-            className={`p-3 rounded-2xl border flex items-center justify-center ${
-              daemonConnected && wsConnected
-                ? ''
-                : 'bg-amber-500/10 border-amber-500/40 text-amber-400'
-            }`}
-            style={
-              daemonConnected && wsConnected
-                ? {
-                    backgroundColor: 'var(--accent-muted)',
-                    borderColor: 'var(--accent-primary)',
-                    color: 'var(--accent-ink)',
-                  }
-                : undefined
-            }
-          >
-            <span
-              className={`w-3 h-3 rounded-full ${
-                daemonConnected ? 'animate-pulse' : 'bg-amber-400'
-              }`}
-              style={daemonConnected ? { backgroundColor: 'var(--accent-primary)' } : undefined}
-            />
-          </button>
+          {connectionTools}
         </div>
       </header>
 
@@ -2945,7 +2953,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             if (id === activeUser?.id) setPage('home');
             else void switchUser(id);
           }}/>}
-        {libraryOpen && page === 'home' && homeOwner === activeUser?.id && <TrainingHome preview={showPreview} swonal={swonal} accentTextColor={accentTextColor} go={(destination,programId) => {
+        {libraryOpen && page === 'home' && homeOwner === activeUser?.id && <TrainingHome tools={<>{audioTools}{connectionTools}</>} preview={showPreview} swonal={swonal} accentTextColor={accentTextColor} go={(destination,programId) => {
           if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
           if (destination === 'finish') {
             if (sessionState.activeSessionId) openSession(true);
@@ -2955,8 +2963,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           if (destination === 'lift') { libraryDialogRef.current?.close(); return; }
           setPage('library');
           setInitialProgram(programId);
-          setInitialWorkouts(destination === 'workouts');
-          setLibraryTab(destination === 'workouts' ? 'programs' : destination);
+          const programPage = destination === 'workouts' || destination === 'calendar';
+          setProgramEntry(programPage ? destination : undefined);
+          setLibraryTab(programPage ? 'programs' : destination);
           libraryDialogRef.current?.scrollTo(0, 0);
         }}/>}
         {libraryOpen && page === 'library' && (!homeOwner || (homeOwner === activeUser?.id && !inTraining)) && (
@@ -3028,7 +3037,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
         )}
         {libraryTab === 'programs' && swonal.programsAvailable ? (
-          activeUser && swonal.programsAvailable && <TrainingPrograms consolePage workoutHome={()=>setPage('home')} closeCatalog={()=>libraryDialogRef.current?.close()} initialProgram={initialProgram} initialWorkouts={initialWorkouts} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
+          activeUser && swonal.programsAvailable && <TrainingPrograms consolePage workoutHome={()=>setPage('home')} closeCatalog={()=>libraryDialogRef.current?.close()} initialProgram={initialProgram} initialWorkouts={initialWorkouts} initialCalendar={programEntry === 'calendar'} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
             busy={swonal.busy !== null} onStart={showPreview}/>
         ) : libraryTab !== 'exercises' ? (
           <div className="space-y-4">

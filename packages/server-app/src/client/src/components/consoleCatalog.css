@@ -60,3 +60,18 @@
   .console-window .console-library .console-catalog:not([hidden]) {zoom:.6}
   .catalog-results {flex:none;overflow:visible}
 }
+
+.console-library:has(.program-detail) > .console-toolbar {display:none}
+.console-window .console-library .program-detail {position:relative;gap:18px}
+.program-detail > h1 {padding-right:235px;overflow-wrap:anywhere}
+.program-detail .program-facts {font-weight:700;font-size:29px}
+.program-detail .program-reference > button:first-child {position:absolute;right:16px;top:102px;min-width:210px}
+.program-detail .program-reference > div {display:flex;flex-direction:column;gap:16px}
+.console-window .console-library .program-detail .program-reference :is(p,legend,button,select) {font-size:26px;line-height:1.4}
+.console-window .console-library .program-detail .program-reference p:first-child {color:var(--accent-ink);font-weight:700}
+.program-detail fieldset button {flex:1}
+.program-detail fieldset legend {margin-bottom:12px}
+.program-detail .program-reference h4 {font-size:36px;margin:22px 0 6px}
+.program-detail button[aria-expanded] {gap:24px;background:var(--bg-surface-solid);padding:18px 24px;border-radius:16px}
+.console-window .console-library .program-detail button[aria-expanded] span {font-size:26px}
+.program-detail .program-reference > div > button {min-height:86px}

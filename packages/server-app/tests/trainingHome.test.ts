@@ -22,6 +22,7 @@ describe('Kiosk training home', () => {
     expect(render()).toContain('Profiles');
     expect(render()).toContain('Switch profile, current profile: Alex');
     expect(render()).toContain('aria-label="Settings"');
+    expect(render()).toContain('aria-label="History"');
     expect(render({activeSessionId:'s'})).not.toContain('Profiles');
   });
   it('offers Home from idle Free Lift and protects an active session', () => {
@@ -50,7 +51,7 @@ describe('Kiosk training home', () => {
     }
     expect(html).not.toContain('Continue program');
   });
-  it.each([{partnerModeEnabled: true}, {queuedWorkout: {}}])('protects ongoing training %j', state => {
+  it.each([{partnerModeEnabled: true, partnerUserIds:['a','b']}, {queuedWorkout: {}}])('protects ongoing training %j', state => {
     expect(render(state)).toContain('Return to training');
     expect(render(state)).not.toContain('Free Lift');
   });
@@ -188,15 +189,15 @@ it('formats standalone workouts without changing their identity or splitting pro
 });
 
 it('previews program movements with the prescribed accessory, cue and distinct set targets', () => {
-  const exercise = {id:'curl',name:'Bicep Curl',mediaUrl:'/media/curl.svg',accessory:'HANDLES',notes:'Default'};
-  const item = {exerciseId:'curl',sets:2,accessory:'BAR',setTargets:[{reps:10,note:'Steady'},{reps:8}]};
+  const exercise = {id:'curl',name:'Bicep Curl',mediaUrl:'/media/curl.svg',accessory:'HANDLES',notes:'Default',recommendedHeight:1,recommendedRotation:4,recommendedAngle:1};
+  const item = {exerciseId:'curl',sets:2,autoWeight:true,accessory:'BAR',setTargets:[{reps:10,note:'Steady'},{reps:8}]};
   const workout = {name:'Arms',blocks:[{blockType:'SUPERSET',items:[item,{...item,sets:1,setTargets:undefined,targetReps:6,accessory:'ROPE'}]},
     {blockType:'STRAIGHT_SET',items:[{exerciseId:'curl',sets:1,accessory:'BAR',targetReps:5}]}]};
   const html = renderToStaticMarkup(createElement(WorkoutPreview,{
-    selection:{workout,plan:{name:'Power',completed:1}} as any,state:{exercises:[exercise]} as any,
+    selection:{workout,plan:{name:'Power',completed:1}} as any,state:{exercises:[exercise],activeUnit:'LB'} as any,
     allowed:()=>true,back:()=>{},close:()=>{},
   }));
-  for (const value of ['2 movements · 4 sets','Power','/media/curl.svg','Steady','BAR','ROPE','10 reps / 8 reps / 5 reps','6 reps','Start workout','Review setup']) {
+  for (const value of ['2 movements · 4 sets','Power','/media/curl.svg','Steady','BAR','ROPE','10 reps / 8 reps / 5 reps','6 reps','Start workout','Review setup','Personalized at start','H1 R4 A1']) {
     expect(html).toContain(value);
   }
   expect(html).not.toContain('Use exercise');

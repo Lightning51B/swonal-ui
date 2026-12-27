@@ -53,6 +53,11 @@ export function UpcomingMovement({exercise,step}: {exercise:Exercise; step:Routi
   </div>;
 }
 
+function setupLoad(step:RoutineStep, state:State, bar:boolean) {
+  return step.autoWeight || step.programLoadPct != null ? 'Personalized at start' :
+    shownWeight(step.targetWeightLb,state.activeUnit,bar)+' '+state.activeUnit+(bar?' total':' per side');
+}
+
 export function MovementPage({exercise, step, state, back, ready, busy, error, backLabel='Workout preview', inspecting}: {
   exercise: Exercise; step?: RoutineStep; state: State; back: () => void; ready: () => void;
   busy?: boolean; error?: string; backLabel?: string; inspecting?: boolean;
@@ -74,8 +79,7 @@ export function MovementPage({exercise, step, state, back, ready, busy, error, b
     </section>
     {(step?.note || exercise.notes) && <section className="console-card"><b>Exercise cues</b><p>{step?.note || exercise.notes}</p></section>}
     {step && <section className="console-card"><small>TARGET LOAD</small>
-      {step.autoWeight || step.programLoadPct ? 'Personalized at start' :
-        shownWeight(step.targetWeightLb,state.activeUnit,bar)+' '+state.activeUnit+(bar?' total':' per side')}</section>}
+      {setupLoad(step,state,bar)}</section>}
     {error && <p role="alert">{error}</p>}
     {!inspecting && <button disabled={busy} className="console-action" onClick={ready}>{busy?'Preparing…':'Ready to lift'}</button>}
   </section>;
@@ -98,13 +102,13 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
     }
     return Array.from(groups.values());
   },[steps,state.exercises]);
-  const [picked,pick] = useState<number | 'start'>();
+  const [picked,pick] = useState<number>();
   const [selected,select] = useState(0);
   const [error,report] = useState('');
   const [busy,setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(()=>()=>pending.current?.abort(),[]);
-  const step = picked == null ? undefined : moves[picked==='start'?0:picked]?.[0];
+  const step = picked == null ? undefined : moves[picked]?.[0];
   const exercise = state.exercises.find(e=>e.id===step?.exerciseId);
   const start = async () => {
     if (!allowed() || pending.current || state.busy) return;
@@ -126,23 +130,25 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
     finally { pending.current = null; if (!signal.aborted) setBusy(false); }
   };
   if (step && exercise) return <MovementPage state={state} exercise={exercise} step={step} busy={busy} error={error}
-    back={()=>pick(undefined)} inspecting={picked!=='start'}
-    ready={picked==='start'?start:()=>pick(undefined)}/>;
+    back={()=>pick(undefined)} inspecting ready={()=>pick(undefined)}/>;
   const items = moves.map(group=>{
     const s = group[0];
     const targets = [...new Set(group.map(target))];
-    return {exercise:state.exercises.find(e=>e.id===s.exerciseId),accessory:s.accessory,cue:s.note,
+    const movement = state.exercises.find(e=>e.id===s.exerciseId);
+    return {exercise:movement,accessory:s.accessory,cue:s.note,
+      setup:movement ? formatArmTarget(movement)+' · '+setupLoad(s,state,isBarExerciseId(state.exercises,s.exerciseId)) : undefined,
       target:group.length+(group.length===1?' set':' sets')+' · '+targets.join(' / ')};
   });
   return <section className="console-page workout-preview">
-    <header><ConsoleBack onClick={back}>{backLabel}</ConsoleBack>Workout preview<span/></header>
+    <header><ConsoleBack disabled={busy} onClick={back}>{backLabel}</ConsoleBack>Workout preview<span/></header>
     <h1>{workout.name}</h1><p>{moves.length} {moves.length===1?'movement':'movements'} · {steps.length} {steps.length===1?'set':'sets'}</p>
     {plan && <p>{plan.name} · Workout {plan.completed+1}</p>}
+    {error && <p role="alert">{error}</p>}
     {!items.length ? <p>Workout unavailable. Refresh the library.</p> :
       <div className="exercise-browser">
         <MovementPreview items={items} index={selected} pick={select}
-          inspect={()=>pick(selected)} disabled={!items[0].exercise}
-          action={()=>pick('start')} label="Start workout"/>
+          inspect={()=>{if (!busy) pick(selected);}} disabled={busy || !items[0].exercise}
+          action={start} label={busy ? 'Preparing…' : selected && items[0].exercise ? 'Start workout · '+items[0].exercise.name : 'Start workout'}/>
       </div>}
   </section>;
 }

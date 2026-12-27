@@ -135,9 +135,14 @@ describe('immersive demo and balance indicator', () => {
 it('keeps the original workout controls in the header beside Free Lift navigation', () => {
   const header = view.slice(view.indexOf('<header className="workout-header'), view.indexOf('</header>'));
   for (const control of ['<FreeLiftBack', '<ProfileSwitcher', '>Calendar<', '<WorkInControl',
-    'toggleVoiceListening', 'Open Music & Speakers', 'Quick Settings', 'Open Swocial Feed',
-    'Open Companion QR Code Remote', 'Hardware Diagnostics']) {
+    'Quick Settings', '{audioTools}', '{connectionTools}']) {
     expect(header).toContain(control);
+  }
+  expect(view).toContain('<TrainingHome tools={<>{audioTools}{connectionTools}</>}');
+  const tools = view.slice(view.indexOf('const audioTools ='), view.indexOf('<header className="workout-header'));
+  for (const control of ['toggleVoiceListening', 'Open Music & Speakers', 'Open Swocial Feed',
+    'Open Companion QR Code Remote', 'Hardware Diagnostics']) {
+    expect(tools).toContain(control);
   }
   expect(header).toContain('<Settings size={20}');
 });

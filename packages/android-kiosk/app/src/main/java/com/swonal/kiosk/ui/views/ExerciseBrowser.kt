@@ -189,7 +189,8 @@ internal data class PreviewMove(
     val exercise: Exercise?,
     val accessory: String = exercise?.accessory.orEmpty(),
     val cue: String? = exercise?.notes,
-    val target: String? = null
+    val target: String? = null,
+    val setup: String? = null
 )
 
 internal open class MovementPreview(
@@ -247,6 +248,7 @@ internal open class MovementPreview(
         title.addView(label("  "+AccessoryCatalog.label(move.accessory,true),21,true))
         body.addView(title,-1,dp(84))
         move.cue?.takeIf { it.isNotBlank() }?.let { body.addView(label(it,23,true)) }
+        move.setup?.let { body.addView(label(it, 21, true), -1, dp(44)) }
         if (inspect != null && ex != null) {
             body.addView(label("${move.target}   ·   Review setup  ›",22).apply {
                 setTextColor(p.accentInk)
