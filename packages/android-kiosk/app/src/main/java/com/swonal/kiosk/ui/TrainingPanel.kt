@@ -109,7 +109,7 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
             setColor(if (p.isDark) 0xFF141F2C.toInt() else p.bgSurfaceSolid)
             setStroke((2 * scale).toInt(), p.borderTopHighlight)
         }
-        for (text in listOf(trainingContext, closeTrainingPanel, draftWeight, targetUnits, repDraft,
+        for (text in listOf(closeTrainingPanel, draftWeight, targetUnits, repDraft,
             weightRange, guidedSet, deviceLabel, modeLabel)) {
             text.typeface = SwonalFonts.sansExtraBold(context)
             text.setTextColor(p.textPrimary)
@@ -148,11 +148,11 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
             }
             setTextColor(android.graphics.Color.WHITE)
         }
-        for (icon in listOf(ivNativeMedia, ivVoiceControl, ivCallAgent, ivCompanionQr, ivPartnerIcon)) {
+        for (icon in listOf(ivNativeMedia, ivVoiceControl, ivCallAgent)) {
             icon.background = p.accentMutedDrawable(scale, 14f, interactive = false)
             icon.setColorFilter(p.accentInk)
         }
-        for (row in listOf(btnNativeMedia, btnVoiceControl, btnCallAgent, btnCompanionQr, btnPartnerMode)) {
+        for (row in listOf(btnNativeMedia, btnVoiceControl, btnCallAgent)) {
             row.findViewWithTag<TextView>("quickSubtitle")?.setTextColor(p.textMuted)
         }
         moreTools.setTextColor(p.textPrimary)

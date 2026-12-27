@@ -131,3 +131,13 @@ describe('immersive demo and balance indicator', () => {
     expect(balanceAngle(-200)).toBe(-32);
   });
 });
+
+it('keeps the original workout controls in the header beside Free Lift navigation', () => {
+  const header = view.slice(view.indexOf('<header className="workout-header'), view.indexOf('</header>'));
+  for (const control of ['<FreeLiftBack', '<ProfileSwitcher', '>Calendar<', '<WorkInControl',
+    'toggleVoiceListening', 'Open Music & Speakers', 'Quick Settings', 'Open Swocial Feed',
+    'Open Companion QR Code Remote', 'Hardware Diagnostics']) {
+    expect(header).toContain(control);
+  }
+  expect(header).toContain('<Settings size={20}');
+});

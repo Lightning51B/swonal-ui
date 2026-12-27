@@ -59,7 +59,7 @@ class WorkoutScreenLayoutXmlTest {
         assertEquals(byId("tvExerciseTitle")!!.parentNode, byId("chooseExercise")!!.parentNode)
         assertTrue(byId("repTile")!!.descendantIds().containsAll(listOf("tvRepsLabel", "tvCompletedReps", "tvTargetReps", "editRepsIcon")))
         assertTrue("restSummary" in byId("exerciseHeaderCard")!!.descendantIds())
-        for (id in listOf("btnNativeMedia", "btnVoiceControl", "btnCallAgent", "btnCompanionQr", "btnPartnerMode")) {
+        for (id in listOf("btnNativeMedia", "btnVoiceControl", "btnCallAgent")) {
             assertEquals(byId("quickTools"), byId(id)!!.parentNode)
             assertEquals("match_parent", byId(id)!!.getAttribute("android:layout_width"))
         }
@@ -155,14 +155,17 @@ class WorkoutScreenLayoutXmlTest {
             val inside = byId(card)!!.descendantIds()
             ids.forEach { assertTrue(it in inside, "$card does not hold $it") }
         }
-        assertHolds("topStatusBar", "btnLiftHome", "profilePillsContainer", "trainingContext")
+        assertHolds("topStatusBar", "btnLiftHome", "profilePillsContainer", "btnCalendar", "btnPartnerMode",
+            "btnAudioControls", "btnCompanionQr", "btnSwocial", "btnHistory", "btnQuickPrefs", "btnHardwareStatus")
+        assertEquals("18dp", byId("ivQuickPrefs")!!.getAttribute("android:layout_width"))
+        assertEquals("40dp", byId("btnQuickPrefs")!!.getAttribute("android:layout_height"))
         assertHolds("exerciseHeaderCard", "tvExerciseTitle", "formDemoCard", "btnRestoreFormDemo")
         assertHolds("guidedNav", "btnPrevExercise", "guidedSet", "btnNextExercise")
         assertHolds("nextRow", "upNextCard")
         assertHolds("liftSelectors", "modeSelector", "assistSelector", "setupSelector")
         assertHolds("trainingPanel", "setupCard", "precisionRow", "quickTools", "closeTrainingPanel")
         assertHolds("precisionRow", "btnStepMinusLarge", "btnStepMinusSmall", "btnStepPlusSmall", "btnStepPlusLarge")
-        assertHolds("quickTools", "btnPartnerMode", "btnHistory", "btnCompanionQr", "btnCalendar", "musicDock", "programStrip")
+        assertHolds("quickTools", "musicDock", "programStrip")
         assertHolds("footerRow", "quickToolsButton", "deviceLabel")
         assertHolds("setupCard", "armSetupDiagram", "btnAccHandles", "btnAccBar", "btnAccRope", "btnAccStraps", "modifierControlRow")
         assertHolds("modeChoices", "btnModeStandard", "btnModeEccentric", "btnModeChains", "btnModeSmartFlex", "btnModeSpotter", "btnModeBurnout")

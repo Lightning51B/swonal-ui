@@ -2679,11 +2679,6 @@ class MainActivity : AppCompatActivity() {
         // 8. Prev / Next & Form Demo (fixed-size slot = zero layout jump)
         val inRoutine = ui.routineSteps.isNotEmpty()
         binding.btnLiftHome.text = if (ui.sessionState.activeSessionId != null) "Exit" else "Home"
-        binding.trainingContext.text = when {
-            ui.sessionState.partnerModeEnabled -> "Work In"
-            inRoutine -> "Guided workout"
-            else -> "Free Lift"
-        }
         binding.chooseExercise.visibility = if (inRoutine) View.INVISIBLE else View.VISIBLE
         binding.guidedSet.text = step?.let { "SET ${it.setNumber} OF ${it.totalSetsInItem}" }
         binding.upNextCard.setOnClickListener {
@@ -3284,16 +3279,24 @@ class MainActivity : AppCompatActivity() {
         profileMenu?.dismiss()
         val container = binding.profilePillsContainer
         container.removeAllViews()
-        if (ui.users.isNotEmpty()) {
+        fun select(user: User) {
+            val repo = app.repository
+            val current = repo.uiStateFlow.value
+            when (TrainingHome.forLifter(current, ui.activeUser?.id, repo.isWeightCurrentlyEngaged())) {
+                TrainingHome.CLOSED -> Unit
+                TrainingHome.RESUME -> openSessionPage(current)
+                else -> if (current.users.any { it.id == user.id }) repo.switchUser(user.id)
+            }
+        }
+        if (ui.users.size > 2) {
             val user = ui.users.firstOrNull { it.id == ui.activeUser?.id } ?: ui.users.first()
-            container.addView(profilePill(user, user.id == ui.activeUser?.id, isTrigger = true) {
-                val current = app.repository.uiStateFlow.value
-                when (TrainingHome.forLifter(current, user.id, app.repository.isWeightCurrentlyEngaged())) {
-                    TrainingHome.CLOSED -> Unit
-                    TrainingHome.RESUME -> openSessionPage(current)
-                    else -> showDialogOnce(TrainingHomeDialog.TAG) { TrainingHomeDialog.forOwner(user.id, switch = true) }
-                }
+            container.addView(profilePill(user, user.id == ui.activeUser?.id, isTrigger = true) { anchor ->
+                showProfileMenu(anchor, ui.users, ui.activeUser?.id, ::select)
             })
+        } else {
+            ui.users.forEach { user ->
+                container.addView(profilePill(user, user.id == ui.activeUser?.id) { select(user) })
+            }
         }
         binding.btnCalendar.visibility = if (ui.activeUser == null) View.GONE else View.VISIBLE
         binding.btnHome.visibility = binding.btnCalendar.visibility
@@ -3323,7 +3326,7 @@ class MainActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = if (isTrigger) null else if (isActive) {
+            background = if (isActive) {
                 GradientDrawable().apply {
                     setColor(ColorMath.withAlpha(userAccent, 0.16f))
                     cornerRadius = 12f * d
@@ -3347,7 +3350,7 @@ class MainActivity : AppCompatActivity() {
 
             addView(TextView(this@MainActivity).apply {
                 text = user.name.take(1).uppercase(Locale.US)
-                textSize = if (isTrigger) 24f else 12f
+                textSize = 12f
                 gravity = Gravity.CENTER
                 typeface = SwonalFonts.sans(this@MainActivity, p.fontFamily, FontRole.BLACK)
                 setTextColor(ColorMath.getContrastTextColor(userAccent))
@@ -3355,12 +3358,12 @@ class MainActivity : AppCompatActivity() {
                     shape = GradientDrawable.OVAL
                     setColor(userAccent)
                 }
-                layoutParams = LinearLayout.LayoutParams(dp(if (isTrigger) 42 else 26), dp(if (isTrigger) 42 else 26)).apply { marginEnd = dp(12) }
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(8) }
             })
 
             addView(TextView(this@MainActivity).apply {
-                text = if (isTrigger && !isActive) "Select profile ▾" else if (isTrigger) "${user.name}  ⌄" else user.name
-                textSize = if (isTrigger) 24f else 13f
+                text = if (isTrigger && !isActive) "Select profile ▾" else if (isTrigger) "${user.name} ▾" else user.name
+                textSize = 13f
                 typeface = SwonalFonts.sans(this@MainActivity, p.fontFamily, FontRole.BOLD)
                 setTextColor(p.textPrimary)
             })
@@ -3428,7 +3431,7 @@ class MainActivity : AppCompatActivity() {
         // Zero elevation on translucent cards prevents Android 6.0 (API 23) Mali-T860 sharp rectangular
         // shadow bleed behind rounded corners (especially visible in Light mode).
         trainingPanel.style(p)
-        binding.topStatusBar.background = null
+        binding.topStatusBar.background = p.surfaceCardDrawable(d, 18f)
         // Fade the media into the canvas. The playback buttons and metrics paint above this layer.
         binding.formDemoCard.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(p.bgCanvas, p.bgElevated, p.bgCanvas)

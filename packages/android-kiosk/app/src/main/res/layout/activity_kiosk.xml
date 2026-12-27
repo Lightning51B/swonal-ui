@@ -26,48 +26,75 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="28dp"
-            android:paddingVertical="0dp">
-            <LinearLayout
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="10dp">
+
+            <TextView
+                android:id="@+id/btnLiftHome"
+                android:layout_width="114dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="4dp"
+                android:gravity="center"
+                android:focusable="true"
+                android:textSize="21sp"
+                android:visibility="gone" />
+
+            <!-- Household Profile Switcher (dynamic user pills) -->
+            <HorizontalScrollView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1.1"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-                <TextView
-                    android:id="@+id/btnLiftHome"
-                    android:layout_width="114dp"
-                    android:layout_height="48dp"
-                    android:layout_marginEnd="4dp"
-                    android:gravity="center"
-                    android:focusable="true"
-                    android:textSize="21sp"
-                    android:visibility="gone" />
-                <HorizontalScrollView
-                    android:layout_width="0dp"
+                android:layout_weight="1"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/profilePillsContainer"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:scrollbars="none">
-                    <LinearLayout
-                        android:id="@+id/profilePillsContainer"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal" />
-                </HorizontalScrollView>
-            </LinearLayout>
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+
             <TextView
-                android:id="@+id/trainingContext"
-                android:layout_width="0dp"
-                android:layout_height="52dp"
-                android:layout_marginEnd="142dp"
-                android:maxLines="1"
-                app:autoSizeTextType="uniform"
-                app:autoSizeMinTextSize="16sp"
-                app:autoSizeMaxTextSize="27sp"
+                android:id="@+id/btnCalendar"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:gravity="center"
-                android:textSize="27sp"
-                android:layout_weight="1" />
+                android:text="Calendar" />
+
+            <!-- Partner Work-In Toggle -->
+            <LinearLayout
+                android:id="@+id/btnPartnerMode"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/ivPartnerIcon"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:src="@drawable/ic_users" />
+
+                <TextView
+                    android:id="@+id/tvPartnerLabel"
+                    android:maxWidth="150dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="Work In"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
             <!-- Audio controls (DEVICE volume + Voice) behind a button: only with the lifter's audio
                  layout on "Speaker button". A 48dp touch target; its background is inset 4dp in code
                  and the negative margins take the extra 4dp each side back, so it looks and sits like
@@ -84,6 +111,7 @@
                 android:contentDescription="Volume and voice"
                 android:focusable="true"
                 android:visibility="gone">
+
                 <ImageView
                     android:id="@+id/ivAudioControls"
                     android:layout_width="18dp"
@@ -91,35 +119,102 @@
                     android:layout_gravity="center"
                     android:src="@drawable/ic_volume" />
             </FrameLayout>
+
+            <!-- Companion Phone QR Trigger -->
+            <LinearLayout
+                android:id="@+id/btnCompanionQr"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp">
+
+                <ImageView
+                    android:id="@+id/ivCompanionQr"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:src="@drawable/ic_qr_code" />
+
+                <TextView
+                    android:id="@+id/tvCompanionQr"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="Phone"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Swocial Friends Feed Trigger (Icon-Only) -->
+            <FrameLayout
+                android:id="@+id/btnSwocial"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:id="@+id/ivSwocial"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_users" />
+            </FrameLayout>
+
+            <!-- History & PRs Trigger (Trophy Icon-Only) -->
+            <FrameLayout
+                android:id="@+id/btnHistory"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:id="@+id/ivHistory"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_trophy" />
+            </FrameLayout>
+
             <!-- Quick Preferences / Settings Trigger -->
             <FrameLayout
                 android:id="@+id/btnQuickPrefs"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="14dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
                 android:clickable="true"
                 android:focusable="true">
+
                 <ImageView
                     android:id="@+id/ivQuickPrefs"
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
                     android:layout_gravity="center"
                     android:src="@drawable/ic_settings" />
             </FrameLayout>
+
             <!-- Hardware Telemetry Status Dot Trigger (Tap for full Tonal CDC details) -->
             <LinearLayout
                 android:id="@+id/btnHardwareStatus"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="14dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
                 android:orientation="horizontal">
+
                 <View
                     android:id="@+id/statusDot"
-                    android:layout_width="15dp"
-                    android:layout_height="15dp" />
+                    android:layout_width="11dp"
+                    android:layout_height="11dp" />
+
                 <TextView
                     android:id="@+id/tvHardwareStatus"
                     android:layout_width="wrap_content"
@@ -131,6 +226,7 @@
                     android:visibility="gone" />
             </LinearLayout>
         </LinearLayout>
+
         <!-- 2. QUEUED WORKOUT + PROGRAM (warnings float over the cards below: warningStack) -->
         <!-- Queued Workout Banner -->
         <LinearLayout
@@ -2079,52 +2175,6 @@
                                 android:importantForAccessibility="no"
                                 android:src="@drawable/ic_chevron_right" />
                         </LinearLayout>
-                        <LinearLayout
-                            android:id="@+id/btnCompanionQr"
-                            android:layout_width="match_parent"
-                            android:layout_height="100dp"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center_vertical|start"
-                            android:orientation="horizontal"
-                            android:paddingHorizontal="20dp"
-                            android:layout_marginTop="12dp">
-                            <ImageView
-                                android:padding="12dp"
-                                android:layout_marginEnd="12dp"
-                                android:id="@+id/ivCompanionQr"
-                                android:layout_width="58dp"
-                                android:layout_height="58dp"
-                                android:src="@drawable/ic_qr_code" />
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_weight="1"
-                                android:layout_height="wrap_content"
-                                android:orientation="vertical">
-                                <TextView
-                                    android:maxLines="1"
-                                    android:ellipsize="end"
-                                    android:id="@+id/tvCompanionQr"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginStart="0dp"
-                                    android:text="Phone"
-                                    android:textSize="26sp"
-                                    android:textStyle="bold" />
-                                <TextView
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:text="Connect companion"
-                                    android:importantForAccessibility="no"
-                                    android:tag="quickSubtitle"
-                                    android:textSize="19sp" />
-                            </LinearLayout>
-                            <ImageView
-                                android:layout_width="24dp"
-                                android:layout_height="24dp"
-                                android:importantForAccessibility="no"
-                                android:src="@drawable/ic_chevron_right" />
-                        </LinearLayout>
                         <TextView
                             android:drawableEnd="@drawable/ic_chevron_right"
                             android:drawablePadding="14dp"
@@ -2142,53 +2192,6 @@
                             android:textSize="24sp"
                             android:textStyle="bold"
                             android:layout_marginTop="12dp" />
-                        <LinearLayout
-                            android:id="@+id/btnPartnerMode"
-                            android:layout_width="match_parent"
-                            android:layout_height="99dp"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center_vertical|start"
-                            android:orientation="horizontal"
-                            android:paddingHorizontal="20dp"
-                            android:visibility="gone"
-                            android:layout_marginTop="12dp">
-                            <ImageView
-                                android:padding="12dp"
-                                android:layout_marginEnd="12dp"
-                                android:id="@+id/ivPartnerIcon"
-                                android:layout_width="58dp"
-                                android:layout_height="58dp"
-                                android:src="@drawable/ic_users" />
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_weight="1"
-                                android:layout_height="wrap_content"
-                                android:orientation="vertical">
-                                <TextView
-                                    android:maxLines="1"
-                                    android:ellipsize="end"
-                                    android:id="@+id/tvPartnerLabel"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginStart="0dp"
-                                    android:text="Work In"
-                                    android:textSize="26sp"
-                                    android:textStyle="bold" />
-                                <TextView
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:text="Train with another profile"
-                                    android:importantForAccessibility="no"
-                                    android:tag="quickSubtitle"
-                                    android:textSize="19sp" />
-                            </LinearLayout>
-                            <ImageView
-                                android:layout_width="24dp"
-                                android:layout_height="24dp"
-                                android:importantForAccessibility="no"
-                                android:src="@drawable/ic_chevron_right" />
-                        </LinearLayout>
                         <TextView
                             android:drawableStart="@drawable/ic_settings"
                             android:drawableEnd="@drawable/ic_chevron_right"
@@ -2243,52 +2246,6 @@
                             android:layout_height="wrap_content"
                             android:orientation="vertical"
                             android:visibility="gone">
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:gravity="center"
-                                android:orientation="horizontal">
-                                <TextView
-                                    android:id="@+id/btnCalendar"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="48dp"
-                                    android:paddingStart="12dp"
-                                    android:paddingEnd="12dp"
-                                    android:gravity="center"
-                                    android:text="Calendar" />
-                                <!-- Partner Work-In Toggle -->
-                                <!-- Companion Phone QR Trigger -->
-                                <!-- Swocial Friends Feed Trigger (Icon-Only) -->
-                                <FrameLayout
-                                    android:id="@+id/btnSwocial"
-                                    android:layout_width="40dp"
-                                    android:layout_height="40dp"
-                                    android:layout_marginStart="8dp"
-                                    android:clickable="true"
-                                    android:focusable="true">
-                                    <ImageView
-                                        android:id="@+id/ivSwocial"
-                                        android:layout_width="18dp"
-                                        android:layout_height="18dp"
-                                        android:layout_gravity="center"
-                                        android:src="@drawable/ic_users" />
-                                </FrameLayout>
-                                <!-- History & PRs Trigger (Trophy Icon-Only) -->
-                                <FrameLayout
-                                    android:id="@+id/btnHistory"
-                                    android:layout_width="40dp"
-                                    android:layout_height="40dp"
-                                    android:layout_marginStart="8dp"
-                                    android:clickable="true"
-                                    android:focusable="true">
-                                    <ImageView
-                                        android:id="@+id/ivHistory"
-                                        android:layout_width="18dp"
-                                        android:layout_height="18dp"
-                                        android:layout_gravity="center"
-                                        android:src="@drawable/ic_trophy" />
-                                </FrameLayout>
-                            </LinearLayout>
                             <LinearLayout
                                 android:id="@+id/programStrip"
                                 android:layout_width="match_parent"

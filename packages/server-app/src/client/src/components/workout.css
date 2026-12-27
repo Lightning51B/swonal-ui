@@ -1,12 +1,9 @@
-.workout-header button[aria-label^="Switch profile"] {
-  background: transparent !important;
-  box-shadow: none !important;
-  gap: 18px;
-  max-width: 310px;
+.workout-header .console-back { flex:none; font-size:22px; min-height:56px; }
+.workout-header > div > button { white-space:nowrap; }
+.workout-header button[aria-label^="Work In"] {
+  padding-inline:8px; gap:6px; white-space:nowrap; max-width:190px; overflow:hidden;
 }
-.workout-header button[aria-label^="Switch profile"] span { font-size: 30px; }
-.workout-header button[aria-label^="Switch profile"] span:first-child { width: 54px; height: 54px; }
-.workout-header button[aria-label^="Switch profile"] svg { width: 28px; height: 28px; color: var(--accent-ink); }
+.workout-header .overflow-x-auto > button[aria-pressed] {padding-inline:10px; gap:6px}
 .workout-tile {
   border: 2px solid color-mix(in srgb, var(--text-muted) 20%, transparent);
   background: color-mix(in srgb, var(--bg-surface-solid) 88%, #477599);
@@ -99,7 +96,6 @@
 .console-summary button { min-height:72px; }
 .console-summary .rounded-2xl { padding:26px; }
 .console-page:has(.profile-grid) {gap:18px;padding-bottom:16px}
-.console-account .console-avatar {width:54px;font-size:26px;margin:0;border-width:2px}
 .console-window[open] {display:flex;flex-direction:column;padding-bottom:0}
 .console-window[open]>:not([hidden]) {flex-shrink:0}
 .console-status {display:flex;align-items:center;justify-content:space-between;margin-top:auto;background:var(--bg-canvas);position:sticky;bottom:0;z-index:10;font-size:23px;padding:12px 18px;color:var(--text-muted)}
