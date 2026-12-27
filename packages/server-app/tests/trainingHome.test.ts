@@ -53,7 +53,7 @@ describe('Kiosk training home', () => {
   });
 });
 
-import { WorkoutPreview, sameSlot, needsSetup, restDestination, RecoveryPage, type Plan, SessionPage } from '../src/client/src/components/ConsoleTraining';
+import { UpcomingMovement, WorkoutPreview, sameSlot, needsSetup, restDestination, RecoveryPage, type Plan, SessionPage } from '../src/client/src/components/ConsoleTraining';
 import type { RoutineStep } from '../src/client/src/types';
 
 describe('console transitions', () => {
@@ -193,4 +193,17 @@ it('previews program movements with the prescribed accessory, cue and distinct s
     expect(html).toContain(value);
   }
   expect(html).not.toContain('Use exercise');
+});
+
+it('shows the upcoming demo and keeps the prescription visible without media', () => {
+  const step = {exerciseId:'curl',setNumber:2,totalSetsInItem:4,targetReps:12,note:'Pin elbows',accessory:'ROPE'};
+  const preview = (mediaUrl?:string) => renderToStaticMarkup(createElement(UpcomingMovement,{
+    exercise:{id:'curl',name:'Bicep Curl',mediaUrl,accessory:'HANDLES'} as any,step:step as any,
+  }));
+  expect(preview('/curl.mp4')).toContain('<video');
+  expect(preview('/curl.svg')).toContain('/curl.svg');
+  const fallback = preview();
+  for (const value of ['Form demo unavailable','Bicep Curl','Set 2 of 4','12 reps','ROPE','Pin elbows']) {
+    expect(fallback).toContain(value);
+  }
 });

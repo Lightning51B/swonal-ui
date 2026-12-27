@@ -155,7 +155,7 @@ class WorkoutScreenLayoutXmlTest {
             val inside = byId(card)!!.descendantIds()
             ids.forEach { assertTrue(it in inside, "$card does not hold $it") }
         }
-        assertHolds("topStatusBar", "btnLiftHome", "profilePillsContainer", "btnCalendar", "btnPartnerMode",
+        assertHolds("topStatusBar", "btnLiftHome", "profilePillsContainer", "btnWorkoutHome", "btnCalendar", "btnPartnerMode",
             "btnAudioControls", "btnCompanionQr", "btnSwocial", "btnHistory", "btnQuickPrefs", "btnHardwareStatus")
         assertEquals("18dp", byId("ivQuickPrefs")!!.getAttribute("android:layout_width"))
         assertEquals("40dp", byId("btnQuickPrefs")!!.getAttribute("android:layout_height"))
@@ -163,6 +163,11 @@ class WorkoutScreenLayoutXmlTest {
         assertHolds("guidedNav", "btnPrevExercise", "guidedSet", "btnNextExercise")
         assertHolds("nextRow", "upNextCard")
         assertHolds("liftSelectors", "modeSelector", "assistSelector", "setupSelector")
+        assertHolds("trainingPanelScroll", "upcomingPreview")
+        val preview = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File("src/main/res/layout/upcoming_preview.xml")).documentElement
+        assertEquals(listOf("upcomingMedia", "previewSummary"), preview.children().map { it.id() })
+        assertTrue("previewSummary" !in byId("telemetryStrip")!!.descendantIds())
         assertHolds("trainingPanel", "setupCard", "precisionRow", "quickTools", "closeTrainingPanel")
         assertHolds("precisionRow", "btnStepMinusLarge", "btnStepMinusSmall", "btnStepPlusSmall", "btnStepPlusLarge")
         assertHolds("quickTools", "musicDock", "programStrip")

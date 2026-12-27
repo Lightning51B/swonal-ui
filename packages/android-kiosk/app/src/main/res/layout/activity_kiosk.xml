@@ -54,6 +54,21 @@
                     android:orientation="horizontal" />
             </HorizontalScrollView>
 
+            <FrameLayout
+                android:id="@+id/btnWorkoutHome"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="Home"
+                android:visibility="gone">
+                <View
+                    android:id="@+id/workoutHomeIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_gravity="center" />
+            </FrameLayout>
+
             <TextView
                 android:id="@+id/btnCalendar"
                 android:layout_width="wrap_content"
@@ -817,14 +832,6 @@
                                     android:textStyle="bold" />
                             </LinearLayout>
                         </LinearLayout>
-                        <TextView
-                            android:id="@+id/previewSummary"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:lineSpacingExtra="12dp"
-                            android:paddingVertical="20dp"
-                            android:textSize="24sp"
-                            android:visibility="gone" />
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -1472,6 +1479,9 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_horizontal"
                     android:orientation="vertical">
+                    <include
+                        android:id="@+id/upcomingPreview"
+                        layout="@layout/upcoming_preview" />
                     <include
                         android:id="@+id/setupCard"
                         layout="@layout/training_setup" />

@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui
 
+import com.swonal.kiosk.ui.views.MovementPreview
 import com.swonal.kiosk.ui.views.styleConsoleBack
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -25,7 +26,7 @@ import com.swonal.kiosk.theme.SwonalFonts
 import com.swonal.kiosk.theme.SwonalPalette
 
 /** One transient edit, scoped to the lifter and the set that opened it. */
-internal class TrainingPanel(private val views: ActivityKioskBinding, private val repo: SwonalRepository) {
+internal class TrainingPanel(private val host: MainActivity, private val views: ActivityKioskBinding, private val repo: SwonalRepository) {
     private enum class Page(val title: String) {
         MODE("Resistance & assist"), SETUP("Exercise setup"), PRECISION("Adjust resistance"),
         REPS("Edit reps"), PREVIEW("Up next"), QUICK("Quick controls")
@@ -96,7 +97,9 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
         rightCableBar.tallTrack = !visible
     }
 
-    fun preview() = open(Page.PREVIEW)
+    fun preview() {
+        if (repo.workoutScreenMayChange()) open(Page.PREVIEW)
+    }
 
     fun precision() = open(Page.PRECISION)
 
@@ -134,7 +137,7 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
         deviceLabel.setTextColor(p.textMuted)
         weightRange.setTextColor(p.textMuted)
         targetUnits.setTextColor(p.textMuted)
-        previewSummary.setTextColor(p.textPrimary)
+        upcomingPreview.previewSummary.setTextColor(p.textPrimary)
         restSummary.root.background = p.solidSurfaceDrawable(scale, 22f)
         restSummary.restHeading.setTextColor(p.textPrimary)
         restSummary.restTime.setTextColor(p.textPrimary)
@@ -166,6 +169,7 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
     fun close(): Boolean {
         if (page == null) return false
         page = null
+        views.upcomingPreview.upcomingMedia.removeAllViews()
         views.panelBackdrop.visibility = View.GONE
         views.mainColumn.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         return true
@@ -192,15 +196,27 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
         reps = initialReps
         page = next
         with(views) {
-            previewSummary.visibility = visible(next == Page.PREVIEW)
+            upcomingPreview.upcomingMedia.removeAllViews()
+            upcomingPreview.root.visibility = visible(next == Page.PREVIEW)
             if (next == Page.PREVIEW) {
                 val ui = repo.uiStateFlow.value
                 val step = ui.nextStep
                 val exercise = ui.nextExercise
                 if (step == null || exercise == null) { close(); return }
                 val accessory = ui.accessoryFor(exercise, step, ui.nextLifterId)
-                previewSummary.text = "${exercise.name} · Set ${step.setNumber} of ${step.totalSetsInItem}\n" +
-                    "${step.targetLabel()}\n$accessory · ${ArmPositionSets.targetCoords(exercise)}"
+                val url = host.resolveMediaUrl(ui.serverUrl, exercise.mediaUrl)
+                if (url != null) {
+                    val demo = MovementPreview(host, host, palette, ui.serverUrl)
+                    upcomingPreview.upcomingMedia.addView(demo, -1, -2)
+                    demo.demo(url)
+                }
+                upcomingPreview.previewSummary.text = listOfNotNull(
+                    "${exercise.name} · Set ${step.setNumber} of ${step.totalSetsInItem}",
+                    step.targetLabel(),
+                    "$accessory · ${ArmPositionSets.targetCoords(exercise)}",
+                    if (url == null) "Form demo unavailable" else null,
+                    step.note ?: exercise.notes
+                ).joinToString("\n")
             }
             extraTools.visibility = View.GONE
             moreTools.text = "Settings"

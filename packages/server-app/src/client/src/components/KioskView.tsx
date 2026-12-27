@@ -1,7 +1,7 @@
 import { ExerciseLibrary } from './ExerciseLibrary';
 import { ConsoleBack } from './ConsoleBack';
 import './workout.css';
-import { MovementPage, WorkoutPreview, SessionPage, RecoveryPage, needsSetup, restDestination, type Selection } from './ConsoleTraining';
+import { UpcomingMovement, MovementPage, WorkoutPreview, SessionPage, RecoveryPage, needsSetup, restDestination, type Selection } from './ConsoleTraining';
 import { MAX_LOGGED_REPS } from '../utils/setReps';
 import { balanceAngle } from '../utils/balanceAngle';
 import { FreeLiftBack, ProfilePage, TrainingHome, trainingInProgress } from './TrainingHome';
@@ -80,6 +80,7 @@ import {
   Rewind,
   Scale,
   Send,
+  House,
   Settings,
   SkipForward,
   Sliders,
@@ -113,7 +114,6 @@ import {
 import { soundEngine } from '../utils/soundEngine';
 import { sidesOf, sidesRepsSuffix, sidesTag, upNextLabel } from '../utils/sidesLabel';
 import { armsMatchExercise, formatArmTarget } from '../utils/armPositions';
-import { resolveAccessory } from '../utils/accessories';
 import { ATTACHMENT_BUTTONS, accessoryLabel } from '../utils/accessoryLabels';
 import { assistPart, weightPart, label as modeLabel } from '../utils/modeCombos';
 import { pillModePick, isAssistMode, isPillLit, liveModeLabel, MODE_PILLS } from '../utils/modePicks';
@@ -1267,6 +1267,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const nextExercise = nextStep
     ? exercises.find((e) => e.id === nextStep.exerciseId) ?? null
     : null;
+  useLayoutEffect(() => {
+    if (!nextExercise || !nextStep) setPanel(current => current === 'Preview' ? null : current);
+  }, [nextExercise, nextStep]);
   const shownWeightLb = telemetry.weight_enabled
     ? telemetry.applied_resistance_lb
     : telemetry.target_weight_lb;
@@ -1378,6 +1381,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             weightEnabled={telemetry.weight_enabled || !!safetyEvent}
           />
 
+          {activeUser && routineSteps.length > 0 && <button type="button" aria-label="Home" title="Home"
+            className="elevated-pill px-4 py-3 rounded-2xl flex items-center shrink-0 hover:opacity-90 transition"
+            disabled={telemetry.weight_enabled || !!safetyEvent} onClick={() => openLibrary('routines', true)}>
+            <House size={20} style={{color:'var(--accent-ink)'}}/>
+          </button>}
           {activeUser && swonal.programsAvailable && <button type="button" className="elevated-pill rounded-full px-2 min-h-12 font-bold text-sm"
             disabled={telemetry.weight_enabled} onClick={() => openLibrary('programs')}>Calendar</button>}
           <WorkInControl
@@ -2153,17 +2161,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 style={{ background: 'color-mix(in srgb, var(--bg-canvas) 86%, #668ab0)', borderColor: 'color-mix(in srgb, var(--text-muted) 35%, transparent)' }}
                 onClick={event => event.stopPropagation()}>
                 <div className="flex justify-between items-center mb-7">
-                  <h2 className="font-bold text-[40px]">{panel}</h2>
+                  <h2 className="font-bold text-[40px]">{panel === 'Preview' ? 'Up next' : panel}</h2>
                   <button aria-label="Close" onClick={() => setPanel(null)} className="size-16 elevated-pill rounded-2xl text-4xl">×</button>
                 </div>
-              {panel === 'Preview' && nextExercise && nextStep && (
-                <div className="text-[28px] space-y-5">
-                  <h3 className="text-4xl font-bold">{nextExercise.name} · Set {nextStep.setNumber}</h3>
-                  <p>{resolveAccessory(nextExercise.accessory, nextStep.accessory)} · {formatArmTarget(nextExercise)}</p>
-                  <p>{!isTimedOnly(nextStep) && `${nextStep.targetReps} reps `}{nextStep.targetSeconds && `${nextStep.targetSeconds} sec`}</p>
-                  {nextStep.note && <p>{nextStep.note}</p>}
-                </div>
-              )}
+              {panel === 'Preview' && nextExercise && nextStep &&
+                <UpcomingMovement exercise={nextExercise} step={nextStep}/>}
               {panel === 'Edit reps' && <div className="flex items-center justify-center gap-16 text-6xl font-bold">
                 <button className="elevated-pill size-28 rounded-3xl" aria-label="Subtract rep" disabled={!draftReps} onClick={() => setDraftReps(n => n - 1)}>−</button>
                 <output>{draftReps}</output>

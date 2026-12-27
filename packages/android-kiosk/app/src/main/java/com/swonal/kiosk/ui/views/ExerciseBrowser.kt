@@ -306,7 +306,7 @@ internal open class MovementPreview(
         },-1,dp(58))
     }
 
-    private fun demo(url: String) {
+    internal fun demo(url: String) {
         val media = if (url.substringBefore('?').substringAfterLast('.').lowercase() in listOf("mp4","webm")) {
             val screen = PlayerView(host)
             video = owner.lifecycleScope.launch {

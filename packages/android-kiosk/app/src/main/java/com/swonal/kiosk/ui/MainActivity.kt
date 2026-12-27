@@ -137,7 +137,7 @@ private const val NO_ARM_TARGET_KEY = "no-exercise"
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityKioskBinding
-    private val trainingPanel by lazy { TrainingPanel(binding, app.repository) }
+    private val trainingPanel by lazy { TrainingPanel(this, binding, app.repository) }
     private val programStrip by lazy { ProgramStrip(binding.programStrip, app.repository, { currentPalette },
         open = ::showProgram) }
     private lateinit var floatingTrainerCamera: FloatingTrainerCamera
@@ -467,6 +467,9 @@ class MainActivity : AppCompatActivity() {
             if (!ui.authRequired && !ui.authChecking && !app.repository.isWeightCurrentlyEngaged()) {
                 showDialogOnce(TrainingHomeDialog.TAG) { TrainingHomeDialog.forOwner(owner) }
             }
+        }
+        binding.btnWorkoutHome.setOnClickListener {
+            if (app.repository.workoutScreenMayChange()) binding.btnHome.performClick()
         }
         binding.btnCalendar.setOnClickListener { showProgram(null, null) }
         observeStateFlows()
@@ -1570,6 +1573,7 @@ class MainActivity : AppCompatActivity() {
 
         // Tactile press-scale, opacity dip & haptic/click feedback on all interactive kiosk buttons
         PressFeedback.attach(
+            binding.btnWorkoutHome,
             binding.btnPartnerMode,
             binding.btnAudioControls,
             binding.btnCompanionQr,
@@ -2860,7 +2864,12 @@ class MainActivity : AppCompatActivity() {
         val home = binding.btnLiftHome
         if (mayChange) home.visibility = if (showHome) View.VISIBLE else View.GONE
         else if (!showHome && home.visibility == View.VISIBLE) home.visibility = View.INVISIBLE
-        pendingStepLayout = guided != (binding.guidedNav.visibility != View.GONE) ||
+        val workoutHome = binding.btnWorkoutHome
+        val showWorkoutHome = guided && ui.activeUser != null
+        if (mayChange) workoutHome.visibility = if (showWorkoutHome) View.VISIBLE else View.GONE
+        else if (!showWorkoutHome && workoutHome.visibility == View.VISIBLE) workoutHome.visibility = View.INVISIBLE
+        pendingStepLayout = workoutHome.visibility != (if (showWorkoutHome) View.VISIBLE else View.GONE) ||
+            guided != (binding.guidedNav.visibility != View.GONE) ||
             home.visibility != (if (showHome) View.VISIBLE else View.GONE)
         if (pendingStepLayout && mayChange) {
             binding.guidedNav.visibility = if (guided) View.VISIBLE else View.GONE
@@ -3553,6 +3562,18 @@ class MainActivity : AppCompatActivity() {
         binding.ivSwocial.setColorFilter(p.accentInk)
         binding.btnHistory.background = p.elevatedPillDrawable(d, 12f)
         binding.ivHistory.setColorFilter(p.accentInk)
+        binding.btnWorkoutHome.background = InsetDrawable(p.elevatedPillDrawable(d, 12f), (4 * d).toInt())
+        val house = androidx.core.graphics.PathParser.createPathFromPathData(
+            "M3 10L12 2L21 10V21H15V14H9V21H3Z"
+        )
+        binding.workoutHomeIcon.background = android.graphics.drawable.ShapeDrawable(
+            android.graphics.drawable.shapes.PathShape(house, 24f, 24f)
+        ).apply {
+            paint.color = p.accentInk
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeJoin = android.graphics.Paint.Join.ROUND
+            paint.strokeWidth = 2f
+        }
         binding.btnQuickPrefs.background = p.elevatedPillDrawable(d, 12f)
         binding.ivQuickPrefs.setColorFilter(p.accentInk)
         audioPopup?.dismiss()

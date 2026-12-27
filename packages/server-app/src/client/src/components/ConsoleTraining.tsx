@@ -3,6 +3,7 @@ import { ConsoleBack } from './ConsoleBack';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { flattenTemplateBlocks, type useSwonalState } from '../hooks/useSwonalState';
 import type { Exercise, RoutineStep, WorkoutTemplate } from '../types';
+import { resolveAccessory } from '../utils/accessories';
 import { formatArmTarget } from '../utils/armPositions';
 import { isBarExerciseId, shownWeight, totalSuffix } from '../utils/barWeight';
 import { formatDisplayWeight } from '../utils/units';
@@ -40,6 +41,16 @@ function Demo({exercise}: {exercise: Exercise}) {
     <video key={exercise.id} className="console-demo" src={exercise.mediaUrl} muted loop playsInline autoPlay
       onClick={e=>{const video=e.currentTarget; if(video.paused) void video.play(); else video.pause();}}/> :
     <img className="console-demo" src={exercise.mediaUrl} alt={exercise.name}/>;
+}
+
+export function UpcomingMovement({exercise,step}: {exercise:Exercise; step:RoutineStep}) {
+  return <div className="text-[28px] space-y-5">
+    {exercise.mediaUrl ? <Demo exercise={exercise}/> : <p>Form demo unavailable</p>}
+    <h3 className="text-4xl font-bold">{exercise.name} · Set {step.setNumber} of {step.totalSetsInItem}</h3>
+    <p>{target(step)}</p>
+    <p>{resolveAccessory(exercise.accessory,step.accessory)} · {formatArmTarget(exercise)}</p>
+    <p>{step.note ?? exercise.notes}</p>
+  </div>;
 }
 
 export function MovementPage({exercise, step, state, back, ready, busy, error, backLabel='Workout preview', inspecting}: {
