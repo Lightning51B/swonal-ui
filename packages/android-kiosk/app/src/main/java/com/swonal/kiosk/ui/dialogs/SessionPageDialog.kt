@@ -125,7 +125,12 @@ class SessionPageDialog : BaseSwonalDialog() {
         lastUi = null
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { repo.telemetryFlow.collect { if (it.weightEnabled) dismissAllowingStateLoss() } }
+                launch {
+                    repo.telemetryFlow.collect { frame ->
+                        if (frame.weightEnabled) dismissAllowingStateLoss()
+                        else recovery?.updateArms?.invoke(frame)
+                    }
+                }
                 launch { repo.localDaemon.localTelemetry.collect { if (it.weightEnabled) dismissAllowingStateLoss() } }
                 repo.uiStateFlow.collect { ui ->
                     if (!valid(ui)) {
@@ -140,6 +145,7 @@ class SessionPageDialog : BaseSwonalDialog() {
                     if (screen != null) {
                         if (previous == null) {
                             screen.showTarget(ui)
+                            screen.updateArms?.invoke(repo.telemetryFlow.value)
                             loadDemo(screen,ui)
                         }
                         if (changed) screen.result(ui,ui.lastSet(),selected != null)

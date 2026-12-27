@@ -69,7 +69,8 @@ describe('console transitions', () => {
   it('keeps form media separate from the next movement’s arm targets', () => {
     const ex = {id:'curl',catalogKey:'bicep-curl',name:'Bicep Curl',mediaUrl:'/media/curl.svg',accessory:'HANDLES',
       recommendedHeight:1,recommendedAngle:1,recommendedRotation:4,allowedRotations:[4,5]};
-    const state = {sessions:[],sessionState:{activeSessionId:'s'},restSecondsRemaining:59,activeExercise:ex};
+    const state = {sessions:[],sessionState:{activeSessionId:'s'},restSecondsRemaining:59,activeExercise:ex,
+      telemetry:{arm_positions:{height:{left:4,right:1},rotation:{left:2,right:5},angle:{left:1,right:2}}}};
     const render = (showDemoPip:boolean) => renderToStaticMarkup(createElement(RecoveryPage,{
       state:{...state,showDemoPip} as any,back:()=>{},review:()=>{},ready:()=>{},
     }));
@@ -80,6 +81,12 @@ describe('console transitions', () => {
     expect(html).toContain('/media/curl.svg');
     expect(html).not.toContain('<video');
     expect(html).toContain('Arm configuration');
+    expect(html).toContain('Arm positions');
+    expect(html).toContain('>H4</tspan>');
+    expect(html).toContain('>R5</tspan>');
+    expect(html).toContain('>A2</tspan>');
+    expect(html).toContain('>L</text>');
+    expect(html).toContain('>R</text>');
     expect(html.indexOf('Form demo')).toBeLessThan(html.indexOf('Arm configuration'));
     expect(render(false)).not.toContain('/media/curl.svg');
     expect(render(false)).toContain('H1 R4–5 A1');

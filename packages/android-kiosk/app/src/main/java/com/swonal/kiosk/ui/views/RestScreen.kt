@@ -15,7 +15,9 @@ import android.widget.ImageButton
 import android.widget.TextView
 import androidx.core.widget.TextViewCompat
 import com.swonal.kiosk.R
-import com.swonal.kiosk.model.ArmPositionSets
+import com.swonal.kiosk.model.ArmSetupDiagram
+import com.swonal.kiosk.model.ArmSetupDiagramState
+import com.swonal.kiosk.model.TelemetryFrame
 import com.swonal.kiosk.model.BarWeight
 import com.swonal.kiosk.model.SetLog
 import com.swonal.kiosk.model.Units
@@ -147,6 +149,9 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         sheet.scaleY = scale
     }
 
+    var updateArms: ((TelemetryFrame) -> Unit)? = null
+        private set
+
     fun showTarget(ui: KioskUiState) {
         val ex = ui.activeExercise ?: run { demo.visibility = GONE; return }
         val step = ui.currentStep
@@ -159,10 +164,28 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         demo.visibility = if (showMedia) VISIBLE else GONE
         val x = if (showMedia) 595 else 45
         val w = if (showMedia) 310 else 858
-        val targets = if (cable) "$attachment  ·  ${ArmPositionSets.targetCoords(ex)}" else attachment
-        sheet.textAt(targets,x,demoTop,w,40,23,p.textMuted,true)
-        sheet.textAt(ex.name.uppercase(),x,demoTop+54,w,38,20,p.accentInk,true)
-        if (cable) sheet.put(RestArmTarget(context,p,ex),x,demoTop+87,w,217)
+        sheet.textAt(attachment,x,demoTop,w,40,23,p.textMuted,true)
+        if (cable) {
+            val target = ex.copy(accessory = attachment)
+            val diagram = ArmSetupDiagramView(context).apply {
+                applyPalette(p)
+                background = panel()
+            }
+            // The setup view measures in dp, while the rest sheet uses fixed artwork coordinates.
+            val width = maxOf(w, (228 * resources.displayMetrics.density).toInt())
+            val scale = w.toFloat() / width
+            diagram.pivotX = 0f
+            diagram.pivotY = 0f
+            diagram.scaleX = scale
+            diagram.scaleY = scale
+            sheet.put(diagram, x, demoTop + 60, width, (212 / scale).toInt())
+            var previous: ArmSetupDiagramState? = null
+            updateArms = { frame ->
+                val state = ArmSetupDiagram.build(frame, target, previous)
+                previous = state
+                diagram.update(state)
+            }
+        }
         sheet.textAt(step?.note ?: ex.notes.orEmpty(),x,demoTop+300,w,55,20,p.textMuted,true).maxLines = 2
         demo.bringToFront()
     }
