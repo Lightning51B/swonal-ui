@@ -1,3 +1,4 @@
+import { ConsoleCatalog } from './ConsoleCatalog';
 import { ConsolePrograms } from './ConsolePrograms';
 import { readCurrentTemplate } from '../utils/workoutStart';
 import { useProgramShelf } from './useProgramShelf';
@@ -467,6 +468,7 @@ export async function readPlans(userId: string, signal: AbortSignal): Promise<Pl
 export function TrainingPrograms({
   initialWorkouts = false,
   consolePage = false,
+  closeCatalog,
   initialProgram,
   beginSelection,
   sessions,
@@ -489,6 +491,7 @@ export function TrainingPrograms({
   sessions: readonly unknown[];
   initialWorkouts?: boolean;
   consolePage?: boolean;
+  closeCatalog?: ()=>void;
   initialProgram?: string;
   companion?: 'available' | 'locked';
   server?: boolean;
@@ -496,7 +499,7 @@ export function TrainingPrograms({
   onStart: (template: WorkoutTemplate, plan?: Plan, extra?: string) => void;
 }) {
   const [plans, setPlans] = useState<Plan[]>([]);
-  const [browsing, setBrowsing] = useState(false);
+  const [browsing, setBrowsing] = useState(consolePage && !initialWorkouts && !initialProgram);
   useEffect(() => {
     if (companion === 'locked') {
       setBrowsing(false);
@@ -606,7 +609,7 @@ export function TrainingPrograms({
     return () => c.abort();
   }, [reload]);
 
-  const [order, setOrder] = useState('All');
+  const [order, setOrder] = useState(consolePage && !initialProgram && !initialWorkouts ? 'Recommended' : 'All');
   const [highLoad, setHighLoad] = useState<string[]>([]);
   useEffect(() => {
     if (order !== 'Recommended') return;
@@ -743,10 +746,19 @@ export function TrainingPrograms({
   }
 
   if (consolePage && !editing && !advanced) {
-    return workouts ? <section className="console-page"><h1>Choose a workout</h1>
+    if (browsing) return <ConsoleCatalog library={library} programs={visibleLibrary} filtersValue={saved.filters}
+      update={update} stars={saved.stars} shelf={shelf} order={order} setOrder={setOrder} notice={offline || error}
+      detail={renderReference} exit={to=>{
+        if (to==='close') return closeCatalog?.();
+        setBrowsing(false);
+        clearFilters();
+        setWorkouts(to==='workouts');
+        if(to==='create'){setEditing(true);setWeeks([[]]);setReference(undefined);setPreferred([]);setError('');}
+      }}/>;
+    return workouts ? <section className="console-page"><button data-program-back onClick={()=>{setWorkouts(false);setBrowsing(true);}}>‹ Program library</button><h1>Choose a workout</h1>
       <CatalogWorkouts preview saved={routines} beginSelection={beginSelection} key={reload} userId={userId}
         disabled={busy || pending} queue={false} onStart={onStart}/></section>
-      : <ConsolePrograms initial={initialProgram} plans={plans} library={library} templates={byId}
+      : <ConsolePrograms browse={()=>{clearFilters();setBrowsing(true);}} initial={initialProgram} plans={plans} library={library} templates={byId}
           busy={busy || pending} notice={error} advanced={()=>setAdvanced(true)}
           renderReference={renderReference} preview={(p,t)=>void startCurrent(p,t)}/>;
   }

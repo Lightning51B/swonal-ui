@@ -107,3 +107,23 @@ describe('console transitions', () => {
     expect(html).toContain('Resume Free Lift');
   });
 });
+
+import { ConsoleCatalog } from '../src/client/src/components/ConsoleCatalog';
+describe('Kiosk program library', () => {
+  it('uses the filtered program count, actual schedule and saved favorites', () => {
+    const plan = {id:'one',name:'Build Power',level:'Advanced',weeks:4,workouts:19,workoutsPerWeek:5,
+      maxSeconds:1499,goals:'Build Muscle,Strength'};
+    const library = [plan,{...plan,id:'two',name:'Balance',goals:'Get Lean'}];
+    const html = renderToStaticMarkup(createElement(ConsoleCatalog,{
+      library,programs:library,filtersValue:{Goal:'Build Muscle'},stars:['one'],order:'All',
+      exit:()=>{},detail:()=>null,shelf:()=>{},update:()=>{},setOrder:()=>{},
+    }));
+    expect(html).toContain('1 program');
+    expect(html).toContain('Favorite Build Power" aria-pressed="true"');
+    expect(html).not.toContain('Favorite Balance');
+    expect(html).toContain('Up to 25 min');
+    expect(html).toContain('>19</b>');
+    expect(html).toContain('Grid view');
+    expect(html).toContain('List view');
+  });
+});

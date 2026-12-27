@@ -2976,7 +2976,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
         )}
         {libraryTab === 'programs' && swonal.programsAvailable ? (
-          activeUser && swonal.programsAvailable && <TrainingPrograms consolePage initialProgram={initialProgram} initialWorkouts={initialWorkouts} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
+          activeUser && swonal.programsAvailable && <TrainingPrograms consolePage closeCatalog={()=>libraryDialogRef.current?.close()} initialProgram={initialProgram} initialWorkouts={initialWorkouts} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
             busy={swonal.busy !== null} onStart={showPreview}/>
         ) : libraryTab !== 'exercises' ? (
           <div className="space-y-4">

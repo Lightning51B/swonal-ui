@@ -7,6 +7,7 @@ import type { Plan } from './ConsoleTraining';
 interface Props {
   plans: Plan[];
   library: Reference[];
+  browse: ()=>void;
   templates: Map<string,WorkoutTemplate>;
   initial?: string;
   advanced: () => void;
@@ -16,7 +17,7 @@ interface Props {
   preview: (program:Plan, workout:WorkoutTemplate)=>void;
 }
 
-export function ConsolePrograms({plans,library,templates,initial,advanced,busy,notice,renderReference,preview}: Props) {
+export function ConsolePrograms({plans,browse,library,templates,initial,advanced,busy,notice,renderReference,preview}: Props) {
   const [open,setOpen] = useState(initial);
   const [query,search] = useState('');
   const [goal,filter] = useState('All');
@@ -24,13 +25,11 @@ export function ConsolePrograms({plans,library,templates,initial,advanced,busy,n
   const [length,setLength] = useState(0);
   const [frequency,setFrequency] = useState(0);
   const [enrolled,setEnrolled] = useState(false);
-  const [limit,more] = useState(16);
   const current = plans.find(p=>p.id===open);
   const reference = library.find(p=>'library/'+p.id===open);
   const matches = (text:string) => text.toLowerCase().includes(query.trim().toLowerCase()) &&
     (goal==='All' || text.toLowerCase().includes(goal.toLowerCase()));
   const fits = (weeks:number,days:number) => (!length || weeks<=length) && (!frequency || frequency===days);
-  const visible = library.filter(p=>!enrolled && fits(p.weeks,p.workoutsPerWeek) && matches([p.name,p.description,p.goals,p.level,p.trainingType].join(' ')));
   const mine = plans.filter(p=>(!enrolled || p.run?.status==='active') && fits(p.weeks.length,Math.max(...p.weeks.map(w=>w.length))) && matches([p.name,p.description,p.level].join(' ')));
   const back = <button data-program-back className="console-row" onClick={()=>{setOpen(undefined);setWeek(undefined);}}>‹ Programs</button>;
   if (reference) return <section className="console-page">{back}<h1>{reference.name}</h1>
@@ -76,8 +75,8 @@ export function ConsolePrograms({plans,library,templates,initial,advanced,busy,n
     </section>;
   }
   return <section className="console-page">
-    <h1>Explore programs</h1><p>Choose a plan for your training goals.</p>
-    <input className="console-row" placeholder="Search programs" value={query} onChange={e=>{search(e.target.value);more(16);}}/>
+    <h1>My programs</h1><button className="console-action" onClick={browse}>Program library</button>
+    <input className="console-row" placeholder="Search programs" value={query} onChange={e=>{search(e.target.value);}}/>
     <div className="flex gap-3">{['All','Strength','Muscle','Athletic'].map(value=>
       <button className="elevated-pill rounded-2xl flex-1" key={value} aria-pressed={goal===value}
         style={goal===value?{color:'var(--accent-ink)',border:'2px solid currentColor'}:undefined} onClick={()=>filter(value)}>{value}</button>)}</div>
@@ -94,11 +93,7 @@ export function ConsolePrograms({plans,library,templates,initial,advanced,busy,n
     {mine.length>0 && <h2>Your programs</h2>}
     {mine.map(p=><button key={p.id} className="console-row" onClick={()=>setOpen(p.id)}>
       <span>{p.name}<small>{p.weeks.length} weeks · {p.run?.status}</small></span>›</button>)}
-    {visible.length>0 && <h2>Explore programs</h2>}
-    {visible.slice(0,limit).map(p=><button key={p.id} className="console-row" onClick={()=>setOpen('library/'+p.id)}>
-      <span>{p.name}<small>{p.weeks} weeks · {p.workoutsPerWeek} days a week · {p.level}</small></span>›</button>)}
-    {visible.length>limit && <button onClick={()=>more(limit+16)}>Show more</button>}
-    {!visible.length && !mine.length && <p>{busy?'Loading programs…':'No matching programs.'}</p>}
+    {!mine.length && <p>{busy?'Loading programs…':'No matching programs.'}</p>}
     <button className="console-row justify-center" onClick={advanced}>Import or manage programs</button>
   </section>;
 }
