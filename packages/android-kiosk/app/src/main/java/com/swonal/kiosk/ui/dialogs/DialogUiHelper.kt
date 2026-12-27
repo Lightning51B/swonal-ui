@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui.dialogs
 
+import com.swonal.kiosk.ui.views.consoleBack
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
@@ -196,7 +197,6 @@ abstract class BaseSwonalDialog : DialogFragment() {
         rightContent: View? = null
     ): LinearLayout {
         val p = palette
-        val d = resources.displayMetrics.density
         return LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(p.bgDialog)
@@ -210,23 +210,9 @@ abstract class BaseSwonalDialog : DialogFragment() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(24), dp(18), dp(24), dp(18))
 
-                val backBtn = TextView(requireContext()).apply {
-                    text = "← Kiosk"
-                    textSize = 14f
-                    typeface = SwonalFonts.sansBold(requireContext())
-                    setTextColor(p.textPrimary)
-                    gravity = Gravity.CENTER
-                    background = p.elevatedPillDrawable(d, 12f)
-                    setPadding(dp(18), dp(10), dp(18), dp(10))
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener { dismiss() }
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        dp(44)
-                    ).apply { marginEnd = dp(18) }
-                }.also { PressFeedback.attachSingle(it) }
-                addView(backBtn)
+                addView(makeBackButton("Kiosk") { dismiss() }, LinearLayout.LayoutParams(-2, dp(54)).apply {
+                    marginEnd = dp(18)
+                })
 
                 val titleCol = LinearLayout(requireContext()).apply {
                     orientation = LinearLayout.VERTICAL
@@ -400,6 +386,9 @@ abstract class BaseSwonalDialog : DialogFragment() {
             setOnClickListener { onClick() }
         }.also { PressFeedback.attachSingle(it) }
     }
+
+    protected fun makeBackButton(destination: String, action: () -> Unit) =
+        consoleBack(requireContext(), palette, destination, action = action)
 
     protected fun makePillButton(
         label: String,

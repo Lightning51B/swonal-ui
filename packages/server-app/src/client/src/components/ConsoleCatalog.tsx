@@ -1,5 +1,6 @@
+import { ConsoleBack } from './ConsoleBack';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ChevronRight, Clock, Dumbbell, Heart, LayoutGrid, List, Search, SlidersHorizontal, X, ChartNoAxesColumnIncreasing, Activity } from 'lucide-react';
+import { ChevronRight, Clock, Dumbbell, Heart, LayoutGrid, List, Search, SlidersHorizontal, X, ChartNoAxesColumnIncreasing, Activity } from 'lucide-react';
 import { filters, searchPrograms, tags, type Filters } from '../utils/companionLibrary';
 import type { Reference } from './TrainingPrograms';
 import './consoleCatalog.css';
@@ -96,11 +97,11 @@ export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filt
     top();
   }
   return <>
-    {current && <section className="console-page"><button data-program-back onClick={()=>select(undefined)}>‹ Program library</button>
+    {current && <section className="console-page"><ConsoleBack data-program-back onClick={()=>select(undefined)}>Program library</ConsoleBack>
       <h1>{current.name}</h1><p>{current.description}</p>{detail(current)}</section>}
     <section className="console-catalog" hidden={!!current}>
       <div className="catalog-head">
-        <button data-program-back={!current||undefined} onClick={()=>exit('mine')}><ArrowLeft/> My programs</button>
+        <ConsoleBack data-program-back={!current||undefined} onClick={()=>exit('mine')}>My programs</ConsoleBack>
         <h1>Program library</h1>
         <button onClick={()=>exit('workouts')}>Workouts</button>
         <button className="catalog-create" onClick={()=>exit('create')}>+ Create</button>

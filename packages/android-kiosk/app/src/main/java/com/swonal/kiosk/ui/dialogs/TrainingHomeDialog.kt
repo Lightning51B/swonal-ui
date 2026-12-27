@@ -85,7 +85,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         val page = column().apply { setPadding(dp(28), dp(22), dp(28), dp(22)) }
         frame.addView(page, -1, -1)
         header = row()
-        header.addView(makePillButton("Profiles") { if (section == Section.HOME) go(Section.SWITCH) else back() }, dp(176), dp(64))
+        header.addView(FrameLayout(context), dp(176), dp(64))
         header.addView(label("Home", 23).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(makePillButton("Settings") {
             if (state() != TrainingHome.CLOSED) host.openHomeSettings()
@@ -342,9 +342,16 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         body.removeAllViews()
         if (!mode.canBrowse) section = Section.HOME
         header.visibility = if (section == Section.WAKE) View.GONE else View.VISIBLE
-        val top = header.getChildAt(0) as TextView
+        val top = header.getChildAt(0) as FrameLayout
         top.visibility = if (mode.canBrowse) View.VISIBLE else View.INVISIBLE
-        top.text = if (section == Section.HOME) user.name + "  ⌄" else "‹  Back"
+        top.removeAllViews()
+        val control = when (section) {
+            Section.HOME -> makePillButton(user.name + "  ⌄") { go(Section.SWITCH) }
+            Section.SWITCH -> makeBackButton("Home", ::back)
+            Section.EDIT -> makeBackButton(if (editOrigin == Section.MANAGE) "Manage profiles" else "Profiles", ::back)
+            else -> makeBackButton("Profiles", ::back)
+        }
+        top.addView(control, -1, -1)
         (header.getChildAt(1) as TextView).text = when (section) {
             Section.SWITCH -> "Profiles"
             Section.MANAGE -> "Manage profiles"

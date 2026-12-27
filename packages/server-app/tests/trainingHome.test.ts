@@ -25,10 +25,12 @@ describe('Kiosk training home', () => {
     const header = (change = {}) => renderToStaticMarkup(createElement(FreeLiftBack, {
       state: {...ui, sessionState:{}, ...change} as any, home:()=>{}, exit:()=>{},
     }));
-    expect(header()).toContain('‹ Home');
+    expect(header()).toContain('class="console-back"');
+    expect(header()).toContain('lucide-chevron-left');
+    expect(header()).toContain('Home</button>');
     expect(header({telemetry:{weight_enabled:true}})).toContain('disabled');
     expect(header({safetyEvent:{}})).toContain('disabled');
-    expect(header({sessionState:{activeSessionId:'s'}})).toContain('‹ Exit');
+    expect(header({sessionState:{activeSessionId:'s'}})).toContain('Exit</button>');
     expect(header({sessionState:{partnerModeEnabled:true}})).toBe('');
     expect(header({sessionState:{queuedWorkout:{}}})).toBe('');
     expect(header({routineSteps:[{}]})).toBe('');

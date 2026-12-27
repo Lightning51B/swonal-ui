@@ -1,3 +1,4 @@
+import { ConsoleBack } from './ConsoleBack';
 import React, { useEffect, useRef, useState } from 'react';
 import { getContrastTextColor } from '../utils/units';
 import type { UserProfile } from '../types';
@@ -68,7 +69,9 @@ export function ProfilePage({ users, choose, swonal, account, back, allowed }: {
   const draftUser = {id:userId,name,accentColor:accent};
   const add = <button className="console-add" onClick={() => edit()}><span>＋</span>Add profile</button>;
   return <section className="console-page">
-    {wake ? <Clock/> : <header><button onClick={previous} disabled={busy} aria-label="Back">‹</button>{title}<span/></header>}
+    {wake ? <Clock/> : <header><ConsoleBack onClick={previous} disabled={busy}>
+      {page === 'switch' ? 'Home' : page !== 'manage' && origin === 'manage' ? 'Manage profiles' : 'Profiles'}
+    </ConsoleBack>{title}<span/></header>}
     {wake || page === 'switch' ? <>
       <h1 className="text-center" style={{marginTop:wake && users.length<=2 ? 104 : 40}}>{title}</h1>
       {!wake && <p>Select who is training. Each profile keeps its own history.</p>}

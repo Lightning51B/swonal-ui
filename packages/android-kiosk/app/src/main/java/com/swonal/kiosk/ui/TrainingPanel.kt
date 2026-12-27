@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui
 
+import com.swonal.kiosk.ui.views.styleConsoleBack
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.text.SpannableString
@@ -114,11 +115,12 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
             text.setTextColor(p.textPrimary)
         }
         for (button in listOf(modeSelector, setupSelector, assistSelector, quickToolsButton,
-            dismissSheet, moreTools, chooseExercise, demoPlayback, btnLiftHome, btnHome)) {
+            dismissSheet, moreTools, chooseExercise, demoPlayback, btnHome)) {
             button.background = p.elevatedPillDrawable(scale, 16f)
             button.setTextColor(p.accentInk)
             button.typeface = SwonalFonts.sansBold(context)
         }
+        btnLiftHome.styleConsoleBack(p)
         modeLabel.setTextColor(p.textMuted)
         modeSelector.background = p.accentMutedDrawable(scale, 50f)
         modeSelector.setTextColor(p.textPrimary)

@@ -19,7 +19,7 @@
 }
 .rest-screen header,.rest-screen button,.rest-saved,.rest-result,.rest-result b {display:flex;align-items:center;justify-content:center}
 .rest-screen header {top:22px;left:24px;right:24px;height:70px;font-size:34px}
-.rest-screen header button {position:absolute;left:0;width:82px;height:70px}
+.rest-screen header button {position:absolute;left:0;height:70px}
 .rest-screen header button:last-child {left:auto;right:0;width:207px;border-radius:18px;color:#ffadae;font-size:22px;background:#701c2b42;border:1.5px solid #fc626f}
 .rest-saved {top:128px;font-size:27px;color:var(--accent-ink);justify-content:flex-start;gap:12px}
 .rest-screen h1 {top:164px;font-size:56px;font-weight:900}

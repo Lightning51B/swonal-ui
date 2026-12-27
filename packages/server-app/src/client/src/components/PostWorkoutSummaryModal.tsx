@@ -1,3 +1,4 @@
+import { ConsoleBack } from './ConsoleBack';
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, Trophy } from 'lucide-react';
 import { WorkoutSummaryData } from '../types';
@@ -67,7 +68,7 @@ export const PostWorkoutSummaryModal: React.FC<PostWorkoutSummaryModalProps> = (
       className="console-summary p-10 w-full h-full max-w-none max-h-none overflow-y-auto"
     >
       {report ? <div className="console-page">
-        <header><button aria-label="Back" onClick={()=>showReport(false)}>‹</button>Workout details<span/></header>
+        <header><ConsoleBack onClick={()=>showReport(false)}>Summary</ConsoleBack>Workout details<span/></header>
         <h1 id="post-workout-title">{summary.sessionName}</h1>
         {session?.setLogs?.filter(s=>(s.userId || session.userId)===summary.userId).map(log=>{
           const bar = isBarExercise?.(log.exerciseId) ?? false;
@@ -136,7 +137,7 @@ export const PostWorkoutSummaryModal: React.FC<PostWorkoutSummaryModalProps> = (
         </div>
       </div> : <>
       <section className="console-page">
-        <header><button onClick={onClose} aria-label="Close workout summary">‹</button>Workout complete<span/></header>
+        <header><ConsoleBack onClick={onClose}>Close</ConsoleBack>Workout complete<span/></header>
         <div className="text-center py-24">
           <h1 id="post-workout-title">Workout complete</h1>
           <h2 className="mt-5 text-[var(--accent-ink)]">{summary.sessionName}</h2>

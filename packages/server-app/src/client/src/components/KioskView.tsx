@@ -1,3 +1,4 @@
+import { ConsoleBack } from './ConsoleBack';
 import './workout.css';
 import { MovementPage, WorkoutPreview, SessionPage, RecoveryPage, needsSetup, restDestination, type Selection } from './ConsoleTraining';
 import { MAX_LOGGED_REPS } from '../utils/setReps';
@@ -349,7 +350,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const returnFromPage = useCallback((dialog: HTMLDialogElement) => {
     // Follow the visible header, including nested profile and setup pages.
     const back = dialog.querySelector<HTMLButtonElement>(
-      ':scope > .console-page > header button[aria-label="Back"], :scope > div:not([hidden]) > .console-page > header button[aria-label="Back"], .console-library:not([hidden]) [data-program-back]'
+      ':scope > .console-page > header button.console-back, :scope > div:not([hidden]) > .console-page > header button.console-back, .console-library:not([hidden]) [data-program-back]'
     );
     if (back) back.click();
     else if (page === 'profiles' || page === 'switch') return true;
@@ -2882,12 +2883,13 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             }}
             review={()=>{setupDue.current=false;setPage('movement');}}/>}
         {libraryOpen && page === 'movement' && activeExercise &&
-          <MovementPage state={swonal} step={currentStep ?? undefined} exercise={activeExercise}
+          <MovementPage state={swonal} backLabel={recovering ? 'Rest' : activeTemplateName ? 'Workout' : 'Free Lift'} step={currentStep ?? undefined} exercise={activeExercise}
             back={()=>recovering ? setPage('rest') : libraryDialogRef.current?.close()}
             ready={()=>libraryDialogRef.current?.close()}/>}
         {libraryOpen && (page === 'session' || page === 'exit') && <SessionPage state={swonal} exit={page==='exit'}
           key={activeUser?.id} close={()=>libraryDialogRef.current?.close()}/>}
         {libraryOpen && selection && !safetyEvent && <WorkoutPreview state={swonal} selection={selection}
+          backLabel={page === 'home' ? 'Home' : libraryTab === 'routines' ? 'Routines' : initialWorkouts ? 'Workouts' : 'Programs'}
           allowed={()=>!!libraryDialogRef.current?.open && !libraryEngaged.current && !telemetry.weight_enabled && !safetyEvent}
           back={()=>setSelection(undefined)} close={()=>libraryDialogRef.current?.close()}/>}
         <div hidden={!!selection}>
@@ -2910,7 +2912,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         }}/>}
         {libraryOpen && page === 'library' && (!homeOwner || (homeOwner === activeUser?.id && !inTraining)) && (
           <>
-        {setupExercise && <MovementPage state={swonal} exercise={setupExercise} back={()=>setSetupId(undefined)}
+        {setupExercise && <MovementPage state={swonal} backLabel="Exercise library" exercise={setupExercise} back={()=>setSetupId(undefined)}
           ready={() => {
             if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
             selectFreeExercise(setupExercise);
@@ -2918,10 +2920,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           }}/>}
         <div hidden={!!setupExercise} className="console-library">
         {homeOwner || fromLift ? <header className="console-toolbar">
-          <button className="font-bold" onClick={() => fromLift ? libraryDialogRef.current?.close() : setPage('home')}>{fromLift ? '‹ Lift' : '‹ Home'}</button>
-          <h2 id={setupExercise ? undefined : 'library-dialog-title'} className="text-4xl font-black">
-            {libraryTab === 'exercises' ? 'Exercises' : libraryTab === 'routines' ? 'Saved routines' : initialWorkouts ? 'Workouts' : 'Programs'}
-          </h2><span/>
+          <ConsoleBack onClick={() => fromLift ? libraryDialogRef.current?.close() : setPage('home')}>{fromLift ? activeTemplateName ? 'Workout' : 'Free Lift' : 'Home'}</ConsoleBack>
+          {libraryTab !== 'exercises' && <h2 id={setupExercise ? undefined : 'library-dialog-title'} className="text-4xl font-black">
+            {libraryTab === 'routines' ? 'Saved routines' : initialWorkouts ? 'Workouts' : 'Programs'}
+          </h2>}<span/>
         </header> : (
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-4">
@@ -3090,7 +3092,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </div>
         ) : (
           <section className="console-page">
-            <h1>Exercise library</h1><p>Choose a movement to train.</p>
+            <h1 id={!setupExercise && (homeOwner || fromLift) ? 'library-dialog-title' : undefined}>Exercise library</h1><p>Choose a movement to train.</p>
             <input type="search" value={exerciseSearch} onChange={e=>setExerciseSearch(e.target.value)}
               placeholder="Search exercises" className="console-row"/>
             <div className="console-filters" aria-label="Muscle groups">

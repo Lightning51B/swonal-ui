@@ -378,8 +378,7 @@ class HistoryScreen : BaseSwonalDialog(), HistoryNavigator {
 
     private fun renderBackBar(title: String) {
         navBar.removeAllViews()
-        navBar.addView(makePillButton("← Back") { back() }.apply {
-            textSize = 14f
+        navBar.addView(makeBackButton("Back") { back() }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
                 .apply { marginEnd = dp(16) }
         })

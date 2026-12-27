@@ -2678,7 +2678,7 @@ class MainActivity : AppCompatActivity() {
 
         // 8. Prev / Next & Form Demo (fixed-size slot = zero layout jump)
         val inRoutine = ui.routineSteps.isNotEmpty()
-        binding.btnLiftHome.text = if (ui.sessionState.activeSessionId != null) "‹  Exit" else "‹  Home"
+        binding.btnLiftHome.text = if (ui.sessionState.activeSessionId != null) "Exit" else "Home"
         binding.trainingContext.text = when {
             ui.sessionState.partnerModeEnabled -> "Work In"
             inRoutine -> "Guided workout"

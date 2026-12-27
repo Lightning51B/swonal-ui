@@ -1,3 +1,4 @@
+import { ConsoleBack } from './ConsoleBack';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { flattenTemplateBlocks, type useSwonalState } from '../hooks/useSwonalState';
 import type { Exercise, RoutineStep, WorkoutTemplate } from '../types';
@@ -40,14 +41,14 @@ function Demo({exercise}: {exercise: Exercise}) {
     <img className="console-demo" src={exercise.mediaUrl} alt={exercise.name}/>;
 }
 
-export function MovementPage({exercise, step, state, back, ready, busy, error, label='Ready to lift'}: {
+export function MovementPage({exercise, step, state, back, ready, busy, error, backLabel='Workout preview', inspecting}: {
   exercise: Exercise; step?: RoutineStep; state: State; back: () => void; ready: () => void;
-  busy?: boolean; error?: string; label?: string;
+  busy?: boolean; error?: string; backLabel?: string; inspecting?: boolean;
 }) {
   const arms = state.telemetry.arm_positions;
   const bar = isBarExerciseId(state.exercises, exercise.id);
   return <section className="console-page">
-    <header><button disabled={busy} onClick={back} aria-label="Back">‹</button>Exercise setup<span/></header>
+    <header><ConsoleBack disabled={busy} onClick={back}>{backLabel}</ConsoleBack>Exercise setup<span/></header>
     <h1>{exercise.name}</h1>
     {step && <p>Set {step.setNumber} of {step.totalSetsInItem} · {target(step)}</p>}
     <Demo exercise={exercise}/>
@@ -64,12 +65,12 @@ export function MovementPage({exercise, step, state, back, ready, busy, error, l
       {step.autoWeight || step.programLoadPct ? 'Personalized at start' :
         shownWeight(step.targetWeightLb,state.activeUnit,bar)+' '+state.activeUnit+(bar?' total':' per side')}</section>}
     {error && <p role="alert">{error}</p>}
-    <button disabled={busy} className="console-action" onClick={ready}>{busy?'Preparing…':label}</button>
+    {!inspecting && <button disabled={busy} className="console-action" onClick={ready}>{busy?'Preparing…':'Ready to lift'}</button>}
   </section>;
 }
 
-export function WorkoutPreview({selection, state, back, close, allowed}: {
-  selection: Selection; state: State; back: () => void; close: () => void; allowed: () => boolean;
+export function WorkoutPreview({selection, state, back, close, allowed, backLabel='Workouts'}: {
+  selection: Selection; backLabel?: string; state: State; back: () => void; close: () => void; allowed: () => boolean;
 }) {
   const {workout,plan,extra} = selection;
   const steps = React.useMemo(()=>flattenTemplateBlocks(workout.blocks),[workout]);
@@ -100,11 +101,11 @@ export function WorkoutPreview({selection, state, back, close, allowed}: {
     finally { pending.current = null; if (!signal.aborted) setBusy(false); }
   };
   if (step && exercise) return <MovementPage state={state} exercise={exercise} step={step} busy={busy} error={error}
-    back={()=>pick(undefined)} label={picked==='start'?'Ready to lift':'Back to preview'}
+    back={()=>pick(undefined)} inspecting={picked!=='start'}
     ready={picked==='start'?start:()=>pick(undefined)}/>;
   const moves = steps.filter((s,i)=>needsSetup(steps[i-1],s) || s.setNumber===1);
   return <section className="console-page">
-    <header><button onClick={back} aria-label="Back">‹</button>Workout preview<span/></header>
+    <header><ConsoleBack onClick={back}>{backLabel}</ConsoleBack>Workout preview<span/></header>
     <h1>{workout.name}</h1><p>{moves.length} {moves.length===1?'movement':'movements'} · {steps.length} {steps.length===1?'set':'sets'}</p>
     {plan && <section className="console-card"><small>PROGRAM · WORKOUT {plan.completed+1}</small>{plan.name}</section>}
     <button className="console-action" disabled={!steps.length || !state.exercises.some(e=>e.id===steps[0]?.exerciseId)}
@@ -130,7 +131,9 @@ export function SessionPage({state, close, exit}: {state: State; close: () => vo
   const count = sets?.reduce((n,s)=>n+s.repsCompleted+(s.assistedReps??0),0);
   const volume = sets?.reduce((n,s)=>n+s.volumeLb,0);
   return <section className="console-page">
-    <header><button onClick={confirm ? ()=>ask(false) : close} aria-label="Back">‹</button>Training history<span/></header>
+    <header><ConsoleBack onClick={confirm ? ()=>ask(false) : close}>
+      {confirm ? 'History' : state.activeTemplateName ? 'Workout' : 'Free Lift'}
+    </ConsoleBack>Training history<span/></header>
     <h1>{confirm?'Finish session?':'Session history'}</h1><p>{state.activeTemplateName ?? 'Free Lift'} · {state.activeUser?.name}</p>
     {sets ? <section className="console-card"><small>SESSION TOTALS</small>
       {sets.length} sets · {count} reps · {formatDisplayWeight(volume??0,state.activeUnit,true)} {state.activeUnit}</section> :

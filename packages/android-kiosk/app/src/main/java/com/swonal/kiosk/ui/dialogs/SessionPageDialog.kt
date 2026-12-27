@@ -81,10 +81,12 @@ class SessionPageDialog : BaseSwonalDialog() {
         body.block(this,22)
     }
 
+    private fun guarded(action: () -> Unit): () -> Unit = {
+        if (isResumed && !parentFragmentManager.isStateSaved && valid(repo.uiStateFlow.value)) action()
+    }
+
     private fun button(title: String, primary: Boolean = false, action: () -> Unit): TextView {
-        val guarded = {
-            if (isResumed && !parentFragmentManager.isStateSaved && valid(repo.uiStateFlow.value)) action()
-        }
+        val guarded = guarded(action)
         return (if (primary) makeAccentButton(title,guarded) else makePillButton(title,onClick = guarded)).apply {
             minimumHeight = dp(76)
             textSize = 25f
@@ -93,13 +95,14 @@ class SessionPageDialog : BaseSwonalDialog() {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         confirming = state?.getBoolean("confirm") ?: requireArguments().getBoolean("exit")
-        if (rest) return RestScreen(requireContext(), palette, previewOnly).also {
+        val destination = if (repo.uiStateFlow.value.routineSteps.isEmpty()) "Free Lift" else "Workout"
+        if (rest) return RestScreen(requireContext(), palette, previewOnly, destination).also {
             recovery = it
             it.onAction = ::restAction
         }
         val root = createCardRoot(32)
         val header = LinearLayout(requireContext()).apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(button("‹") { dismiss() },dp(78),dp(68))
+        header.addView(makeBackButton(destination, guarded { dismiss() }),dp(170),dp(68))
         header.addView(label("Training history",25).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(0,-2,1f))
         header.addView(makePillButton("WEIGHT OFF") { repo.disableWeight(reportIfUnanswered = true); dismiss() }

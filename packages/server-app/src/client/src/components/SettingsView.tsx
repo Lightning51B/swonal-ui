@@ -1,10 +1,11 @@
+import './consoleBack.css';
 import { requiresProgramTargets, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../../routineCompatibility';
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Archive,
   ArchiveRestore,
-  ArrowLeft,
+  ArrowLeft, ChevronLeft,
   Bot,
   Check,
   ChevronDown,
@@ -930,9 +931,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
               <>
                 <a
                   href="/"
-                  className="elevated-pill px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 hover:opacity-90"
+                  className="console-back"
                 >
-                  <ArrowLeft size={15} />
+                  <ChevronLeft aria-hidden="true" strokeWidth={1.7}/>
                   <span>Kiosk</span>
                 </a>
                 <a

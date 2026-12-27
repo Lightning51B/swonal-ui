@@ -1,3 +1,4 @@
+import { ConsoleBack } from './ConsoleBack';
 import React, { useState } from 'react';
 import type { WorkoutTemplate } from '../types';
 import { calendarDays, dayMs } from '../utils/programCalendar';
@@ -31,7 +32,7 @@ export function ConsolePrograms({plans,browse,library,templates,initial,advanced
     (goal==='All' || text.toLowerCase().includes(goal.toLowerCase()));
   const fits = (weeks:number,days:number) => (!length || weeks<=length) && (!frequency || frequency===days);
   const mine = plans.filter(p=>(!enrolled || p.run?.status==='active') && fits(p.weeks.length,Math.max(...p.weeks.map(w=>w.length))) && matches([p.name,p.description,p.level].join(' ')));
-  const back = <button data-program-back className="console-row" onClick={()=>{setOpen(undefined);setWeek(undefined);}}>‹ Programs</button>;
+  const back = <ConsoleBack data-program-back onClick={()=>{setOpen(undefined);setWeek(undefined);}}>Programs</ConsoleBack>;
   if (reference) return <section className="console-page">{back}<h1>{reference.name}</h1>
     <p>{reference.weeks} weeks · {reference.workoutsPerWeek} workouts per week</p>
     <p>{reference.description}</p>{renderReference(reference)}</section>;

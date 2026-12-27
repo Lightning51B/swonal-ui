@@ -11,10 +11,8 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.TextView
 import androidx.core.widget.TextViewCompat
-import com.swonal.kiosk.R
 import com.swonal.kiosk.model.ArmSetupDiagram
 import com.swonal.kiosk.model.ArmSetupDiagramState
 import com.swonal.kiosk.model.TelemetryFrame
@@ -27,7 +25,7 @@ import com.swonal.kiosk.theme.SwonalPalette
 
 /** All coordinates share the portrait artwork's aspect ratio. The parent fits the complete
  * composition into the available window without scrolling the weight-off control away. */
-internal class RestScreen(context: Context, private val p: SwonalPalette, private val immediate: Boolean) :
+internal class RestScreen(context: Context, private val p: SwonalPalette, private val immediate: Boolean, destination: String) :
     FrameLayout(context) {
     private val sheet = FrameLayout(context)
     private val art = RestArtwork(context,p)
@@ -92,15 +90,7 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         setBackgroundColor(p.bgCanvas)
         addView(sheet,LayoutParams(941,1672,Gravity.CENTER))
         sheet.put(art,0,0,941,1672)
-        sheet.put(ImageButton(context).apply {
-            setImageResource(R.drawable.ic_chevron_left)
-            setColorFilter(p.textPrimary)
-            background = null
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            setPadding(12,10,12,10)
-            contentDescription = "Back"
-            action(Action.BACK)
-        },24,16,82,80)
+        sheet.put(consoleBack(context, p, destination, 1.12f) { onAction(Action.BACK) },24,16,205,80)
         sheet.textAt(if (immediate) "Workout" else "Workout / Rest",236,18,469,74,34,center=true)
         sheet.textAt("WEIGHT OFF",710,22,207,70,22,p.criticalText,true).apply {
             background = panel(0x33722032,0xffff6172.toInt())

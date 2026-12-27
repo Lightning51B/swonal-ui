@@ -8,7 +8,7 @@
   --edge:1px solid #98aaca54;
   --tile:linear-gradient(120deg,#95abce0b,#17203112),var(--bg-surface-solid);
 }
-.console-window .console-catalog.console-catalog :is(button,select,input) {
+.console-window .console-catalog.console-catalog :is(button,select,input):where(:not(.console-back)) {
   display:flex;align-items:center;justify-content:center;gap:1vw;
   font-size:inherit;font-weight:inherit;min-height:0;border:var(--edge);border-radius:1.4vw;
   background:var(--tile);color:inherit;white-space:nowrap;padding:0 1.5vw;

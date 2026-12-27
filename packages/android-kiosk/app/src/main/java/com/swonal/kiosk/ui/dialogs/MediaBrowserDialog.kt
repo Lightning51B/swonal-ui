@@ -163,7 +163,7 @@ class MediaBrowserDialog : BaseSwonalDialog() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(8) }
         }
-        btnBreadcrumbBack = makePillButton("← Back") { navigateUp() }.apply {
+        btnBreadcrumbBack = makeBackButton("Back") { navigateUp() }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply {
                 marginEnd = dp(10)
             }

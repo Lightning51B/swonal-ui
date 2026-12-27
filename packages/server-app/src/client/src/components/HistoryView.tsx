@@ -1,5 +1,6 @@
+import './consoleBack.css';
 import React, { useCallback } from 'react';
-import { Activity, ArrowLeft, Calendar, Dumbbell, Settings, Smartphone, TrendingUp, Trophy } from 'lucide-react';
+import { Activity, ArrowLeft, ChevronLeft, Calendar, Dumbbell, Settings, Smartphone, TrendingUp, Trophy } from 'lucide-react';
 import { useSwonalState } from '../hooks/useSwonalState';
 import { ProgressionAnalytics } from './ProgressionAnalytics';
 import { formatDisplayWeight, getContrastTextColor } from '../utils/units';
@@ -34,9 +35,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ swonal }) => {
               <>
                 <a
                   href="/"
-                  className="elevated-pill px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 hover:opacity-90"
+                  className="console-back"
                 >
-                  <ArrowLeft size={15} />
+                  <ChevronLeft aria-hidden="true" strokeWidth={1.7}/>
                   <span>Kiosk</span>
                 </a>
                 <a

@@ -1,3 +1,4 @@
+import { ConsoleBack } from './ConsoleBack';
 import { Avatar } from './ConsoleProfiles';
 import React, { useEffect, useState } from 'react';
 import { Activity, CalendarDays, Dumbbell, Play, Search, Settings, Star } from 'lucide-react';
@@ -72,11 +73,11 @@ export function FreeLiftBack({state,home,exit}: {state: State; home: ()=>void; e
   const session = state.sessionState;
   if (!state.activeUser || state.routineSteps.length || session.partnerModeEnabled ||
       (session.queuedWorkout && !session.activeSessionId)) return null;
-  return <button type="button" className="elevated-pill rounded-2xl h-14 px-5 text-2xl font-bold text-[var(--accent-ink)]"
+  return <ConsoleBack
     disabled={state.telemetry.weight_enabled || !!state.safetyEvent}
     onClick={session.activeSessionId ? exit : home}>
-    {session.activeSessionId ? '‹ Exit' : '‹ Home'}
-  </button>;
+    {session.activeSessionId ? 'Exit' : 'Home'}
+  </ConsoleBack>;
 }
 
 export { ProfilePage } from './ConsoleProfiles';

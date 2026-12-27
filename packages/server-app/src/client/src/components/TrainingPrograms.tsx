@@ -1,3 +1,4 @@
+import { ConsoleBack } from './ConsoleBack';
 import { ConsoleCatalog } from './ConsoleCatalog';
 import { ConsolePrograms } from './ConsolePrograms';
 import { readCurrentTemplate } from '../utils/workoutStart';
@@ -755,7 +756,7 @@ export function TrainingPrograms({
         setWorkouts(to==='workouts');
         if(to==='create'){setEditing(true);setWeeks([[]]);setReference(undefined);setPreferred([]);setError('');}
       }}/>;
-    return workouts ? <section className="console-page"><button data-program-back onClick={()=>{setWorkouts(false);setBrowsing(true);}}>‹ Program library</button><h1>Choose a workout</h1>
+    return workouts ? <section className="console-page"><ConsoleBack data-program-back onClick={()=>{setWorkouts(false);setBrowsing(true);}}>Program library</ConsoleBack><h1>Choose a workout</h1>
       <CatalogWorkouts preview saved={routines} beginSelection={beginSelection} key={reload} userId={userId}
         disabled={busy || pending} queue={false} onStart={onStart}/></section>
       : <ConsolePrograms browse={()=>{clearFilters();setBrowsing(true);}} initial={initialProgram} plans={plans} library={library} templates={byId}
@@ -764,7 +765,7 @@ export function TrainingPrograms({
   }
   return (
     <section className="surface-card rounded-3xl p-5 space-y-4">
-      {consolePage && !editing && <button onClick={()=>setAdvanced(false)}>‹ Explore programs</button>}
+      {consolePage && !editing && <ConsoleBack onClick={()=>setAdvanced(false)}>Explore programs</ConsoleBack>}
       <div className="flex flex-wrap gap-2 items-center justify-between">
         <h2 className="font-black text-lg">
           {plans.length ? userName + ' · Training calendar' : 'Training programs'}

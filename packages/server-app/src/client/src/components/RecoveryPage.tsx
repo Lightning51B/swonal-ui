@@ -1,5 +1,6 @@
+import { ConsoleBack } from './ConsoleBack';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Maximize, Minimize, Pause, Play, Check } from 'lucide-react';
+import { ChevronRight, Maximize, Minimize, Pause, Play, Check } from 'lucide-react';
 import type { useSwonalState } from '../hooks/useSwonalState';
 import type { Exercise, SetLogEntry } from '../types';
 import { acceptedPositions, formatArmTarget } from '../utils/armPositions';
@@ -130,7 +131,7 @@ export function RecoveryPage({state,back,review,ready}: {state:State;back:()=>vo
     return ()=>observer.disconnect();
   },[]);
   return <div ref={viewport} className="rest-viewport"><section className="rest-screen">
-    <header><button aria-label="Back" onClick={back}><ChevronLeft size={54}/></button>
+    <header><ConsoleBack onClick={back}>{step ? 'Workout' : 'Free Lift'}</ConsoleBack>
       <strong id="rest-heading">{seconds?'Workout / Rest':'Workout'}</strong>
       <button onClick={()=>state.setWeightEnabled(false)}>WEIGHT OFF</button></header>
     <div className="rest-saved"><Check size={34} strokeWidth={4}/> SET LOGGED</div>
