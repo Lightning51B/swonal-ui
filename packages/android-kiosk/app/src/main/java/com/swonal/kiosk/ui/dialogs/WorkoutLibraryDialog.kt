@@ -2,6 +2,7 @@ package com.swonal.kiosk.ui.dialogs
 
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import com.swonal.kiosk.ui.views.ExerciseBrowser
 import com.swonal.kiosk.ui.views.FormDemoImage
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -284,6 +285,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     private fun renderContent() {
+        browser?.stopDemo()
+        browser = null
         recoveryAction = null
         closeCatalog()
         searchIndex = null
@@ -308,7 +311,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         dialog?.setOnKeyListener { _,key,event ->
-            if (key != android.view.KeyEvent.KEYCODE_BACK || !isFullScreen || libraryFrame.childCount < 2) false else {
+            if (key != android.view.KeyEvent.KEYCODE_BACK || !isFullScreen) false
+            else if (libraryFrame.childCount == 1) {
+                if (browser?.inGroup != true) false else {
+                    if (event.action == android.view.KeyEvent.ACTION_UP) browser?.allGroups()
+                    true
+                }
+            } else {
                 if (event.action == android.view.KeyEvent.ACTION_UP) {
                     if (libraryFrame.childCount == 2 && previewOrigin == 0 && selectedTab == 2) dismiss()
                     else closePage()
@@ -346,6 +355,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     override fun onDestroyView() {
+        browser?.stopDemo()
+        browser = null
         recoveryAction = null
         if (isFullScreen) {
             (parentFragmentManager.findFragmentByTag(TrainingHomeDialog.TAG) as? TrainingHomeDialog)?.refreshPrograms()
@@ -2346,8 +2357,25 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
+    private var browser: ExerciseBrowser? = null
+
     private fun renderExercisesTab() {
         val ui = repo.uiStateFlow.value
+        if (isFullScreen) {
+            val search = searchInput("Search movements...")
+            val library = ExerciseBrowser(requireActivity() as MainActivity, viewLifecycleOwner, palette, ui, search) { ex ->
+                val state = repo.uiStateFlow.value
+                if (isResumed && !parentFragmentManager.isStateSaved && canBrowse(state) &&
+                    repo.workoutScreenMayChange() && ex in state.exercises) {
+                    dismissKeyboard(search)
+                    browser?.stopDemo()
+                    chooseMovement(ex)
+                }
+            }
+            browser = library
+            contentContainer.addView(library,-1,-2)
+            return
+        }
         val d = resources.displayMetrics.density
         val allMuscles = listOf("ALL") + ui.exercises.map { it.muscleGroup }.distinct().sorted()
         val accessories = listOf("ALL") + AccessoryCatalog.ALL
@@ -2471,30 +2499,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 (q.isEmpty() || ex.name.lowercase().contains(q) || ex.muscleGroup.lowercase().contains(q))
         }
 
-        if (isFullScreen && filtered.isNotEmpty()) {
-            host.addView(pageTitle("Movements"))
-            var shown = 0
-            fun more() {
-                for (ex in filtered.drop(shown).take(24)) {
-                    val card = makeCardHeading(ex.name, ex.muscleGroup + " · " + ex.accessory).apply {
-                        setPadding(dp(24),dp(17),dp(24),dp(17))
-                        background = palette.elevatedPillDrawable(d,17f)
-                        (getChildAt(0) as TextView).textSize = 26f
-                        (getChildAt(1) as? TextView)?.textSize = 20f
-                        isFocusable = true
-                        setOnClickListener { chooseMovement(ex) }
-                    }
-                    host.programRow(card)
-                    shown++
-                }
-                if (shown < filtered.size) host.programRow(makePillButton("Show more") {
-                    host.removeViewAt(host.childCount-1)
-                    more()
-                }.apply { minimumHeight = dp(68); textSize = 22f })
-            }
-            more()
-            return
-        }
         val grouped = filtered.groupBy { it.muscleGroup }.toSortedMap()
         val forceExpand = q.isNotEmpty() || selectedMuscle != "ALL" || selectedAccessory != "ALL"
 
@@ -2578,6 +2582,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         catalogJob?.cancel()
         libraryFrame.removeViewAt(last)
         libraryFrame.getChildAt(last - 1).visibility = View.VISIBLE
+        if (last == 1) browser?.render()
         if (last <= previewOrigin) previewOrigin = 0
     }
 

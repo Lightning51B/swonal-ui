@@ -1,3 +1,4 @@
+import { ExerciseLibrary } from './ExerciseLibrary';
 import { ConsoleBack } from './ConsoleBack';
 import './workout.css';
 import { MovementPage, WorkoutPreview, SessionPage, RecoveryPage, needsSetup, restDestination, type Selection } from './ConsoleTraining';
@@ -167,7 +168,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     activeProviderId,
     exercises,
     templates,
-    personalRecords,
     sessionState,
     telemetry,
     daemonConnected,
@@ -350,7 +350,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const returnFromPage = useCallback((dialog: HTMLDialogElement) => {
     // Follow the visible header, including nested profile and setup pages.
     const back = dialog.querySelector<HTMLButtonElement>(
-      ':scope > .console-page > header button.console-back, :scope > div:not([hidden]) > .console-page > header button.console-back, .console-library:not([hidden]) [data-program-back]'
+      ':scope > .console-page > header button.console-back, :scope > div:not([hidden]) > .console-page > header button.console-back, .console-library:not([hidden]) [data-program-back], .console-library:not([hidden]) [data-group-back]'
     );
     if (back) back.click();
     else if (page === 'profiles' || page === 'switch') return true;
@@ -388,9 +388,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const [routineSort, setRoutineSort] = useRoutineSort();
   const [showArchivedRoutines, setShowArchivedRoutines] = useState(false);
   const [routineArchiveError, setRoutineArchiveError] = useState<string | null>(null);
-  const [exerciseSearch, setExerciseSearch] = useState('');
-  const [muscleFilter, setMuscleFilter] = useState<string>('ALL');
-  const [accessoryFilter, setAccessoryFilter] = useState<string>('ALL');
 
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileAccent, setNewProfileAccent] = useState('#CCFF00');
@@ -1248,25 +1245,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     );
   }, [activeExercise, activeAccessory, telemetry.arm_positions, telemetry.accessory]);
 
-  const muscleGroups = useMemo(
-    () => ['ALL', ...Array.from(new Set(exercises.map((e) => e.muscleGroup)))],
-    [exercises]
-  );
-
-  const filteredExercises = useMemo(() => {
-    return exercises.filter((e) => {
-      if (muscleFilter !== 'ALL' && e.muscleGroup !== muscleFilter) return false;
-      if (accessoryFilter !== 'ALL' && e.accessory !== accessoryFilter) return false;
-      if (
-        exerciseSearch.trim() &&
-        !e.name.toLowerCase().includes(exerciseSearch.trim().toLowerCase())
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [exercises, muscleFilter, accessoryFilter, exerciseSearch]);
-
   // Library routines: the lifter filter, then the main list or the Archived view, sorted.
   const lifterTemplates = useMemo(() => {
     if (routineUserFilter === 'ALL') return templates;
@@ -1277,14 +1255,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     () => visibleRoutines(lifterTemplates, { archivedView: showArchivedRoutines, sort: routineSort }),
     [lifterTemplates, showArchivedRoutines, routineSort]
   );
-
-  const prByExerciseId = useMemo(() => {
-    const map = new Map<string, (typeof personalRecords)[number]>();
-    for (const pr of personalRecords) {
-      map.set(pr.exerciseId, pr);
-    }
-    return map;
-  }, [personalRecords]);
 
   // SVG Gauge Math
   const radius = 276;
@@ -3091,32 +3061,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             </div>
           </div>
         ) : (
-          <section className="console-page">
-            <h1 id={!setupExercise && (homeOwner || fromLift) ? 'library-dialog-title' : undefined}>Exercise library</h1><p>Choose a movement to train.</p>
-            <input type="search" value={exerciseSearch} onChange={e=>setExerciseSearch(e.target.value)}
-              placeholder="Search exercises" className="console-row"/>
-            <div className="console-filters" aria-label="Muscle groups">
-              {muscleGroups.map(mg=><button key={mg} aria-pressed={muscleFilter===mg} onClick={()=>setMuscleFilter(mg)}>
-                {mg==='ALL'?'All':mg}</button>)}
-            </div>
-            <div className="console-filters" aria-label="Accessories">
-              {['ALL','HANDLES','BAR','ROPE','ANKLE_STRAPS','BODYWEIGHT'].map(acc=>
-                <button key={acc} aria-pressed={accessoryFilter===acc} onClick={()=>setAccessoryFilter(acc)}>
-                  {acc==='ALL'?'Any accessory':accessoryLabel(acc)}</button>)}
-            </div>
-            <h2>Movements</h2>
-            {!filteredExercises.length && <p>No matching exercises found.</p>}
-            {filteredExercises.map(ex=>{
-              const pr=prByExerciseId.get(ex.id);
-              return <button key={ex.id} className="console-row" onClick={()=>{
-                setSetupId(ex.id); libraryDialogRef.current?.scrollTo(0,0);
-              }}>
-                <Dumbbell size={68} className="shrink-0 rounded-xl p-3 bg-[var(--accent-muted)] text-[var(--accent-ink)]"/>
-                <span className="flex-1">{ex.name}<small>{ex.muscleGroup} · {accessoryLabel(ex.accessory)}</small></span>
-                {pr && <small>1RM {shownWeight(pr.oneRepMaxEst,activeUnit,isBarMove(ex))} {activeUnit}{totalSuffix(isBarMove(ex))}</small>}›
-              </button>;
-            })}
-          </section>
+          <ExerciseLibrary key={activeUser?.id} exercises={exercises} sessions={sessions}
+            owner={activeUser?.id} activeId={activeExercise?.id} hidden={!!setupExercise}
+            titleId={!setupExercise && (homeOwner || fromLift) ? 'library-dialog-title' : undefined}
+            onUseExercise={id => {setSetupId(id);libraryDialogRef.current?.scrollTo(0,0);}}/>
         )}
         </div>
           </>

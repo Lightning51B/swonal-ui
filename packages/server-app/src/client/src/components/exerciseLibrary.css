@@ -1,0 +1,42 @@
+.console-window .console-library:has(.exercise-browser) .console-toolbar {margin-bottom:10px}
+.exercise-browser {
+  --line:1.5px solid #8192ab66; --tile:linear-gradient(115deg,#8196c014,transparent),var(--bg-elevated,var(--bg-surface-solid));
+  font-size:32px;line-height:1.15;font-weight:650;
+}
+.exercise-browser h1 {font-size:66px;font-weight:850;letter-spacing:-1.6px;margin:0 0 32px}
+.exercise-browser h2 {font-size:51px;font-weight:800;letter-spacing:-1px}
+.exercise-browser :is(button,label,.movement-name,.movement-heading,.movement-search) {display:flex;align-items:center;gap:20px}
+.exercise-browser :is(strong,input,h2) {flex:1;min-width:0;text-align:left}
+.exercise-browser svg:not([width="0"]) {width:48px;height:48px;flex:none}
+.exercise-browser :is(.movement-search input,.movement-search button,select,.muscle-grid button) {
+  background:var(--tile);border:var(--line);border-radius:18px;color:var(--text-primary);padding:0 26px;
+}
+.movement-search {position:relative;margin-bottom:18px}
+.movement-search > svg {position:absolute;left:20px;color:var(--text-muted)}
+.exercise-browser .movement-search input {padding-left:94px;font-weight:450}
+.exercise-browser .movement-search :is(input,button) {height:80px;font-size:32px}
+.exercise-browser label {color:var(--text-muted);justify-content:space-between;margin:30px 0 40px;border-bottom:var(--line);padding-bottom:36px}
+.exercise-browser select {height:70px;min-width:360px;font-size:30px;color-scheme:dark}
+.exercise-browser .muscle-grid {display:grid;grid-template-columns:repeat(2,1fr);gap:22px;padding:34px 0 42px;border-bottom:var(--line);margin-bottom:36px}
+.exercise-browser .muscle-grid button {height:206px;gap:10px;font-size:38px;overflow:hidden}
+.exercise-browser .muscle-grid button svg:first-child {width:34%;height:96%;color:var(--text-muted)}
+.exercise-browser .muscle-grid strong {overflow-wrap:anywhere;letter-spacing:-.8px}
+.exercise-browser .muscle-grid svg:last-child {width:36px}
+.exercise-browser .console-back {font-size:28px;color:var(--text-muted);gap:6px}
+.exercise-browser .movement-heading {padding-bottom:16px;margin:0 0 22px;border-bottom:var(--line)}
+.exercise-browser .movement-heading label {padding:0;border:0;margin:0;font-size:25px}
+.exercise-browser .movement-heading select {font-size:26px;min-width:290px}
+.exercise-browser :is(video,img) {width:100%;height:425px;object-fit:contain;background:#080d17;border-radius:20px}
+.movement-name {font-size:28px;color:var(--text-muted);margin:18px 0 8px}
+.movement-name h2 {font-size:44px;color:var(--text-primary)}
+.console-window .exercise-browser.exercise-browser p {font-size:30px;font-weight:450;color:var(--text-muted)}
+.exercise-browser .use-movement {position:relative;width:100%;height:82px;justify-content:center;border-radius:18px;background:var(--accent-primary);color:white;font-size:36px;font-weight:800;margin:20px 0 32px}
+.use-movement svg {position:absolute;right:22px}
+.movement-list {border:var(--line);border-radius:18px;overflow:auto;max-height:578px;margin-top:24px}
+.exercise-browser .movement-list button {width:100%;padding:0 24px;min-height:90px;font-size:36px}
+.exercise-browser .use-movement + .movement-list button {min-height:72px;font-size:33px}
+.movement-list button + button {border-top:var(--line)}
+.movement-list button[aria-pressed=true] {background:#98aacc29;box-shadow:inset 9px 0 var(--accent-primary)}
+.movement-list :is(span,svg:first-of-type) {color:var(--text-muted)}
+.movement-list span {width:185px;font-size:25px}
+.exercise-browser .more-movements {min-height:70px;margin:auto;font-weight:450;color:var(--text-muted);font-size:26px}

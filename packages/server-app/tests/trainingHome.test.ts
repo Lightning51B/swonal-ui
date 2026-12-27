@@ -141,3 +141,24 @@ describe('Kiosk program library', () => {
     expect(html).toContain('List view');
   });
 });
+
+import { ExerciseLibrary } from '../src/client/src/components/ExerciseLibrary';
+
+it('shows muscle groups and the last two distinct movements logged by the current lifter', () => {
+  const exercises = ['Curl','Press','Row','Squat'].map((name,i)=>({
+    id:name,name,muscleGroup:['Arms','Chest','Back','Legs'][i],accessory:'HANDLES',
+  }));
+  const setLogs = ['Row','Press','Curl','Curl','Squat'].map((exerciseId,i)=>({
+    exerciseId,timestamp:String(i),userId:i===4?'partner':null,
+  }));
+  const html = renderToStaticMarkup(createElement(ExerciseLibrary,{
+    owner:'me',sessions:[{userId:'me',setLogs}] as any,exercises:exercises as any,
+    hidden:false,onUseExercise:()=>{},
+  }));
+  expect(html).toContain('Muscle groups');
+  expect(html).toContain('All movements');
+  expect(html).not.toContain('Use exercise');
+  const recent = html.split('Recently used')[1];
+  expect(recent).toMatch(/Curl.*Press/);
+  expect(recent).not.toMatch(/Row|Squat/);
+});
