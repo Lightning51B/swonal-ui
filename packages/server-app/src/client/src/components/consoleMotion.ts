@@ -5,8 +5,9 @@ type Scene = 'wake' | 'profile' | 'training' | 'forward' | 'back';
 const duration: Record<Scene, number> = {wake:350, profile:250, training:200, forward:240, back:220};
 
 type Route = 'profiles' | 'switch' | 'home' | 'library' | 'session' | 'exit' | 'movement' | 'rest';
-export function consoleScene(route: Route | undefined, previous: Route | undefined, returning: boolean): Scene {
+export function consoleScene(route: Route | undefined, previous: Route | undefined, returning: boolean, fromTraining = false): Scene {
   if (route === 'profiles') return 'wake';
+  if (fromTraining) return 'training';
   if (route === 'home' && (previous === 'profiles' || previous === 'switch')) return 'profile';
   if (route === 'movement' || route === 'session' || route === 'exit' || route === 'rest') return 'training';
   return returning ? 'back' : 'forward';
@@ -108,7 +109,8 @@ export function useConsoleMotion<T extends HTMLElement>(
   const frame = useRef<ReturnType<typeof capture>>();
   useLayoutEffect(() => {
     const from = previous.current;
-    const kind = consoleScene(route, lastRoute.current, from != null && from > depth);
+    const fromTraining = from === -1 && depth >= 0 && route !== 'profiles';
+    const kind = consoleScene(route, lastRoute.current, from != null && from > depth, fromTraining);
     previous.current = depth;
     lastRoute.current = route;
     const root = ref?.current;
@@ -118,6 +120,18 @@ export function useConsoleMotion<T extends HTMLElement>(
     const container = target ? root.querySelector<HTMLElement>(target) : root;
     if (!container) return;
     const layer = saved?.();
+    // A new full-screen dialog has a live workout underneath. Its backdrop must
+    // not cover that workout before the complete destination can blend over it.
+    const windowSurface = fromTraining && root instanceof HTMLDialogElement ? root : null;
+    if (windowSurface) {
+      windowSurface.dataset.overTraining = '';
+      container.dataset.trainingSurface = '';
+    }
+    function restoreBackground() {
+      if (!windowSurface) return;
+      delete windowSurface.dataset.overTraining;
+      delete page.dataset.trainingSurface;
+    }
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const effects: Animation[] = [];
     const observer = new MutationObserver(present);
@@ -152,10 +166,10 @@ export function useConsoleMotion<T extends HTMLElement>(
         return;
       }
       release();
-      if (reduced || !page.animate) { layer?.remove(); return; }
+      if (reduced || !page.animate) { restoreBackground(); layer?.remove(); return; }
       const options = {duration:duration[kind], easing:'cubic-bezier(0.2, 0.75, 0.25, 1)'};
       const x = kind === 'forward' ? 32 : kind === 'back' ? -32 : 0;
-      const incoming = page.querySelector<HTMLElement>('.console-catalog:not([hidden])') ?? page;
+      const incoming = windowSurface ? page : page.querySelector<HTMLElement>('.console-catalog:not([hidden])') ?? page;
       if (layer) {
         // A solid incoming page under a fading old frame keeps their combined opacity at 100%.
         const out = layer.animate([{opacity:1},{opacity:0}], options);
@@ -164,12 +178,15 @@ export function useConsoleMotion<T extends HTMLElement>(
       }
       if (x || !layer) {
         const start = {...(!layer && {opacity:0}), ...(x && {transform:'translateX('+x+'px)'})};
-        effects.push(incoming.animate([start, {transform:'none',opacity:1}], options));
+        const animation = incoming.animate([start, {transform:'none',opacity:1}], options);
+        if (windowSurface) animation.onfinish = restoreBackground;
+        effects.push(animation);
       }
     }
     present();
     return () => {
       release();
+      restoreBackground();
       effects.forEach(effect => effect.cancel());
       layer?.remove();
     };

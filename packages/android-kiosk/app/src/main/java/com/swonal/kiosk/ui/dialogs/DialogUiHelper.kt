@@ -171,7 +171,8 @@ abstract class BaseSwonalDialog : DialogFragment() {
         val window = dialog?.window ?: return
         if (isFullScreen) {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            val overPrevious = this is WorkoutLibraryDialog || this is AppSettingsDialog || (this is SessionPageDialog && rest)
+            val overPrevious = this is WorkoutLibraryDialog || this is AppSettingsDialog ||
+                (this is TrainingHomeDialog && overTraining) || (this is SessionPageDialog && rest)
             window.setBackgroundDrawable(ColorDrawable(if (overPrevious) Color.TRANSPARENT else palette.bgCanvas))
             window.setDimAmount(0f)
             if (this is WorkoutLibraryDialog || this is TrainingHomeDialog || this is SessionPageDialog || this is AppSettingsDialog) {

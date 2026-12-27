@@ -50,6 +50,8 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     }
 
     override val isFullScreen = true
+    internal var overTraining = false
+        private set
     private val owner get() = requireArguments().getString("owner")
     private val host get() = requireActivity() as MainActivity
     private val scale get() = resources.displayMetrics.density
@@ -89,7 +91,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         val context = requireContext()
         val frame = FrameLayout(context)
         frame.addView(AtmosphericBackdropView(context).apply { applyPalette(palette) })
-        val page = column().apply { setPadding(dp(28), dp(22), dp(28), dp(22)) }
+        val page = column().apply { setPadding(dp(28), dp(22), dp(28), dp(90)) }
         frame.addView(page, -1, -1)
         transition = PageCrossfade(frame)
         content = column()
@@ -116,8 +118,13 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             setTextColor(p.criticalText)
             background = p.criticalBannerDrawable(scale, 12f, interactive = true)
         }, dp(180), dp(58))
-        page.block(footer, 10)
-        return frame
+        // The stop control stays live outside the surface that blends over training.
+        return FrameLayout(context).apply {
+            addView(frame, -1, -1)
+            addView(footer, FrameLayout.LayoutParams(-1, dp(58), Gravity.BOTTOM).apply {
+                setMargins(dp(28), 0, dp(28), dp(22))
+            })
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -126,6 +133,8 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             savedInstanceState?.getBoolean("profiles") ?: requireArguments().getBoolean("profiles") -> Section.WAKE
             else -> Section.HOME
         }
+        overTraining = section == Section.HOME && savedInstanceState == null
+        if (overTraining) transition.overPreviousWindow(ConsoleMotion.TRAINING)
         dialog?.setOnKeyListener { _,code,event ->
             if (code != android.view.KeyEvent.KEYCODE_BACK) false else {
                 if (event.action == android.view.KeyEvent.ACTION_UP) back()
@@ -203,7 +212,11 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             Section.EDIT -> go(editOrigin)
             Section.MANAGE -> go(manageOrigin)
             Section.SWITCH -> go(Section.HOME)
-            Section.HOME -> if (state().canBrowse) go(Section.WAKE) else dismiss()
+            Section.HOME -> when {
+                overTraining && shownSection == null -> dismiss()
+                state().canBrowse -> go(Section.WAKE)
+                else -> dismiss()
+            }
             Section.WAKE -> Unit
         }
     }
@@ -434,7 +447,10 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         }
         val previous = shownSection
         shownSection = section
-        if (previous != section && repo.workoutScreenMayChange()) {
+        if (previous == null && overTraining) {
+            // Keep the live workout visible through the program read and first layout.
+            transition.ready(content) { state() == mode && repo.workoutScreenMayChange() }
+        } else if (previous != section && repo.workoutScreenMayChange()) {
             val motion = when {
                 section == Section.WAKE && previous == null -> ConsoleMotion.WAKE
                 section == Section.HOME && (previous == null || previous == Section.WAKE || previous == Section.SWITCH) -> ConsoleMotion.PROFILE

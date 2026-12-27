@@ -26,3 +26,23 @@
     animation:console-fade 200ms var(--ease-standard);
   }
 }
+
+.console-window {
+  --console-background:radial-gradient(ellipse at top right,var(--accent-muted),transparent 50%),var(--bg-canvas);
+}
+dialog.console-window[data-over-training]::backdrop {background:transparent}
+dialog.console-window[data-over-training] {
+  --console-surface:transparent;
+  border-color:transparent;
+  box-shadow:none;
+}
+/* Composite background and content once, leaving the live safety footer outside. */
+[data-training-surface] {isolation:isolate}
+[data-training-surface]::before {
+  content:"";
+  position:fixed;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+  background:var(--console-background);
+}

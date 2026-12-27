@@ -218,6 +218,8 @@ it('shows the upcoming demo and keeps the prescription visible without media', (
 });
 
 it('keeps workout motion stationary and reverses browsing navigation', () => {
+  expect(consoleScene('home', 'library', false, true)).toBe('training');
+  expect(consoleScene('library', 'library', false, true)).toBe('training');
   expect(consoleScene('profiles', undefined, false)).toBe('wake');
   expect(consoleScene('home', 'profiles', false)).toBe('profile');
   expect(consoleScene('library', 'home', false)).toBe('forward');
