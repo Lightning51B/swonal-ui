@@ -128,8 +128,6 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         resultStatus = summary.textAt("✓  Set logged",644,4,208,75,24,p.accentInk,true)
         control("Review setup  ›",Action.SETUP,45,1524+offset,858,38)
         sheet.put(demo,45,demoTop,demoWidth,353)
-        demo.background = panel()
-        demo.clipToOutline = true
         demo.addView(media,LayoutParams(-1,-1))
         play = demo.textAt("▶  Form demo",16,290,174,50,19,0xffffffff.toInt(),true).apply {
             background = panel(0xb3090d14.toInt(),0)
@@ -169,7 +167,6 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
             val target = ex.copy(accessory = attachment)
             val diagram = ArmSetupDiagramView(context).apply {
                 applyPalette(p)
-                background = panel()
             }
             // The setup view measures in dp, while the rest sheet uses fixed artwork coordinates.
             val width = maxOf(w, (228 * resources.displayMetrics.density).toInt())
@@ -192,6 +189,7 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
 
     fun toggleDemo() {
         expanded = !expanded
+        demo.setBackgroundColor(if (expanded) p.bgCanvas else android.graphics.Color.TRANSPARENT)
         val w = if (expanded) 858 else demoWidth
         val h = if (expanded) 1240 else 353
         demo.layoutParams = LayoutParams(w,h).apply { leftMargin=45; topMargin=if (expanded) 244 else demoTop }
