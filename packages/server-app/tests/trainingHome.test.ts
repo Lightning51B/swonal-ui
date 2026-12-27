@@ -222,6 +222,8 @@ it('keeps workout motion stationary and reverses browsing navigation', () => {
   expect(consoleScene('home', 'profiles', false)).toBe('profile');
   expect(consoleScene('library', 'home', false)).toBe('forward');
   expect(consoleScene('home', 'library', true)).toBe('back');
+  expect(consoleScene(undefined, undefined, true)).toBe('back');
+  expect(consoleScene(undefined, undefined, false)).toBe('forward');
   expect(consoleScene('movement', 'rest', false)).toBe('training');
   expect(consoleScene('rest', 'movement', true)).toBe('training');
 });

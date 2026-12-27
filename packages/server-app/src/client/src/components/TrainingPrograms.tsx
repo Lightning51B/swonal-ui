@@ -1,3 +1,4 @@
+import { useConsoleMotion } from './consoleMotion';
 import { ConsoleBack } from './ConsoleBack';
 import { ConsoleCatalog } from './ConsoleCatalog';
 import { ConsolePrograms } from './ConsolePrograms';
@@ -471,6 +472,7 @@ export function TrainingPrograms({
   workoutHome,
   consolePage = false,
   closeCatalog,
+  consoleRoot,
   initialCalendar,
   initialProgram,
   beginSelection,
@@ -496,6 +498,7 @@ export function TrainingPrograms({
   workoutHome?: ()=>void;
   consolePage?: boolean;
   closeCatalog?: ()=>void;
+  consoleRoot?: React.RefObject<HTMLDialogElement>;
   initialCalendar?: boolean;
   initialProgram?: string;
   companion?: 'available' | 'locked';
@@ -514,6 +517,7 @@ export function TrainingPrograms({
   const [advanced,setAdvanced] = useState(false);
   const [workouts, setWorkouts] = useState(initialWorkouts);
   const [library, setLibrary] = useState<Reference[]>([]);
+  const [catalogPending, setCatalogPending] = useState(true);
   const [reference, setReference] = useState<Reference>();
   const [limit, setLimit] = useState(20);
   const [expanded, setExpanded] = useState('');
@@ -545,6 +549,8 @@ export function TrainingPrograms({
   const [loading, setLoading] = useState(true);
   const [saving, setPending] = useState(false);
   const pending = loading || saving;
+  const motion = useConsoleMotion(consoleRoot, editing || advanced ? 3 : workouts ? 2 : browsing ? 1 : 0,
+    undefined, '.console-library');
   const preparing = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => preparing.current?.abort(), []);
   const [reload, refresh] = useState(0);
@@ -610,14 +616,16 @@ export function TrainingPrograms({
         const data = await r.json();
         if (Array.isArray(data) && !c.signal.aborted) setLibrary(data);
       })
-      .catch(() => {}); // An optional catalog must never block local programs.
+      .catch(() => {}) // An optional catalog must never block local programs.
+      .finally(() => { if (!c.signal.aborted) setCatalogPending(false); });
     return () => c.abort();
   }, [reload]);
 
   const [order, setOrder] = useState(consolePage && !initialProgram && !initialWorkouts ? 'Recommended' : 'All');
+  const [ranking, setRanking] = useState(order === 'Recommended');
   const [highLoad, setHighLoad] = useState<string[]>([]);
   useEffect(() => {
-    if (order !== 'Recommended') return;
+    if (order !== 'Recommended') { setRanking(false); return; }
     const controller = new AbortController();
     fetch('/api/readiness/' + encodeURIComponent(userId), { signal: controller.signal })
       .then(async (r) => {
@@ -633,7 +641,7 @@ export function TrainingPrograms({
       })
       .catch(() => {
         /* Optional readiness data */
-      });
+      }).finally(() => { if (!controller.signal.aborted) setRanking(false); });
     return () => controller.abort();
   }, [order, userId, reload]);
   const [preferred, setPreferred] = useState<number[]>([]);
@@ -751,7 +759,7 @@ export function TrainingPrograms({
   }
 
   if (consolePage && !editing && !advanced) {
-    if (browsing) return <ConsoleCatalog library={library} programs={visibleLibrary} filtersValue={saved.filters}
+    if (browsing) return <>{motion}{(catalogPending || loading || ranking) && <span hidden data-page-pending/>}<ConsoleCatalog library={library} programs={visibleLibrary} filtersValue={saved.filters}
       update={update} stars={saved.stars} shelf={shelf} order={order} setOrder={setOrder} notice={offline || error}
       detail={renderReference} exit={to=>{
         if (to==='close') return closeCatalog?.();
@@ -759,17 +767,17 @@ export function TrainingPrograms({
         clearFilters();
         setWorkouts(to==='workouts');
         if(to==='create'){setEditing(true);setWeeks([[]]);setReference(undefined);setPreferred([]);setError('');}
-      }}/>;
-    return workouts ? <CatalogWorkouts preview saved={routines} beginSelection={beginSelection} key={reload} userId={userId}
+      }}/></>;
+    if (workouts) return <>{motion}<CatalogWorkouts preview saved={routines} beginSelection={beginSelection} key={reload} userId={userId}
         navigation={initialWorkouts && workoutHome ? {origin:'Home',back:workoutHome} :
           {origin:'Program library',back:()=>{setWorkouts(false);setBrowsing(true);}}}
-        disabled={busy || pending} queue={false} onStart={onStart}/>
-      : <ConsolePrograms browse={()=>{clearFilters();setBrowsing(true);}} initial={initialProgram} plans={plans} library={library} templates={byId}
+        disabled={busy || pending} queue={false} onStart={onStart}/></>;
+    return <>{motion}{loading && <span hidden data-page-pending/>}<ConsolePrograms browse={()=>{clearFilters();setBrowsing(true);}} initial={initialProgram} plans={plans} library={library} templates={byId}
           busy={busy || pending} notice={error} advanced={()=>setAdvanced(true)}
-          renderReference={renderReference} preview={(p,t)=>void startCurrent(p,t)}/>;
+          renderReference={renderReference} preview={(p,t)=>void startCurrent(p,t)}/></>;
   }
   return (
-    <section className="surface-card rounded-3xl p-5 space-y-4">
+    <>{consolePage && motion}<section className="surface-card rounded-3xl p-5 space-y-4">
       {consolePage && !editing && <ConsoleBack onClick={()=>setAdvanced(false)}>Explore programs</ConsoleBack>}
       <div className="flex flex-wrap gap-2 items-center justify-between">
         <h2 className="font-black text-lg">
@@ -1249,7 +1257,7 @@ export function TrainingPrograms({
           </>}
         </>
       )}
-    </section>
+    </section></>
   );
 }
 
@@ -1364,6 +1372,7 @@ function ReferenceSchedule({
       .then(async (r) => {
         if (!r.ok) throw new Error();
         const data = await r.json();
+        if (!Array.isArray(data) || !data.length) throw new Error();
         if (!c.signal.aborted) setDays(data);
       })
       .catch(() => {
@@ -1372,7 +1381,7 @@ function ReferenceSchedule({
     return () => c.abort();
   }, [plan.id]);
   if (failed) return <p>Could not load the schedule.</p>;
-  if (!days.length) return <p>Loading schedule…</p>;
+  if (!days.length) return <p data-page-pending>Loading schedule…</p>;
   const weeks = Array.from({ length: plan.weeks }, (_, i) => days.filter((d) => d.week === i + 1));
   return (
     <div className="space-y-3">

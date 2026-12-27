@@ -22,7 +22,7 @@
   .swonal-canvas .workout-sheet[aria-label="Resistance & assist"] {animation-name:console-expand}
   .swonal-canvas .workout-sheet[aria-label="Adjust resistance"] {animation-name:console-precision}
   .swonal-canvas .workout-sheet[aria-label="Quick controls"] {animation:console-drop 220ms var(--ease-standard)}
-  .swonal-canvas .rest-screen > :not(header), .swonal-canvas .exercise-heading {
+  .swonal-canvas .rest-viewport::before, .swonal-canvas .rest-screen > :not(header), .swonal-canvas .exercise-heading {
     animation:console-fade 200ms var(--ease-standard);
   }
 }

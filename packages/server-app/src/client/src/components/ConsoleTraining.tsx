@@ -110,7 +110,7 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(()=>()=>pending.current?.abort(),[]);
   const screen = useRef<HTMLElement>(null);
-  useConsoleMotion(screen, picked == null ? 0 : 1);
+  const motion = useConsoleMotion(screen, picked == null ? 0 : 1);
   const step = picked == null ? undefined : moves[picked]?.[0];
   const exercise = state.exercises.find(e=>e.id===step?.exerciseId);
   const start = async () => {
@@ -132,8 +132,8 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
     } catch { if (!signal.aborted) report('Could not verify the workout. Return to the library to refresh it.'); }
     finally { pending.current = null; if (!signal.aborted) setBusy(false); }
   };
-  if (step && exercise) return <MovementPage screen={screen} state={state} exercise={exercise} step={step} busy={busy} error={error}
-    back={()=>pick(undefined)} inspecting ready={()=>pick(undefined)}/>;
+  if (step && exercise) return <>{motion}<MovementPage screen={screen} state={state} exercise={exercise} step={step} busy={busy} error={error}
+    back={()=>pick(undefined)} inspecting ready={()=>pick(undefined)}/></>;
   const items = moves.map(group=>{
     const s = group[0];
     const targets = [...new Set(group.map(target))];
@@ -142,7 +142,7 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
       setup:movement ? formatArmTarget(movement)+' · '+setupLoad(s,state,isBarExerciseId(state.exercises,s.exerciseId)) : undefined,
       target:group.length+(group.length===1?' set':' sets')+' · '+targets.join(' / ')};
   });
-  return <section ref={screen} className="console-page workout-preview">
+  return <>{motion}<section ref={screen} className="console-page workout-preview">
     <header><ConsoleBack disabled={busy} onClick={back}>{backLabel}</ConsoleBack>Workout preview<span/></header>
     <h1>{workout.name}</h1><p>{moves.length} {moves.length===1?'movement':'movements'} · {steps.length} {steps.length===1?'set':'sets'}</p>
     {plan && <p>{plan.name} · Workout {plan.completed+1}</p>}
@@ -153,7 +153,7 @@ export function WorkoutPreview({selection, state, back, close, allowed, backLabe
           inspect={()=>{if (!busy) pick(selected);}} disabled={busy || !items[0].exercise}
           action={start} label={busy ? 'Preparing…' : selected && items[0].exercise ? 'Start workout · '+items[0].exercise.name : 'Start workout'}/>
       </div>}
-  </section>;
+  </section></>;
 }
 
 export function SessionPage({state, close, exit}: {state: State; close: () => void; exit: boolean}) {

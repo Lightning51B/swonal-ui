@@ -40,7 +40,7 @@ internal class WorkoutCard(val workout: LibraryWorkout) {
 }
 
 internal class WorkoutBrowser(
-    context: Context, private val p: SwonalPalette, private val search: EditText,
+    context: Context, private val p: SwonalPalette, private val search: EditText, private val changePage: (ConsoleMotion) -> Unit,
     private val rows: List<WorkoutCard>, private val saved: List<WorkoutTemplate>,
     private val navigate: (Boolean) -> Unit, private val choose: (LibraryWorkout) -> Unit,
     private val preview: (WorkoutTemplate) -> Unit
@@ -124,7 +124,7 @@ internal class WorkoutBrowser(
     private fun render() {
         if (showingResults != inResults) {
             showingResults = inResults
-            (if (showingResults) ConsoleMotion.FORWARD else ConsoleMotion.BACK).enter(body)
+            changePage(if (showingResults) ConsoleMotion.FORWARD else ConsoleMotion.BACK)
         }
         navigate(inResults)
         title.text = if (inResults) "Browse workouts" else "Choose a workout"

@@ -32,7 +32,7 @@ export function ProfilePage({ users, choose, swonal, account, back, allowed }: {
 }) {
   const [page,go] = useState<Page>(account ? 'switch' : 'wake');
   const screen = useRef<HTMLElement>(null);
-  useConsoleMotion(screen, page==='wake' || page==='switch' ? 0 : page==='manage' ? 1 : 2);
+  const motion = useConsoleMotion(screen, page==='wake' || page==='switch' ? 0 : page==='manage' ? 1 : 2);
   const [userId,setId] = useState('');
   const [name,setName] = useState('');
   const [accent,setAccent] = useState(colors[0]);
@@ -71,7 +71,7 @@ export function ProfilePage({ users, choose, swonal, account, back, allowed }: {
   const title = {wake:'Who’s training?', switch:'Switch profile', manage:'Manage profiles', edit:'Edit profile',create:'Create profile'}[page];
   const draftUser = {id:userId,name,accentColor:accent};
   const add = <button className="console-add" onClick={() => edit()}><span>＋</span>Add profile</button>;
-  return <section ref={screen} className="console-page">
+  return <section ref={screen} className="console-page">{motion}
     {wake ? <Clock/> : <header><ConsoleBack onClick={previous} disabled={busy}>
       {page === 'switch' ? 'Home' : page !== 'manage' && origin === 'manage' ? 'Manage profiles' : 'Profiles'}
     </ConsoleBack>{title}<span/></header>}

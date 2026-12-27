@@ -29,7 +29,8 @@ import com.swonal.kiosk.theme.SwonalPalette
  * composition into the available window without scrolling the weight-off control away. */
 internal class RestScreen(context: Context, private val p: SwonalPalette, private val immediate: Boolean, destination: String) :
     FrameLayout(context) {
-    private val canvas = FrameLayout(context)
+    private val controls = FrameLayout(context)
+    private val surface = FrameLayout(context)
     private val sheet = FrameLayout(context)
     private val art = RestArtwork(context,p)
     private val progress = RestProgress()
@@ -91,13 +92,15 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         }
 
     init {
-        setBackgroundColor(p.bgCanvas)
-        addView(canvas,LayoutParams(941,1672,Gravity.CENTER))
-        canvas.put(art,0,0,941,1672)
-        canvas.addView(sheet,LayoutParams(-1,-1))
-        canvas.put(consoleBack(context, p, destination, 1.12f) { onAction(Action.BACK) },24,16,205,80)
+        // Only the content crossfades over lifting. Back and WEIGHT OFF stay live.
+        addView(surface,LayoutParams(-1,-1))
+        surface.setBackgroundColor(p.bgCanvas)
+        surface.addView(sheet,LayoutParams(941,1672,Gravity.CENTER))
+        sheet.put(art,0,0,941,1672)
+        addView(controls,LayoutParams(941,1672,Gravity.CENTER))
+        controls.put(consoleBack(context, p, destination, 1.12f) { onAction(Action.BACK) },24,16,205,80)
         sheet.textAt(if (immediate) "Workout" else "Workout / Rest",236,18,469,74,34,center=true)
-        canvas.textAt("WEIGHT OFF",710,22,207,70,22,p.criticalText,true).apply {
+        controls.textAt("WEIGHT OFF",710,22,207,70,22,p.criticalText,true).apply {
             background = panel(0x33722032,0xffff6172.toInt())
             action(Action.OFF)
         }
@@ -135,13 +138,15 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         }
     }
 
-    internal fun enter() = ConsoleMotion.TRAINING.enter(sheet)
+    internal fun enter() = ConsoleMotion.TRAINING.enter(surface)
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w,h,oldw,oldh)
         val scale = minOf(w/941f,h/1672f)
-        canvas.scaleX = scale
-        canvas.scaleY = scale
+        controls.scaleX = scale
+        controls.scaleY = scale
+        sheet.scaleX = scale
+        sheet.scaleY = scale
     }
 
     var updateArms: ((TelemetryFrame) -> Unit)? = null

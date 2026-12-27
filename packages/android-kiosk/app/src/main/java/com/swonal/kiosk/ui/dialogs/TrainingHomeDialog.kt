@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui.dialogs
 
+import com.swonal.kiosk.ui.PageCrossfade
 import com.swonal.kiosk.ui.ConsoleMotion
 import com.swonal.kiosk.ui.PressFeedback
 import android.os.Bundle
@@ -55,6 +56,8 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     private val refresh = MutableStateFlow(0)
 
     private lateinit var profileSlot: android.widget.HorizontalScrollView
+    private lateinit var transition: PageCrossfade
+    private lateinit var content: LinearLayout
     private lateinit var header: LinearLayout
     private lateinit var body: LinearLayout
     private lateinit var status: TextView
@@ -88,15 +91,18 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         frame.addView(AtmosphericBackdropView(context).apply { applyPalette(palette) })
         val page = column().apply { setPadding(dp(28), dp(22), dp(28), dp(22)) }
         frame.addView(page, -1, -1)
+        transition = PageCrossfade(frame)
+        content = column()
+        page.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         profileSlot = android.widget.HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
         header = row()
         header.addView(FrameLayout(context), LinearLayout.LayoutParams(0,dp(56),1f))
         header.addView(label("Home", 23).apply { gravity = Gravity.CENTER }, dp(110), dp(56))
         header.addView(row().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL },
             LinearLayout.LayoutParams(0,dp(56),1f))
-        page.addView(header)
+        content.addView(header)
         body = column()
-        page.addView(ScrollView(context).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        content.addView(ScrollView(context).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
         val footer = row()
         status = label("", 17, palette.textMuted)
         footer.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
@@ -141,6 +147,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                 combine(states, repo.setsLoggedFlow, StreakFlame.dayTicks(), refresh) { state, _, _, _ -> state.first }
                     .collectLatest { mode ->
                         if (mode == TrainingHome.CLOSED) {
+                            transition.clear()
                             body.removeAllViews()
                             dismissAllowingStateLoss()
                         } else render(mode)
@@ -170,11 +177,12 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     private var shownSection: Section? = null
     private var section = Section.HOME
 
-    internal fun revealHome() {
-        if (view != null && section == Section.HOME && state().canBrowse && repo.workoutScreenMayChange()) {
-            ConsoleMotion.BACK.enter(body)
-        }
+    override fun onDestroyView() {
+        transition.clear()
+        shownSection = null
+        super.onDestroyView()
     }
+
     private var manageOrigin = Section.WAKE
     private var editOrigin = Section.WAKE
     private var editing: User? = null
@@ -410,8 +418,20 @@ class TrainingHomeDialog : BaseSwonalDialog() {
     private suspend fun render(mode: TrainingHome) {
         val ui = repo.uiStateFlow.value
         val user = ui.activeUser ?: return
-        body.removeAllViews()
         if (!mode.canBrowse) section = Section.HOME
+        val destination = section
+        val session = ui.sessionState.activeSessionId
+        val active = mode == TrainingHome.RESUME && session != null
+        val hero = column().apply {
+            background = palette.solidSurfaceDrawable(scale, 22f, palette.accentInk)
+            setPadding(dp(22), dp(22), dp(22), dp(22))
+        }
+        if (destination == Section.HOME && mode.canBrowse && !active) {
+            loadProgram(hero, user.id, mode)
+            val live = repo.uiStateFlow.value
+            if (section != destination || state() != mode || live.activeUser?.id != user.id ||
+                live.sessionState.activeSessionId != session || live.authRequired) return
+        }
         val previous = shownSection
         shownSection = section
         if (previous != section && repo.workoutScreenMayChange()) {
@@ -421,13 +441,14 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                 previous == Section.EDIT || previous == Section.MANAGE && section != Section.EDIT || section == Section.WAKE -> ConsoleMotion.BACK
                 else -> ConsoleMotion.FORWARD
             }
-            motion.enter(body)
-            motion.enter(header)
+            if (previous == null) motion.enter(content) else {
+                transition.begin(motion)
+                transition.ready(content) { state() == mode && repo.workoutScreenMayChange() }
+            }
         }
+        body.removeAllViews()
         header.visibility = if (section == Section.WAKE) View.GONE else View.VISIBLE
         val top = header.getChildAt(0) as FrameLayout
-        val session = ui.sessionState.activeSessionId
-        val active = mode == TrainingHome.RESUME && session != null
         fun finish() {
             val live = repo.uiStateFlow.value
             if (!active || !valid(mode) || live.sessionState.activeSessionId != session || !repo.workoutScreenMayChange()) return
@@ -470,10 +491,6 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             body.block(label("Finish the current workout or leave Work In before choosing another workout.", 18, palette.textMuted))
             return
         }
-        val hero = column().apply {
-            background = palette.solidSurfaceDrawable(scale, 22f, palette.accentInk)
-            setPadding(dp(22), dp(22), dp(22), dp(22))
-        }
         body.block(hero, 24)
         if (active) {
             hero.addView(label("IN PROGRESS", 16, palette.accentInk))
@@ -484,7 +501,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                 textSize = 21f
             })
             hero.block(label("Finish this session before starting another workout or switching profiles.", 18, palette.textMuted))
-        } else hero.addView(label("Loading program…", 20))
+        }
         body.block(label("Train your way", 28), 26)
         fun rowOf(vararg cards: View) {
             val line = row()
@@ -510,7 +527,6 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                 host.openHomeWorkIn()
             } else Toast.makeText(context, "Wait for the trainer to confirm weight off", Toast.LENGTH_SHORT).show()
         }) else rowOf(progress)
-        if (!active) loadProgram(hero, user.id, mode)
     }
 
     private suspend fun loadProgram(hero: LinearLayout, userId: String, mode: TrainingHome) {

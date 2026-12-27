@@ -62,7 +62,7 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
   const sources = useMemo(()=>[...new Set(rows.map(r=>r.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b)),[rows]);
   const levels = [...new Set(rows.map(r=>r.level).filter(v=>v && v!=='All levels'))].sort();
   const q = query.trim().toLowerCase();
-  useConsoleMotion(root, browse || q ? 1 : 0);
+  const motion = useConsoleMotion(root, browse || q ? 1 : 0);
   const routines = saved.filter(t=>!t.archivedAt && t.name.toLowerCase().includes(q));
   const result = (browse || q) ? rows.filter(r=>
     (!q || r.search.includes(q)) && (!area || r.area===area) && (!level || level===r.level) &&
@@ -84,12 +84,12 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
   const searchBox = <label className="workout-search"><Search/><input type="search" value={query}
     aria-label="Search workouts" placeholder="Search workout, program, area or level"
     onChange={e=>{search(e.target.value);more(20);}}/></label>;
-  return <section ref={root} className="workout-browser">
+  return <section ref={root} className="workout-browser">{motion}
     <ConsoleBack data-program-back disabled={busy} onClick={browse || q ? reset : back}>
       {browse || q ? 'Workouts' : origin}</ConsoleBack>
     <h1>{browse || q ? 'Browse workouts' : 'Choose a workout'}</h1>
     {error && <p role="alert">{error} {!catalog && <button onClick={retry}>Retry catalog</button>}</p>}
-    {!catalog && !error && <p>Loading workouts…</p>}
+    {!catalog && !error && <p data-page-pending>Loading workouts…</p>}
     {catalog && !rows.length && <button onClick={retry}>Retry catalog</button>}
     {!browse && <>{!q && <p>{rows.length.toLocaleString('en-US')} workouts</p>}{searchBox}{routineList}</>}
     {!browse && !q ? <>

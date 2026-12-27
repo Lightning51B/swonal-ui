@@ -70,7 +70,7 @@ export function ExerciseLibrary({exercises,sessions,owner,activeId,hidden,titleI
     (!q || e.name.toLowerCase().includes(q) || e.muscleGroup.toLowerCase().includes(q)))
     .sort((a,b)=>a.name.localeCompare(b.name));
   const detail = group !== undefined || !!q;
-  useConsoleMotion(list, detail ? 1 : 0);
+  const motion = useConsoleMotion(list, detail ? 1 : 0);
   const current = results.find(e=>e.id===picked) ?? results[0];
   const recent = new Set(sessions.flatMap(s=>(s.setLogs??[]).filter(l=>owner && (l.userId || s.userId)===owner))
     .sort((a,b)=>(b.timestamp ?? '').localeCompare(a.timestamp ?? '')).map(l=>l.exerciseId));
@@ -95,7 +95,7 @@ export function ExerciseLibrary({exercises,sessions,owner,activeId,hidden,titleI
     <option value="">All accessories</option>
     {[...new Set(exercises.map(e=>e.accessory))].map(a=><option key={a} value={a}>{accessoryLabel(a)}</option>)}
   </select></label>;
-  return <section className="exercise-browser" ref={list}>
+  return <section className="exercise-browser" ref={list}>{motion}
     <h1 id={titleId}>Exercise library</h1>
     <div className="movement-search"><Search/><input type="search" aria-label="Search movements" placeholder="Search movements..."
       value={query} onChange={e=>{search(e.target.value);select(undefined);list.current?.querySelector('.movement-list')?.scrollTo(0,0);}}/>

@@ -53,7 +53,7 @@ class SessionPageDialog : BaseSwonalDialog() {
     private var selected: String? = null
     private var confirming = false
     private var lastUi: KioskUiState? = null
-    private val rest get() = requireArguments().getBoolean("rest")
+    internal val rest get() = requireArguments().getBoolean("rest")
     private val previewOnly get() = requireArguments().getBoolean("previewOnly")
     private fun valid(ui: KioskUiState): Boolean {
         val args = requireArguments()
@@ -126,7 +126,6 @@ class SessionPageDialog : BaseSwonalDialog() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         lastUi = null
-        if (repo.workoutScreenMayChange()) recovery?.enter()
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
@@ -151,6 +150,7 @@ class SessionPageDialog : BaseSwonalDialog() {
                             screen.showTarget(ui)
                             screen.updateArms?.invoke(repo.telemetryFlow.value)
                             loadDemo(screen,ui)
+                            if (repo.workoutScreenMayChange()) screen.enter()
                         }
                         if (changed) screen.result(ui,ui.lastSet(),selected != null)
                         if (previous?.restSecondsRemaining != ui.restSecondsRemaining || previous.restPaused != ui.restPaused) {

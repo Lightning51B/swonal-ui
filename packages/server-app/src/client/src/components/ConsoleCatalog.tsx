@@ -59,7 +59,7 @@ export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filt
   const results = useRef<HTMLDivElement>(null);
   const current = library.find(p=>p.id===selected);
   const page = useRef<HTMLElement>(null);
-  useConsoleMotion(page, current ? 1 : 0);
+  const motion = useConsoleMotion(page, current ? 1 : 0);
   useEffect(()=>{
     const controller = new AbortController();
     fetch('/api/program-library/movements',{signal:controller.signal})
@@ -100,6 +100,7 @@ export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filt
     top();
   }
   return <>
+    {motion}
     {current && <section ref={page} className="console-page program-detail"><ConsoleBack data-program-back onClick={()=>select(undefined)}>Program library</ConsoleBack>
       <h1>{current.name}</h1>
       <div className="program-facts">{current.weeks} weeks · {current.workoutsPerWeek} days/week · {current.workouts} workouts · {current.level}</div>

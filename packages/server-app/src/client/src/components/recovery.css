@@ -1,6 +1,10 @@
 .console-window.rest-window[open] {padding:0;overflow:hidden;border:0}
 .rest-viewport {
   position:relative;width:100%;height:100%;overflow:hidden;
+}
+.rest-window::backdrop {background:transparent}
+.rest-viewport::before {
+  content:'';position:absolute;inset:0;
   background:radial-gradient(ellipse 26% 30% at 104% 2%,var(--accent-muted),transparent),
     radial-gradient(ellipse 28% 28% at -3% 101%,var(--accent-muted),transparent),var(--bg-canvas);
 }

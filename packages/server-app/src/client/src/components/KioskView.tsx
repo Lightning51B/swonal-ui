@@ -310,7 +310,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const sessionPage = page === 'rest' || page === 'movement' || page === 'session' || page === 'exit';
   const depth = !libraryOpen || safetyEvent || telemetry.weight_enabled ? -1 :
     selection ? 3 : setupExercise ? 2 : page === 'library' || page === 'switch' ? 1 : 0;
-  useConsoleMotion(libraryDialogRef, depth, selection ? 'library' : page,
+  const motion = useConsoleMotion(libraryDialogRef, depth, selection ? 'library' : page,
     selection || sessionPage ? ':scope > .console-page' : ':scope > div:not([hidden])');
   const libraryEngaged = useRef(telemetry.weight_enabled);
   useLayoutEffect(() => {
@@ -2929,11 +2929,12 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         onCancel={event=>{if (returnFromPage(event.currentTarget)) event.preventDefault();}}
         onClose={() => { setLibraryOpen(false); setHomeOwner(undefined); setPage('library'); setSetupId(undefined); setSelection(undefined); setFromLift(false); }}
         style={homeOwner || fromLift ? { width: '100%', maxWidth: '100%', height: '100%', maxHeight: '100%', borderRadius: 0,
-          background: 'radial-gradient(ellipse at top right, var(--accent-muted), transparent 50%), var(--bg-canvas)' } : undefined}
+          background: page === 'rest' ? 'transparent' : 'radial-gradient(ellipse at top right, var(--accent-muted), transparent 50%), var(--bg-canvas)' } : undefined}
         aria-labelledby={page === 'rest' ? 'rest-heading' : 'library-dialog-title'}
         className={`console-window rounded-3xl p-8 max-w-4xl w-full max-h-[82vh] overflow-y-auto ${page==='rest'?'rest-window':''}`}
       >
 
+        {motion}
         {libraryOpen && page === 'rest' && recovering &&
           <RecoveryPage state={swonal} back={()=>libraryDialogRef.current?.close()}
             ready={()=>{
@@ -3044,7 +3045,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
         )}
         {libraryTab === 'programs' && swonal.programsAvailable ? (
-          activeUser && swonal.programsAvailable && <TrainingPrograms consolePage workoutHome={()=>setPage('home')} closeCatalog={()=>libraryDialogRef.current?.close()} initialProgram={initialProgram} initialWorkouts={initialWorkouts} initialCalendar={programEntry === 'calendar'} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
+          activeUser && swonal.programsAvailable && <TrainingPrograms consolePage consoleRoot={libraryDialogRef} workoutHome={()=>setPage('home')} closeCatalog={()=>libraryDialogRef.current?.close()} initialProgram={initialProgram} initialWorkouts={initialWorkouts} initialCalendar={programEntry === 'calendar'} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
             busy={swonal.busy !== null} onStart={showPreview}/>
         ) : libraryTab !== 'exercises' ? (
           <div className="space-y-4">

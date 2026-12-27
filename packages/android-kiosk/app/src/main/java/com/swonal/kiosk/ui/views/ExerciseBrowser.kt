@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 
 internal class ExerciseBrowser(
     host: MainActivity, owner: LifecycleOwner,
-    p: SwonalPalette, ui: KioskUiState, private val search: EditText,
+    p: SwonalPalette, ui: KioskUiState, private val search: EditText, private val changePage: (ConsoleMotion) -> Unit,
     private val use: (Exercise) -> Unit
 ) : MovementPreview(host,owner,p,ui.serverUrl) {
     private val exercises = ui.exercises.sortedBy { it.name.lowercase() }
@@ -98,7 +98,7 @@ internal class ExerciseBrowser(
     fun render(firstRow: Int? = null) {
         if (showingResults != inGroup) {
             showingResults = inGroup
-            (if (showingResults) ConsoleMotion.FORWARD else ConsoleMotion.BACK).enter(body)
+            changePage(if (showingResults) ConsoleMotion.FORWARD else ConsoleMotion.BACK)
         }
         stopDemo()
         body.removeAllViews()

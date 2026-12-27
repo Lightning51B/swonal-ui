@@ -24,10 +24,10 @@ internal enum class ConsoleMotion(val millis: Long, val x: Float = 0f, val y: Fl
     }
 
     companion object {
-        private val standard by lazy { PathInterpolator(.2f, .75f, .25f, 1f) }
+        val standard by lazy { PathInterpolator(.2f, .75f, .25f, 1f) }
         private val exit by lazy { PathInterpolator(.4f, 0f, 1f, 1f) }
 
-        private fun enabled(view: View) = if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled()
+        fun enabled(view: View) = if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled()
             else Settings.Global.getFloat(view.context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
 
         fun press(view: View, down: Boolean) {
