@@ -1,7 +1,7 @@
 import { ConsoleBack } from './ConsoleBack';
 import { ProfilePill } from './ProfilePill';
 import React, { useEffect, useState } from 'react';
-import { Activity, CalendarDays, Dumbbell, Play, Search, Settings, Star } from 'lucide-react';
+import { Activity, CalendarDays, Dumbbell, Play, Search, Settings, Star, Users } from 'lucide-react';
 import { readPlans } from './TrainingPrograms';
 import { WorkInControl } from './WorkInControl';
 import { calendarDays, dayMs } from '../utils/programCalendar';
@@ -9,7 +9,7 @@ import type { useSwonalState } from '../hooks/useSwonalState';
 
 type State = ReturnType<typeof useSwonalState>;
 type Plan = Awaited<ReturnType<typeof readPlans>>[number];
-type Destination = 'profiles' | 'routines' | 'exercises' | 'programs' | 'workouts' | 'lift';
+type Destination = 'profiles' | 'routines' | 'exercises' | 'programs' | 'workouts' | 'lift' | 'finish';
 
 export function nextProgram(plans: Plan[]) {
   return plans.find(p => p.run?.status === 'active' && p.weeks.flat()[p.completed]);
@@ -88,26 +88,33 @@ export function TrainingHome({ swonal, go, accentTextColor, preview }: {
   const { activeUser, sessionState, users, templates, programsAvailable, telemetry } = swonal;
   if (!activeUser) return null;
   const resume = trainingInProgress(swonal);
+  const active = !!sessionState.activeSessionId;
   const tile = 'elevated-pill rounded-2xl p-5 min-h-48 flex items-center gap-4 text-left';
   const icon = 'p-3 rounded-xl shrink-0 bg-[var(--accent-muted)] text-[var(--accent-ink)]';
   function card(title: string, description: string, Icon: typeof Play, action: Destination) {
-    return <button className={tile} onClick={() => go(action)}>
+    return <button className={tile} onClick={() => go(active ? 'finish' : action)}>
       <Icon className={icon} size={56}/><span><b className="block text-[33px]">{title}</b>
       <span className="text-[24px] text-[var(--text-muted)]">{description}</span></span>
     </button>;
   }
   return <div className="console-home mx-auto max-w-5xl space-y-8">
     <header className="grid grid-cols-[1fr_auto_1fr] items-center font-bold min-h-16">
-      {resume ? <span/> : <div className="justify-self-start min-w-0 max-w-full" role="group" aria-label="Profiles">
-        <ProfilePill user={activeUser} active expanded={false} onClick={()=>go('profiles')}/>
+      {resume && !active ? <span/> : <div className="justify-self-start min-w-0 max-w-full" role="group" aria-label={active ? 'Current profile' : 'Profiles'}>
+        <ProfilePill user={activeUser} active disabled={active} expanded={active ? undefined : false} onClick={()=>go('profiles')}/>
       </div>}
       <h2 id="library-dialog-title" className="text-3xl">Home</h2>
       <a className="justify-self-end elevated-pill rounded-2xl px-4 py-3 text-[var(--accent-ink)]"
         href="/settings" aria-label="Settings"><Settings size={20}/></a>
     </header>
     <h1 className="text-[58px] font-black break-words">Welcome back, {activeUser.name}</h1>
-    {resume ? card('Return to training', swonal.activeTemplateName ?? 'Session in progress', Dumbbell, 'lift') : <>
-      {programsAvailable && <ProgramCard preview={preview} key={activeUser.id} owner={activeUser.id} templates={templates} open={id => go('programs',id)}/>}
+    {resume && !active ? card('Return to training', swonal.activeTemplateName ?? 'Session in progress', Dumbbell, 'lift') : <>
+      {active ? <section className="surface-card rounded-3xl p-6 space-y-5 border border-[var(--accent-ink)]">
+        <p className="text-sm font-bold text-[var(--accent-ink)]">IN PROGRESS</p>
+        <h3 className="font-bold">{swonal.activeTemplateName ?? swonal.activeExercise?.name ?? 'Free Lift'}</h3>
+        <button className="console-action w-full rounded-2xl" onClick={()=>go('lift')}>Return to training</button>
+        <button className="elevated-pill rounded-2xl w-full min-h-24 text-3xl font-bold" onClick={()=>go('finish')}>Finish session</button>
+        <p>Finish this session before starting another workout or switching profiles.</p>
+      </section> : programsAvailable && <ProgramCard preview={preview} key={activeUser.id} owner={activeUser.id} templates={templates} open={id => go('programs',id)}/>}
       <h2 className="text-3xl font-bold">Train your way</h2>
       <div className="grid sm:grid-cols-2 gap-4">
         {card('Free Lift', 'Open session · Full control', Dumbbell, swonal.activeExercise ? 'lift' : 'exercises')}
@@ -117,12 +124,12 @@ export function TrainingHome({ swonal, go, accentTextColor, preview }: {
         <div className="col-span-full grid">{card('Exercises', 'Choose an individual movement', Search, 'exercises')}</div>
         <a href="/history" className={tile}><Activity className={icon} size={56}/>
           <span><b className="block text-2xl">Progress</b>Strength and activity</span></a>
-        {users.length > 1 && <div className={tile}>
+        {users.length > 1 && (active ? card('Work In', 'Train with a partner', Users, 'finish') : <div className={tile}>
           <WorkInControl users={users} activeUser={activeUser} sessionState={sessionState}
             weightEnabled={telemetry.weight_enabled} accentTextColor={accentTextColor}
             onChange={(enabled, ids) => { go('lift'); swonal.togglePartnerMode(enabled, ids); }} />
           <span>Train with a partner</span>
-        </div>}
+        </div>)}
       </div>
     </>}
 

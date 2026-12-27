@@ -2947,6 +2947,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           }}/>}
         {libraryOpen && page === 'home' && homeOwner === activeUser?.id && <TrainingHome preview={showPreview} swonal={swonal} accentTextColor={accentTextColor} go={(destination,programId) => {
           if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
+          if (destination === 'finish') {
+            if (sessionState.activeSessionId) openSession(true);
+            return;
+          }
           if (destination === 'profiles') { setPage('switch'); return; }
           if (destination === 'lift') { libraryDialogRef.current?.close(); return; }
           setPage('library');

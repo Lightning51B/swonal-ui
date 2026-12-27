@@ -44,11 +44,11 @@ import kotlin.math.max
  * with the routine, lifter, date and weekly streak; the total weight and its change since the routine's
  * last time; duration, sets, reps and RPE; new PRs with the records they beat; the Strength Score and
  * heart-rate tiles; awards; the muscle split; a collapsible exercise
- * breakdown; then Export (CSV or JSON) and Done.
+ * breakdown; then Export (CSV or JSON) and Back to Home.
  * - Survives recreation via `newInstance()` JSON Bundle arguments (the breakdown's open state via the
  *   saved state; the entrance and count-up don't replay; the scroll position and Export's open options reset)
  * - Never taller than the screen: only its middle scrolls, so the header and footer always show
- * - Read-only: Done and the close button only dismiss; Export writes files, as before
+ * - Read-only: Back to Home and the close button only dismiss; Export writes files, as before
  */
 class PostWorkoutSummaryDialog : BaseSwonalDialog() {
 
@@ -77,7 +77,7 @@ class PostWorkoutSummaryDialog : BaseSwonalDialog() {
         val motion = SummaryMotion(enabled = savedInstanceState == null).also { this.motion = it }
         breakdownExpanded = savedInstanceState?.getBoolean(STATE_BREAKDOWN_EXPANDED, false) ?: false
 
-        val root = v.card()
+        val root = v.page()
 
         if (session == null) {
             root.post { if (isAdded) dismissAllowingStateLoss() }
@@ -167,12 +167,12 @@ class PostWorkoutSummaryDialog : BaseSwonalDialog() {
         content.addView(toggle, v.matchWidth())
         content.addView(detail, v.matchWidth())
 
-        // The one weighted child: when the card would be taller than the screen allows, only this shrinks.
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // Keep the footer visible while long reports scroll.
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(View(requireContext()).apply { setBackgroundColor(v.p.borderSubtle) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)))
 
-        // Footer: Export (reveals CSV and JSON) + Done
+        // Footer: Export (reveals CSV and JSON) + Back to Home
         val appContext = requireContext().applicationContext
         val footerRow = v.horizontal().apply {
             setPadding(dp(CARD_PADDING_DP), dp(12), dp(CARD_PADDING_DP), dp(20))
@@ -243,7 +243,7 @@ class PostWorkoutSummaryDialog : BaseSwonalDialog() {
         }
         addExportButton("CSV", "csv") { repo.localEngine.exportSessionsCsv(session.userId) }
         addExportButton("JSON", "json") { repo.localEngine.exportSessionsJson(session.userId) }
-        footerRow.addView(makeAccentButton("Done") {
+        footerRow.addView(makeAccentButton("Back to Home") {
             dismiss()
         }.apply {
             textSize = DONE_TEXT_SP

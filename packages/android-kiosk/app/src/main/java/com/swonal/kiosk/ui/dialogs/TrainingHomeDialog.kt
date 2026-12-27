@@ -140,7 +140,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
                         status.text = if (it) "Trainer connected" else "Trainer disconnected"
                     }
                 }
-                val states = repo.uiStateFlow.map { state() to it.users }.distinctUntilChanged()
+                val states = repo.uiStateFlow.map { Triple(state(), it.users, it.sessionState.activeSessionId) }.distinctUntilChanged()
                 combine(states, repo.setsLoggedFlow, StreakFlame.dayTicks(), refresh) { state, _, _, _ -> state.first }
                     .collectLatest { mode ->
                         if (mode == TrainingHome.CLOSED) {
@@ -352,10 +352,19 @@ class TrainingHomeDialog : BaseSwonalDialog() {
         if (!mode.canBrowse) section = Section.HOME
         header.visibility = if (section == Section.WAKE) View.GONE else View.VISIBLE
         val top = header.getChildAt(0) as FrameLayout
-        top.visibility = if (mode.canBrowse) View.VISIBLE else View.INVISIBLE
+        val session = ui.sessionState.activeSessionId
+        val active = mode == TrainingHome.RESUME && session != null
+        fun finish() {
+            val live = repo.uiStateFlow.value
+            if (!active || !valid(mode) || live.sessionState.activeSessionId != session || !repo.workoutScreenMayChange()) return
+            dismiss()
+            host.openSessionPage(live, exit = true)
+        }
+        top.visibility = if (mode.canBrowse || active) View.VISIBLE else View.INVISIBLE
         top.removeAllViews()
         val control = when (section) {
-            Section.HOME -> host.profilePill(user, isActive = true, isTrigger = true) { go(Section.SWITCH) }
+            Section.HOME -> host.profilePill(user, isActive = true, isTrigger = !active) { go(Section.SWITCH) }
+                .apply { isEnabled = !active }
             Section.SWITCH -> makeBackButton("Home", ::back)
             Section.EDIT -> makeBackButton(if (editOrigin == Section.MANAGE) "Manage profiles" else "Profiles", ::back)
             else -> makeBackButton("Profiles", ::back)
@@ -376,7 +385,7 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             Section.HOME -> Unit
         }
         body.block(label("Welcome back, ${user.name}", 39), 30)
-        if (mode == TrainingHome.RESUME) {
+        if (mode == TrainingHome.RESUME && !active) {
             body.block(label(ui.activeTemplateName ?: ui.activeExercise?.name ?: "Training in progress", 26))
             body.block(primary("Return to training") { dismiss() })
             body.block(label("Finish the current workout or leave Work In before choosing another workout.", 18, palette.textMuted))
@@ -387,7 +396,16 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             setPadding(dp(22), dp(22), dp(22), dp(22))
         }
         body.block(hero, 24)
-        hero.addView(label("Loading program…", 20))
+        if (active) {
+            hero.addView(label("IN PROGRESS", 16, palette.accentInk))
+            hero.block(label(ui.activeTemplateName ?: ui.activeExercise?.name ?: "Free Lift", 26))
+            hero.block(primary("Return to training") { dismiss() })
+            hero.block(makePillButton("Finish session", onClick = ::finish).apply {
+                minimumHeight = dp(66)
+                textSize = 21f
+            })
+            hero.block(label("Finish this session before starting another workout or switching profiles.", 18, palette.textMuted))
+        } else hero.addView(label("Loading program…", 20))
         body.block(label("Train your way", 28), 26)
         fun rowOf(vararg cards: View) {
             val line = row()
@@ -396,22 +414,24 @@ class TrainingHomeDialog : BaseSwonalDialog() {
             }
             body.block(line, 14)
         }
-        rowOf(tile("Free Lift", "Open session · Full control", R.drawable.ic_dumbbell) {
+        fun trainingTile(title: String, subtitle: String, icon: Int, action: () -> Unit) =
+            tile(title, subtitle, icon) { if (active) finish() else action() }
+        rowOf(trainingTile("Free Lift", "Open session · Full control", R.drawable.ic_dumbbell) {
             if (mode == TrainingHome.FREE_LIFT) dismiss() else library(HomeLibrary.EXERCISES)
-        }, tile("Saved routines", "Your custom sessions", R.drawable.ic_star) { library(HomeLibrary.ROUTINES) })
-        rowOf(tile("Programs", "Browse training plans", R.drawable.ic_apps) { library(HomeLibrary.PROGRAMS) },
-            tile("Workouts", "Choose a session", R.drawable.ic_play) { library(HomeLibrary.WORKOUTS) })
-        rowOf(tile("Exercises", "Choose an individual movement", R.drawable.ic_program_dumbbell) { library(HomeLibrary.EXERCISES) })
+        }, trainingTile("Saved routines", "Your custom sessions", R.drawable.ic_star) { library(HomeLibrary.ROUTINES) })
+        rowOf(trainingTile("Programs", "Browse training plans", R.drawable.ic_apps) { library(HomeLibrary.PROGRAMS) },
+            trainingTile("Workouts", "Choose a session", R.drawable.ic_play) { library(HomeLibrary.WORKOUTS) })
+        rowOf(trainingTile("Exercises", "Choose an individual movement", R.drawable.ic_program_dumbbell) { library(HomeLibrary.EXERCISES) })
         val progress = tile("Progress", "Strength and activity", R.drawable.ic_activity) {
             HistoryEntry.show(parentFragmentManager, app)
         }
-        if (ui.users.size > 1) rowOf(progress, tile("Work In", "Train with a partner", R.drawable.ic_users) {
+        if (ui.users.size > 1) rowOf(progress, trainingTile("Work In", "Train with a partner", R.drawable.ic_users) {
             if (repo.workoutScreenMayChange() && repo.uiStateFlow.value.users.size > 1) {
                 dismiss()
                 host.openHomeWorkIn()
             } else Toast.makeText(context, "Wait for the trainer to confirm weight off", Toast.LENGTH_SHORT).show()
         }) else rowOf(progress)
-        loadProgram(hero, user.id, mode)
+        if (!active) loadProgram(hero, user.id, mode)
     }
 
     private suspend fun loadProgram(hero: LinearLayout, userId: String, mode: TrainingHome) {

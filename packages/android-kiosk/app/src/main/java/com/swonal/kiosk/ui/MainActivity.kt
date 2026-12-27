@@ -275,7 +275,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openSessionPage(ui: KioskUiState, exit: Boolean = false) {
+    internal fun openSessionPage(ui: KioskUiState, exit: Boolean = false) {
         val repo = app.repository
         if (ui.authRequired || ui.authChecking || ui.safetyEvent != null || repo.isWeightCurrentlyEngaged()) return
         trainingPanel.close()

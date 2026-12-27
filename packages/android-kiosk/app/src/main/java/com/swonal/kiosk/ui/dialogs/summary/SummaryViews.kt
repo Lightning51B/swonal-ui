@@ -24,31 +24,6 @@ import com.swonal.kiosk.theme.SwonalFonts
 import com.swonal.kiosk.theme.SwonalPalette
 import com.swonal.kiosk.ui.PressFeedback
 import java.util.Locale
-import kotlin.math.min
-
-/**
- * The summary card's outer column: never taller than [MAX_SCREEN_FRACTION] of the screen. Its scroll
- * body is the one child with a weight, so when everything is taller than that, only the body shrinks
- * (and scrolls) and the header and footer stay in full.
- */
-internal class SummaryCardLayout(context: Context) : LinearLayout(context) {
-    init {
-        orientation = VERTICAL
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val cap = (resources.displayMetrics.heightPixels * MAX_SCREEN_FRACTION).toInt()
-        val mode = MeasureSpec.getMode(heightMeasureSpec)
-        val size = if (mode == MeasureSpec.UNSPECIFIED) cap else min(MeasureSpec.getSize(heightMeasureSpec), cap)
-        val boundedMode = if (mode == MeasureSpec.EXACTLY) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST
-        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(size, boundedMode))
-    }
-
-    companion object {
-        /** The whole card (header, scroll body, footer) fits in this much of the screen height. */
-        const val MAX_SCREEN_FRACTION = 0.9f
-    }
-}
 
 /** The header, and how to add the owner's weekly streak to it once the awards read has it. */
 internal class SummaryHeader(val view: View, val showStreak: (String) -> Unit)
@@ -149,7 +124,11 @@ internal class SummaryViews(private val ctx: Context, val p: SwonalPalette) {
             setPadding(dp(9), dp(3), dp(9), dp(3))
         }
 
-    fun card(): SummaryCardLayout = SummaryCardLayout(ctx).apply { background = p.dialogCardDrawable(density, CARD_RADIUS_DP) }
+    fun page() = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        setBackgroundColor(p.bgCanvas)
+    }
 
     /** Badge, "WORKOUT COMPLETE", the routine name and [subline] centered, with a 48 dp close button. */
     fun header(title: String, subline: String?, onClose: () -> Unit): SummaryHeader {
@@ -461,7 +440,6 @@ internal class SummaryViews(private val ctx: Context, val p: SwonalPalette) {
         const val NO_VALUE = "—"
 
         const val SECTION_GAP_DP = 14
-        const val CARD_RADIUS_DP = 24f
         const val CLOSE_SIZE_DP = 48
 
         private const val CARD_GAP_DP = 12

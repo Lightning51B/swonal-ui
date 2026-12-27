@@ -136,8 +136,8 @@ export const PostWorkoutSummaryModal: React.FC<PostWorkoutSummaryModalProps> = (
 
         </div>
       </div> : <>
-      <section className="console-page">
-        <header><ConsoleBack onClick={onClose}>Close</ConsoleBack>Workout complete<span/></header>
+      <section className="console-page min-h-full">
+        <header><ConsoleBack onClick={onClose}>Home</ConsoleBack>Workout complete<span/></header>
         <div className="text-center py-24">
           <h1 id="post-workout-title">Workout complete</h1>
           <h2 className="mt-5 text-[var(--accent-ink)]">{summary.sessionName}</h2>
@@ -188,9 +188,9 @@ export const PostWorkoutSummaryModal: React.FC<PostWorkoutSummaryModalProps> = (
           <CheckCircle2 size={52} className="text-[var(--accent-ink)]"/>
           Workout logged
         </div>
-        <button className="console-action" onClick={onClose}
-          style={{backgroundColor:accentColor,color:accentTextColor}}>Done</button>
         <button className="console-row justify-center" onClick={()=>showReport(true)}>View workout details</button>
+        <button className="console-action mt-auto sticky bottom-0" onClick={onClose}
+          style={{backgroundColor:accentColor,color:accentTextColor}}>Back to Home</button>
       </section>
       </>}
     </dialog>

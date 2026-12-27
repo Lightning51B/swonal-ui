@@ -32,9 +32,17 @@ class SummaryDialogSourceTest {
     }
 
     @Test
-    fun `Done and the close button only dismiss`() {
-        assertTrue(Regex("""makeAccentButton\("Done"\) \{\s*dismiss\(\)\s*\}""").containsMatchIn(dialog))
+    fun `Back to Home and the close button only dismiss`() {
+        assertTrue(Regex("""makeAccentButton\("Back to Home"\) \{\s*dismiss\(\)\s*\}""").containsMatchIn(dialog))
         assertTrue(Regex("""onClose = \{ dismiss\(\) \}""").containsMatchIn(dialog))
+    }
+
+    @Test
+    fun `summary fills the window with only the body scrolling`() {
+        assertTrue(dialog.contains("val root = v.page()"))
+        assertTrue(views.contains("ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)"))
+        assertFalse(views.contains("MAX_SCREEN_FRACTION"))
+        assertTrue(dialog.contains("root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))"))
     }
 
     @Test

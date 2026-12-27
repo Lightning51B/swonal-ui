@@ -43,7 +43,14 @@ describe('Kiosk training home', () => {
     for (const label of ['Free Lift', 'Saved routines', 'Exercises', 'Progress']) expect(html).toContain(label);
     expect(html).not.toContain('Browse programs');
   });
-  it.each([{activeSessionId: 's'}, {partnerModeEnabled: true}, {queuedWorkout: {}}])('protects ongoing training %j', state => {
+  it('keeps Home visible with resume and a confirmed exit during a session', () => {
+    const html = render({activeSessionId:'s'});
+    for (const label of ['Return to training','Finish session','Train your way','Saved routines','Progress']) {
+      expect(html).toContain(label);
+    }
+    expect(html).not.toContain('Continue program');
+  });
+  it.each([{partnerModeEnabled: true}, {queuedWorkout: {}}])('protects ongoing training %j', state => {
     expect(render(state)).toContain('Return to training');
     expect(render(state)).not.toContain('Free Lift');
   });
