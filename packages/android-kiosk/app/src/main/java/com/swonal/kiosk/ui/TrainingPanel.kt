@@ -114,7 +114,7 @@ internal class TrainingPanel(private val views: ActivityKioskBinding, private va
             text.setTextColor(p.textPrimary)
         }
         for (button in listOf(modeSelector, setupSelector, assistSelector, quickToolsButton,
-            dismissSheet, moreTools, chooseExercise, demoPlayback, btnHome)) {
+            dismissSheet, moreTools, chooseExercise, demoPlayback, btnLiftHome, btnHome)) {
             button.background = p.elevatedPillDrawable(scale, 16f)
             button.setTextColor(p.accentInk)
             button.typeface = SwonalFonts.sansBold(context)

@@ -2,7 +2,7 @@ import './workout.css';
 import { MovementPage, WorkoutPreview, SessionPage, RecoveryPage, needsSetup, restDestination, type Selection } from './ConsoleTraining';
 import { MAX_LOGGED_REPS } from '../utils/setReps';
 import { balanceAngle } from '../utils/balanceAngle';
-import { ProfilePage, TrainingHome, trainingInProgress } from './TrainingHome';
+import { FreeLiftBack, ProfilePage, TrainingHome, trainingInProgress } from './TrainingHome';
 import { isTimedOnly } from '../utils/setPlan';
 import { closeLoadedLibrary } from '../utils/workoutStart';
 import { ProgramInterval } from './ProgramInterval';
@@ -1395,6 +1395,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       <header className="workout-header relative h-[60px] shrink-0 px-8 flex items-center justify-between gap-4 z-30">
         {/* Household Profile Quick Switcher */}
         <div className="flex items-center gap-3">
+          <FreeLiftBack state={swonal} home={()=>openLibrary('routines',true)} exit={()=>openSession(true)}/>
           {activeUser && <button className="console-account" aria-label="Profile" disabled={telemetry.weight_enabled || !!safetyEvent}
             onClick={()=>{if(inTraining) openSession(); else {openLibrary('routines',true);setPage('switch');}}}>
             <Avatar user={activeUser}/>

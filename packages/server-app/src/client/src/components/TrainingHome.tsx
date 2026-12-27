@@ -68,6 +68,17 @@ export function trainingInProgress(swonal: State) {
   return !!(session.activeSessionId || swonal.routineSteps.length || session.partnerModeEnabled || session.queuedWorkout);
 }
 
+export function FreeLiftBack({state,home,exit}: {state: State; home: ()=>void; exit: ()=>void}) {
+  const session = state.sessionState;
+  if (!state.activeUser || state.routineSteps.length || session.partnerModeEnabled ||
+      (session.queuedWorkout && !session.activeSessionId)) return null;
+  return <button type="button" className="elevated-pill rounded-2xl h-14 px-5 text-2xl font-bold text-[var(--accent-ink)]"
+    disabled={state.telemetry.weight_enabled || !!state.safetyEvent}
+    onClick={session.activeSessionId ? exit : home}>
+    {session.activeSessionId ? '‹ Exit' : '‹ Home'}
+  </button>;
+}
+
 export { ProfilePage } from './ConsoleProfiles';
 export function TrainingHome({ swonal, go, accentTextColor, preview }: {
   preview?: (workout: State['templates'][number], plan: Plan) => void;

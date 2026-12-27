@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ProfilePage, TrainingHome, nextProgram } from '../src/client/src/components/TrainingHome';
+import { FreeLiftBack, ProfilePage, TrainingHome, nextProgram } from '../src/client/src/components/TrainingHome';
 
 describe('Kiosk training home', () => {
   const ui = { activeUser: { id: 'a', name: 'Alex' }, users: [{}], telemetry: {}, routineSteps: [] };
@@ -20,6 +20,18 @@ describe('Kiosk training home', () => {
     expect(html).not.toContain('Free Lift');
     expect(render()).toContain('Profiles');
     expect(render({activeSessionId:'s'})).not.toContain('Profiles');
+  });
+  it('offers Home from idle Free Lift and protects an active session', () => {
+    const header = (change = {}) => renderToStaticMarkup(createElement(FreeLiftBack, {
+      state: {...ui, sessionState:{}, ...change} as any, home:()=>{}, exit:()=>{},
+    }));
+    expect(header()).toContain('‹ Home');
+    expect(header({telemetry:{weight_enabled:true}})).toContain('disabled');
+    expect(header({safetyEvent:{}})).toContain('disabled');
+    expect(header({sessionState:{activeSessionId:'s'}})).toContain('‹ Exit');
+    expect(header({sessionState:{partnerModeEnabled:true}})).toBe('');
+    expect(header({sessionState:{queuedWorkout:{}}})).toBe('');
+    expect(header({routineSteps:[{}]})).toBe('');
   });
   it('offers independent training without program support', () => {
     const html = render();

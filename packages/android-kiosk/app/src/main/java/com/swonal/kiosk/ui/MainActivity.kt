@@ -450,6 +450,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
+        binding.btnLiftHome.setOnClickListener {
+            val repo = app.repository
+            val ui = repo.uiStateFlow.value
+            if (ui.routineSteps.isNotEmpty() || ui.sessionState.partnerModeEnabled) return@setOnClickListener
+            when (TrainingHome.forLifter(ui, ui.activeUser?.id, repo.isWeightCurrentlyEngaged())) {
+                TrainingHome.CLOSED -> Unit
+                TrainingHome.RESUME -> if (ui.sessionState.activeSessionId != null) openSessionPage(ui, exit = true)
+                else -> binding.btnHome.performClick()
+            }
+        }
         binding.btnHome.setOnClickListener {
             trainingPanel.close()
             val ui = app.repository.uiStateFlow.value
@@ -2668,6 +2678,7 @@ class MainActivity : AppCompatActivity() {
 
         // 8. Prev / Next & Form Demo (fixed-size slot = zero layout jump)
         val inRoutine = ui.routineSteps.isNotEmpty()
+        binding.btnLiftHome.text = if (ui.sessionState.activeSessionId != null) "‹  Exit" else "‹  Home"
         binding.trainingContext.text = when {
             ui.sessionState.partnerModeEnabled -> "Work In"
             inRoutine -> "Guided workout"
@@ -2849,7 +2860,13 @@ class MainActivity : AppCompatActivity() {
      */
     private fun syncWorkoutLayout(ui: KioskUiState, mayChange: Boolean): Boolean {
         val guided = ui.routineSteps.isNotEmpty()
-        pendingStepLayout = guided != (binding.guidedNav.visibility != View.GONE)
+        val showHome = !guided && !ui.sessionState.partnerModeEnabled && ui.activeUser != null &&
+            (ui.sessionState.queuedWorkout == null || ui.sessionState.activeSessionId != null)
+        val home = binding.btnLiftHome
+        if (mayChange) home.visibility = if (showHome) View.VISIBLE else View.GONE
+        else if (!showHome && home.visibility == View.VISIBLE) home.visibility = View.INVISIBLE
+        pendingStepLayout = guided != (binding.guidedNav.visibility != View.GONE) ||
+            home.visibility != (if (showHome) View.VISIBLE else View.GONE)
         if (pendingStepLayout && mayChange) {
             binding.guidedNav.visibility = if (guided) View.VISIBLE else View.GONE
             val footer = binding.footerRow

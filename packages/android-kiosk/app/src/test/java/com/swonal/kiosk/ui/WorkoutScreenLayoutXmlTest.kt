@@ -155,6 +155,7 @@ class WorkoutScreenLayoutXmlTest {
             val inside = byId(card)!!.descendantIds()
             ids.forEach { assertTrue(it in inside, "$card does not hold $it") }
         }
+        assertHolds("topStatusBar", "btnLiftHome", "profilePillsContainer", "trainingContext")
         assertHolds("exerciseHeaderCard", "tvExerciseTitle", "formDemoCard", "btnRestoreFormDemo")
         assertHolds("guidedNav", "btnPrevExercise", "guidedSet", "btnNextExercise")
         assertHolds("nextRow", "upNextCard")
