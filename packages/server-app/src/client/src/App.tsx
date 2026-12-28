@@ -126,7 +126,7 @@ function AuthenticatedApp({ onAuthLock }: { onAuthLock: () => void }) {
 
   const isCompanion = pathname.startsWith('/companion');
   const isExplicitKiosk = pathname.startsWith('/kiosk');
-  const swonal = useSwonalState(isExplicitKiosk || pathname === '/');
+  const swonal = useSwonalState();
   const isSettings = pathname.startsWith('/settings');
   const isAdmin = pathname.startsWith('/admin');
   const isHistory = pathname.startsWith('/history');

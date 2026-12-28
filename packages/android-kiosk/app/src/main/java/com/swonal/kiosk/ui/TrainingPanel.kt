@@ -44,6 +44,7 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
     private var bar = repo.uiStateFlow.value.activeBarMove
     private var initial = repo.telemetryFlow.value
     private var weight = initial.targetWeightLb
+    private var modePick: String? = null
     private var mode = initial.profileMode
     private var initialReps = 0
     private var reps = 0
@@ -73,7 +74,11 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
             btnStepPlusLarge.setOnClickListener { step(5) }
             choices.forEach { (button, id) ->
                 button.setOnClickListener {
-                    mode = draftMode(mode, id, canCombine())
+                    // Preview one main-line pill tap. Apply sends the pill itself, never a
+                    // pre-composed mode that the repository would combine a second time.
+                    modePick = id.takeUnless { it == modePick }
+                    mode = modePick?.let { draftMode(initial.profileMode, it, canCombine()) }
+                        ?: initial.profileMode.lowercase()
                     paintChoices()
                 }
             }
@@ -194,6 +199,7 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
         bar = repo.uiStateFlow.value.activeBarMove
         initial = repo.telemetryFlow.value
         weight = initial.targetWeightLb
+        modePick = null
         mode = initial.profileMode.lowercase()
         initialReps = repo.setRepCountFlow.value
         reps = initialReps
@@ -332,11 +338,12 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
         close()
         when (action) {
             Page.PRECISION -> if (initial.targetWeightLb == now.targetWeightLb && weight != initial.targetWeightLb) {
-                repo.enterWeight(weight, owner, bar, sheetRequest)
+                repo.enterWeight(weight, owner, bar)
             }
             Page.PREVIEW -> Unit
             Page.MODE -> if (initial.profileMode == now.profileMode && mode != initial.profileMode.lowercase()) {
-                repo.applyModeSelection(mode, initial.profileMode, sheetRequest)
+                val pick = modePick ?: return
+                if (mode == draftMode(now.profileMode, pick, canCombine())) repo.setDynamicMode(pick)
             }
             Page.REPS -> if (initialReps == repo.setRepCountFlow.value && reps != initialReps) repo.adjustSetReps(reps - initialReps)
             else -> Unit
@@ -350,7 +357,7 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
 
         internal fun draftMode(current: String, id: String, combine: Boolean): String =
             if (combine) ModePills.next(current, id) ?: id
-            else if (current == id && id in ModeCombos.ASSISTS) ModeCombos.STANDARD else id
+            else id
     }
 }
 

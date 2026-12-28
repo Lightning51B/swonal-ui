@@ -42,12 +42,8 @@ export function setPlanForStep(step: RoutineStep | null | undefined, exerciseId:
  * field is left out and the receiver picks the rest: the kiosk uses the lifter's Default Rest (or
  * none while their rest timer is Off), and server-app's set route its 60 s default.
  */
-export function restFieldForStep(step: RoutineStep | null | undefined, kioskSteps?: RoutineStep[]): { restSeconds?: number } {
-  if (!step) return {};
-  // Match Android's RestTimerSettings.restForLog. Omission delegates to the receiver's default.
-  if (kioskSteps && step.stepIndex < kioskSteps.length - 1 && kioskSteps.every(s => s.restSeconds === 0) &&
-      kioskSteps.some(s => s.sourceSet?.trim())) return {};
-  return { restSeconds: step.restSeconds };
+export function restFieldForStep(step: RoutineStep | null | undefined): { restSeconds?: number } {
+  return step ? { restSeconds: step.restSeconds } : {};
 }
 
 /** The AUTO routine step a logged set was lifted on, sent with the log for the lifter's AUTO weight memory. */

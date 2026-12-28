@@ -31,7 +31,6 @@ import {
   WorkoutTemplate,
 } from '../types';
 import { resolveAccessory } from '../utils/accessories';
-import { rotationTarget } from '../utils/armPositions';
 import {
   AccessoryDeclaration,
   heldButtonEngageNotice,
@@ -339,7 +338,7 @@ function createAccessoryDeclaration(daemonLinkId: () => string | null): Declarat
   return { declaration, ownerId };
 }
 
-export function useSwonalState(kioskRoute = false) {
+export function useSwonalState() {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [serverMode, setServerMode] = useState<'sync-hub' | 'kiosk'>('kiosk');
   const [exercises, setExercises] = useState<Exercise[]>([]);
@@ -2171,8 +2170,8 @@ export function useSwonalState(kioskRoute = false) {
           accessory: resolveAccessory(exercise.accessory, step?.accessory),
           height_left: exercise.recommendedHeight,
           height_right: exercise.recommendedHeight,
-          rot_left: rotationTarget(exercise),
-          rot_right: rotationTarget(exercise),
+          rot_left: exercise.recommendedRotation,
+          rot_right: exercise.recommendedRotation,
           angle_left: exercise.recommendedAngle,
           angle_right: exercise.recommendedAngle,
         }),
@@ -2722,7 +2721,7 @@ export function useSwonalState(kioskRoute = false) {
       // Off the Tonal: the step's own weight (the one picked up); the motor only had its lowest. Worked out once, for
       // the log and the workout summary's PR alike.
       const loggedWeight = loggedWeightLb(activeExercise, currentStep, telemetry.target_weight_lb);
-      const rest = restFieldForStep(currentStep, kioskRoute && serverMode === 'kiosk' ? routineSteps : undefined);
+      const rest = restFieldForStep(currentStep);
       const resp = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/sets`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2841,8 +2840,6 @@ export function useSwonalState(kioskRoute = false) {
       activeProviderId,
       routineSteps,
       currentStepIdx,
-      kioskRoute,
-      serverMode,
       exercises,
       sendStepIntent,
       showMotorNotice,
@@ -3415,17 +3412,14 @@ export function useSwonalState(kioskRoute = false) {
     logCompletedSet,
     completeSet,
     setRepCount,
+    completeEditedSet: (reps: number) => logSetOnce(() => logCompletedSet(reps)),
     beginRepEdit() {
       const tracker = setRepTrackerRef.current;
       const current = setLogGuard(tracker, workoutStartSeqRef);
       const session = sharedSessionIdRef.current;
       const original = tracker.setReps;
-      return (reps: number) => {
-        if (!current() || session !== sharedSessionIdRef.current || setKey !== setKeyRef.current ||
-            original !== tracker.setReps || telemetryRef.current.weight_enabled || completeSetInFlightRef.current) return;
-        tracker.correct(reps);
-        publishSetReps(tracker.setReps);
-      };
+      return () => current() && session === sharedSessionIdRef.current && setKey === setKeyRef.current &&
+        original === tracker.setReps && !telemetryRef.current.weight_enabled && !completeSetInFlightRef.current;
     },
     setGeneration,
     resetReps,

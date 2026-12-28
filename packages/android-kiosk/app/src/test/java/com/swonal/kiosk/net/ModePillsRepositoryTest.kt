@@ -243,41 +243,6 @@ class ModePillsRepositoryTest {
     }
 
     @Test
-    fun `sheet applies the resolved selection once and ignores a changed starting mode`() = withRepo {
-        readHealth(COMPOSITE_HEALTH) { it.compositeModesSupported }
-        daemonShows("chains+burnout", 40)
-        repo.applyModeSelection("eccentric", "standard")
-        repo.applyModeSelection("chains", "chains+burnout")
-        awaitWeightSends(1)
-        assertEquals(listOf("chains 40% !"), weightSends())
-    }
-
-    @Test
-    fun `resolved sheet preserves zero across assist changes and flags both sheets`() = withRepo {
-        readHealth(COMPOSITE_HEALTH) { it.compositeModesSupported }
-        val modes = listOf("chains", "chains+spotter", "chains+burnout", "chains")
-        modes.zipWithNext().forEachIndexed { i, (from, to) ->
-            daemonShows(from, 0)
-            repo.applyModeSelection(to, from)
-            awaitWeightSends(i + 1)
-        }
-        daemonShows("chains", 0)
-        repo.enterWeight(45.0, sheetRequest = repo.engageRequestFlow.value)
-        awaitWeightSends(4)
-        assertEquals(listOf("chains+spotter 0% !", "chains+burnout 0% !", "chains 0% !", "chains 0% !"), weightSends())
-    }
-
-    @Test
-    fun `an intervening engagement invalidates mode and precision drafts`() = withRepo {
-        daemonShows("standard", 0)
-        val stale = repo.engageRequestFlow.value - 1
-        assertSendsNothing {
-            repo.applyModeSelection("chains", "standard", stale)
-            repo.enterWeight(45.0, sheetRequest = stale)
-        }
-    }
-
-    @Test
     fun `with a daemon that runs combined modes, the pills send them`() = withRepo {
         readHealth(COMPOSITE_HEALTH) { it.compositeModesSupported }
         daemonShows("chains", 40)

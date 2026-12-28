@@ -450,6 +450,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const [paused, setPaused] = useState(false);
   const demo = useRef<HTMLVideoElement>(null);
   const [draftReps, setDraftReps] = useState(0);
+  const [edited, setEdited] = useState<{ reps: number; current: () => boolean } | null>(null);
   const editReps = useRef<ReturnType<typeof swonal.beginRepEdit> | null>(null);
   const session = sessions.find(item => item.id === sessionState.activeSessionId);
   const myLogs = session?.setLogs?.filter(log => (log.userId || session.userId) === activeUser?.id);
@@ -464,7 +465,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     setDraftWeight(telemetry.target_weight_lb);
     if (next === 'Edit reps') {
       editReps.current = swonal.beginRepEdit();
-      setDraftReps(setRepCount);
+      setDraftReps(edited?.current() ? edited.reps : setRepCount);
     }
     setPanel(next);
   }
@@ -477,8 +478,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     setPaused(false);
   }, [activeExercise?.mediaUrl]);
   useEffect(() => {
+    setEdited(null);
     setPanel(open => open === 'Edit reps' ? null : open);
-  }, [swonal.setGeneration, setRepCount]);
+  }, [swonal.setGeneration, setRepCount, activeUser?.id, sessionState.activeSessionId, activeExercise?.id, currentStepIdx, telemetry.weight_enabled]);
   const sheetRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const sheet = sheetRef.current;
@@ -2499,7 +2501,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               <button className="w-full rounded-2xl h-24 mt-8 font-bold text-3xl" style={{background:'var(--accent-primary)', color:accentTextColor}}
                 onClick={() => {
                   if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
-                  if (panel === 'Edit reps') editReps.current?.(draftReps);
+                  if (panel === 'Edit reps' && editReps.current?.()) setEdited({ reps: draftReps, current: editReps.current });
                   if (panel === 'Adjust resistance' && draftWeight !== telemetry.target_weight_lb) setWeight(draftWeight);
                   if (panel === 'Resistance & assist' && draftMode.mode !== telemetry.profile_mode)
                     setWeight(telemetry.target_weight_lb, draftMode.mode, draftMode.modifierPct);
@@ -2688,7 +2690,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 disabled={telemetry.weight_enabled || !!swonal.busy} onClick={() => togglePanel('Edit reps')}>
                 <div>
                   <p className="text-[22px] leading-6 font-bold opacity-70">REPS</p>
-                  <p className="tabular-nums text-[54px] leading-none font-bold">{setRepCount}{currentStep && ` / ${currentStep.targetReps}`}</p>
+                  <p className="tabular-nums text-[54px] leading-none font-bold">{edited?.current() ? edited.reps : setRepCount}{currentStep && ` / ${currentStep.targetReps}`}</p>
                 </div>
                 <Pencil className="text-[var(--accent-ink)]" size={34} />
               </button>
@@ -2700,7 +2702,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           <div className="flex flex-1 h-full items-center gap-3">
             <button
               type="button"
-              onClick={() => void completeSet()}
+              onClick={() => {
+                if (!edited) void completeSet();
+                else if (edited.current()) void swonal.completeEditedSet(edited.reps);
+                else setEdited(null);
+              }}
               disabled={!activeExercise || swonal.busy !== null}
               title={activeExercise ? undefined : 'No exercise to log this set against'}
               className="h-full flex-1 px-6 py-4 rounded-3xl font-bold text-[34px] transition hover:scale-[1.02] disabled:opacity-40 disabled:hover:scale-100"

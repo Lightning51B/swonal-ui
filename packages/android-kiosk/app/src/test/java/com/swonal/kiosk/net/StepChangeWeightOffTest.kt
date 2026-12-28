@@ -1866,28 +1866,6 @@ class StepChangeWeightOffTest {
     }
 
     @Test
-    fun `a refused precision increase is neither retried nor carried across an intervening exercise`() = withRepo {
-        startRepo()
-        startRoutine(exercises = listOf("Bench Press", "Front Squat", "Bench Press"))
-        assertTrue(repo.setKeepWeightChanges(true, repo.uiStateFlow.value.activeUser?.id))
-        daemonReports(weightOn = false)
-        refuseLoads.set(LOAD_REFUSED_ENGAGED)
-        messagesFrom(1) { assertTrue(repo.enterWeight(60.0, sheetRequest = repo.engageRequestFlow.value)) }
-        assertEquals(listOf("set_weight:60.0!"), motorLog())
-        assertNull(repo.owedWeightForTest())
-        assertFalse(repo.loadRefusalBackoffForTest())
-        refuseLoads.set(null)
-        clearCommands()
-        repo.stepRoutine(1)
-        assertOnStep(1, "Front Squat")
-        daemonReports(weightOn = false, accessory = "BAR")
-        repo.stepRoutine(1)
-        assertOnStep(2, "Bench Press")
-        streamFrames(weightOn = false, forMs = 2_000) { commands("set_weight").size >= 2 }
-        assertEquals(listOf("set_weight:30.0!", "set_weight:30.0!"), motorLog().filter { it.startsWith("set_weight:") })
-    }
-
-    @Test
     fun `a step change the daemon refuses under load stays shown and loads once the weight is off`() = withRepo {
         startRepo()
         startRoutine()

@@ -586,14 +586,6 @@ class ServerPathLoadHoldTest {
         // The refusal's own work under the lock is done once it is free
         repo.withTelemetryLockForTest { }
         fake.refuseUnflaggedWeight.set(false)
-        // The same rule applies to a flagged Precision pick through the server fallback.
-        fake.refuse.set(LOAD_REFUSED_ENGAGED)
-        assertTrue(repo.enterWeight(65.0, sheetRequest = repo.engageRequestFlow.value))
-        waitUntil("precision refusal delivered") { "Refused: weight is engaged" in messages }
-        assertTrue(fake.loads("set_weight").last().flagged())
-        assertNull(repo.owedWeightForTest())
-        assertTrue(!repo.loadRefusalBackoffForTest())
-        fake.refuse.set(null)
         fake.received.clear()
         repo.stepRoutine(1)
         waitUntil("set 2 shown") { repo.uiStateFlow.value.currentStepIdx == 1 }

@@ -122,7 +122,9 @@ describe('immersive demo and balance indicator', () => {
     expect(stage).toContain("togglePanel('Edit reps')");
     expect(stage).toContain("togglePanel('Preview')");
     expect(stage).toContain('logged set');
-    expect(stage).toContain('editReps.current?.(draftReps)');
+    expect(stage).toContain('setEdited({ reps: draftReps, current: editReps.current })');
+    expect(stage).toContain('if (edited.current()) void swonal.completeEditedSet(edited.reps)');
+    expect(stage).not.toContain('tracker.correct(');
     expect(stage.match(/completeSet\(\)/g)).toHaveLength(1);
   });
 

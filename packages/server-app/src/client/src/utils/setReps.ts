@@ -255,14 +255,6 @@ export class SetRepTracker {
   private held = 0;
   private baseline = 0;
   private lastBoardReps = 0;
-  private corrected = false;
-
-  /** While corrected, count only new board reps beyond those already accounted for. */
-  correct(reps: number): void {
-    if (!Number.isInteger(reps) || reps < 0 || reps > MAX_LOGGED_REPS || reps === this.held) return;
-    this.corrected = true;
-    this.held = reps;
-  }
   private key: string | null = null;
   private gen = 0;
 
@@ -285,13 +277,6 @@ export class SetRepTracker {
     const previousKey = this.key;
     this.key = setKey;
     if (previousKey !== null && previousKey !== setKey) this.reset();
-    if (this.corrected) {
-      if (reps > this.lastBoardReps) {
-        this.held = Math.min(MAX_LOGGED_REPS, this.held + reps - this.lastBoardReps);
-      }
-      this.lastBoardReps = reps;
-      return this.held;
-    }
     if (reps < this.baseline) this.baseline = 0; // the board restarted its count
     this.lastBoardReps = reps;
     const counted = reps - this.baseline;
@@ -301,7 +286,6 @@ export class SetRepTracker {
 
   /** Start a new set at 0 (set logged, reps reset, workout ended). */
   reset(): void {
-    this.corrected = false;
     this.baseline = this.lastBoardReps;
     this.held = 0;
     this.gen += 1;
