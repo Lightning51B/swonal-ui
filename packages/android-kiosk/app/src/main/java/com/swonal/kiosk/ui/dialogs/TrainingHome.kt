@@ -6,6 +6,15 @@ import com.swonal.kiosk.net.KioskUiState
 
 internal enum class HomeLibrary { PROGRAMS, WORKOUTS, ROUTINES, EXERCISES }
 
+internal enum class CatalogParent(val label: String) {
+    HOME("Home"), MY_PROGRAMS("My programs");
+
+    companion object {
+        fun forEntry(entry: String?, planId: String?) =
+            if (entry == HomeLibrary.PROGRAMS.name && planId == null) HOME else MY_PROGRAMS
+    }
+}
+
 /** Home never replaces a session or takes over a partner rotation. */
 internal enum class TrainingHome {
     CLOSED, RESUME, CHOOSE_EXERCISE, FREE_LIFT;

@@ -505,7 +505,9 @@ export function TrainingPrograms({
   onStart: (template: WorkoutTemplate, plan?: Plan, extra?: string) => void;
 }) {
   const [plans, setPlans] = useState<Plan[]>([]);
-  const [browsing, setBrowsing] = useState(consolePage && !initialCalendar && !initialWorkouts && !initialProgram);
+  const directCatalog = consolePage && !initialCalendar && !initialWorkouts && !initialProgram;
+  const [browsing, setBrowsing] = useState(directCatalog);
+  const [catalogFromHome, setCatalogFromHome] = useState(directCatalog);
   useEffect(() => {
     if (companion === 'locked') {
       setBrowsing(false);
@@ -757,7 +759,7 @@ export function TrainingPrograms({
   if (consolePage && !editing && !advanced) {
     if (browsing) return <>{(catalogPending || loading || ranking) && <span hidden data-page-pending/>}<ConsoleCatalog library={library} programs={visibleLibrary} filtersValue={saved.filters}
       update={update} stars={saved.stars} shelf={shelf} order={order} setOrder={setOrder} notice={offline || error}
-      detail={renderReference} exit={to=>{
+      backHome={catalogFromHome ? workoutHome : undefined} detail={renderReference} exit={to=>{
         if (to==='close') return closeCatalog?.();
         setBrowsing(false);
         clearFilters();
@@ -768,7 +770,7 @@ export function TrainingPrograms({
         navigation={initialWorkouts && workoutHome ? {origin:'Home',back:workoutHome} :
           {origin:'Program library',back:()=>{setWorkouts(false);setBrowsing(true);}}}
         disabled={busy || pending} queue={false} onStart={onStart}/></>;
-    return <>{loading && <span hidden data-page-pending/>}<ConsolePrograms browse={()=>{clearFilters();setBrowsing(true);}} initial={initialProgram} plans={plans} library={library} templates={byId}
+    return <>{loading && <span hidden data-page-pending/>}<ConsolePrograms browse={()=>{clearFilters();setCatalogFromHome(false);setBrowsing(true);}} initial={initialProgram} plans={plans} library={library} templates={byId}
           busy={busy || pending} notice={error} advanced={()=>setAdvanced(true)}
           renderReference={renderReference} preview={(p,t)=>void startCurrent(p,t)}/></>;
   }

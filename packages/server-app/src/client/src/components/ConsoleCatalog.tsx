@@ -15,6 +15,7 @@ interface CatalogProps {
   filtersValue: Filters;
   update: (value:Filters)=>void;
   notice?: string|null;
+  backHome?: () => void;
   exit: (to:'mine'|'workouts'|'create'|'close')=>void;
   detail: (program:Reference)=>ReactNode;
 }
@@ -48,7 +49,7 @@ function Card({p,starred,open,star}:{p:Reference;starred:boolean;open:()=>void;s
   </div>;
 }
 
-export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filtersValue:f,update,notice,exit,detail}:CatalogProps) {
+export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filtersValue:f,update,notice,backHome,exit,detail}:CatalogProps) {
   const [query,search] = useState('');
   const [sort,sortBy] = useState('');
   const [list,setList] = useState(false);
@@ -103,7 +104,9 @@ export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filt
       {detail(current)}</section>}
     <section className="console-catalog" hidden={!!current}>
       <div className="catalog-head">
-        <ConsoleBack data-program-back={!current||undefined} onClick={()=>exit('mine')}>My programs</ConsoleBack>
+        <ConsoleBack data-program-back={!current||undefined} onClick={backHome ?? (()=>exit('mine'))}>
+          {backHome ? 'Home' : 'My programs'}
+        </ConsoleBack>
         <h1>Program library</h1>
         <button onClick={()=>exit('workouts')}>Workouts</button>
         <button className="catalog-create" onClick={()=>exit('create')}>+ Create</button>

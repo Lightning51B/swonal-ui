@@ -137,6 +137,16 @@ describe('console transitions', () => {
 
 import { ConsoleCatalog } from '../src/client/src/components/ConsoleCatalog';
 describe('Kiosk program library', () => {
+  it('labels the catalog back action with its actual parent', () => {
+    const render = (backHome?: () => void) => renderToStaticMarkup(createElement(ConsoleCatalog, {
+      library:[], programs:[], filtersValue:{}, stars:[], order:'All', backHome,
+      exit:()=>{}, detail:()=>null, shelf:()=>{}, update:()=>{}, setOrder:()=>{},
+    }));
+    expect(render(()=>{})).toContain('Home</button>');
+    expect(render(()=>{})).not.toContain('My programs');
+    expect(render()).toContain('My programs</button>');
+  });
+
   it('uses the filtered program count, actual schedule and saved favorites', () => {
     const plan = {id:'one',name:'Build Power',level:'Advanced',weeks:4,workouts:19,workoutsPerWeek:5,
       maxSeconds:1499,goals:'Build Muscle,Strength'};

@@ -102,6 +102,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private val homeOwner get() = arguments?.getString("homeOwner")
     override val isFullScreen get() = homeOwner != null
     private var initialEntry: String? = null
+    private var catalogParent = CatalogParent.MY_PROGRAMS
 
     private fun returnToLift() {
         if (homeOwner != null) {
@@ -348,8 +349,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         dialog?.setOnKeyListener { _,key,event ->
-            if (key != android.view.KeyEvent.KEYCODE_BACK || !isFullScreen) false
-            else if (preparingPage) {
+            val inCatalog = libraryFrame.childCount == 2 && previewOrigin == 0 && selectedTab == 2 && workoutBack == null
+            if (key != android.view.KeyEvent.KEYCODE_BACK || (!isFullScreen && !inCatalog)) false
+            else if (inCatalog) {
+                // Calendar hosts the same catalog in a regular dialog.
+                if (event.action == android.view.KeyEvent.ACTION_UP) backFromCatalog()
+                true
+            } else if (preparingPage) {
                 if (event.action == android.view.KeyEvent.ACTION_UP) dismiss()
                 true
             } else if (libraryFrame.childCount == 1) {
@@ -364,10 +370,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     true
                 }
             } else {
-                if (event.action == android.view.KeyEvent.ACTION_UP) {
-                    if (libraryFrame.childCount == 2 && previewOrigin == 0 && selectedTab == 2 && workoutBack == null) dismiss()
-                    else closePage()
-                }
+                if (event.action == android.view.KeyEvent.ACTION_UP) closePage()
                 true
             }
         }
@@ -676,6 +679,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     private fun renderPrograms() {
         val entry = initialEntry
+        catalogParent = CatalogParent.forEntry(entry, arguments?.getString("planId"))
         initialEntry = null
         val r = repo
         val state = r.uiStateFlow.value
@@ -764,7 +768,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 showWorkouts(host, fromHome = true)
                 return@launch
             }
-            if (entry == HomeLibrary.PROGRAMS.name && arguments?.getString("planId") == null) {
+            if (catalogParent == CatalogParent.HOME) {
                 host.post { if (current()) loadLibrary(host) }
                 return@launch
             }
@@ -1140,6 +1144,15 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
+    private fun backFromCatalog() {
+        if (catalogParent == CatalogParent.HOME) {
+            dismiss()
+        } else {
+            beginPage("Loading programs…")
+            renderContent()
+        }
+    }
+
     private fun loadLibrary(host: LinearLayout) {
         val userId = shelfUser
         fun ready() = isAdded && host.isAttachedToWindow && repo.canEditProgramForActiveLifter(userId)
@@ -1147,8 +1160,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         beginPage("Loading programs…")
         clearWorkoutNavigation()
         host.removeAllViews()
-        host.programRow(makePillButton("My Programs") {
-            if (isAdded && host.isAttachedToWindow && !repo.isWeightCurrentlyEngaged()) renderContent()
+        host.programRow(makePillButton(catalogParent.label) {
+            if (isAdded && host.isAttachedToWindow && !repo.isWeightCurrentlyEngaged()) backFromCatalog()
         })
         val loading = makeSectionLabel("Loading program catalog…")
         host.addView(loading)
@@ -1176,7 +1189,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         (contentContainer.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
         host.removeAllViews()
         if (plans.isEmpty()) {
-            programChoices(host, makePillButton("My Programs") { renderContent() })
+            programChoices(host, makePillButton(catalogParent.label) { backFromCatalog() })
             host.addView(makeCardHeading("Program catalog unavailable",
                 "Retry after importing a catalog, or create a program from saved routines."))
             host.programRow(makePillButton("Retry catalog") { loadLibrary(host) })
@@ -1219,11 +1232,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         fun button(title: String, active: Boolean = false, click: () -> Unit) =
             makePillButton(title,active,onClick=click).apply { textSize = 20f }
         val header = LinearLayout(requireContext())
-        header.slot(makeBackButton("My programs") {
-            if (ready()) {
-                beginPage("Loading programs…")
-                renderContent()
-            }
+        header.slot(makeBackButton(catalogParent.label) {
+            if (ready()) backFromCatalog()
         },196f)
         header.slot(TextView(requireContext()).apply {
             text = "Program library"

@@ -11,6 +11,12 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class TrainingHomeTest {
+    @Test fun catalogBackFollowsTheEntryPage() {
+        assertEquals(CatalogParent.HOME, CatalogParent.forEntry(HomeLibrary.PROGRAMS.name, null))
+        assertEquals(CatalogParent.MY_PROGRAMS, CatalogParent.forEntry(HomeLibrary.PROGRAMS.name, "plan"))
+        assertEquals(CatalogParent.MY_PROGRAMS, CatalogParent.forEntry(null, null))
+    }
+
     @Test fun catalogNamesAndTimeChoicesPreserveTheOriginalWorkout() {
         val original = LibraryWorkout("id","SL: Twelve Weeks to Jacked (Joe) - Part 1/Weeks1-4 - WO10(W3D2)",
             2760,"ADVANCED","UPPER BODY","12 Weeks to Jacked")
