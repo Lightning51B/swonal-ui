@@ -323,10 +323,10 @@ class ProgramDeletionTest {
     fun `a paused run stays paused after the active one is deleted`() = withDb { db ->
         val user = db.createUser("Lifter")
         val first = db.program(user.id, "First", db.routine(user.id))
-        // This case needs successive activations. A same-millisecond start can overlap
+        // Activation can follow creation. Starting again at the active revision can overlap
         // the first run and legitimately add a prior exclusion when the second is deleted.
         kotlinx.coroutines.withTimeout(1_000) {
-            while (System.currentTimeMillis() <= first.createdAtMs) kotlinx.coroutines.delay(1)
+            while (System.currentTimeMillis() <= first.state.revision) kotlinx.coroutines.delay(1)
         }
         val second = db.program(user.id, "Second", db.routine(user.id, "Lower"))
         suspend fun shown() = db.listPrograms(user.id).single { it.id == first.id }
