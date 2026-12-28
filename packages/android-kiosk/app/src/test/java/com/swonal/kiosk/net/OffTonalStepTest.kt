@@ -342,8 +342,20 @@ class OffTonalStepTest {
                     repo.localEngine.updateExercise(stored.id, place = "off-tonal")
                 }
                 repo.refreshAppState()
+                // Without a daemon there is no connection wait. Observe bootstrap itself:
+                // authChecking is also false before its coroutine starts.
+                val lockChecked = kotlinx.coroutines.CompletableDeferred<Unit>()
+                if (!daemonUp) repo.beforeLockCheckDoneForTest = { lockChecked.complete(Unit) }
                 repo.start()
-                if (daemonUp) withTimeout(15_000) { while (!repo.localDaemon.connected.value) delay(20) }
+                withTimeout(15_000) {
+                    if (daemonUp) {
+                        while (!repo.localDaemon.connected.value) delay(20)
+                    } else {
+                        lockChecked.await()
+                        while (repo.uiStateFlow.value.authChecking) delay(20)
+                        assertFalse(repo.uiStateFlow.value.authRequired)
+                    }
+                }
                 val harness = Harness(repo, messages, effects, wsCommands, motor, streaming, daemonSocket, daemonRefusing)
                 assertEquals(
                     listOf(true, true),
