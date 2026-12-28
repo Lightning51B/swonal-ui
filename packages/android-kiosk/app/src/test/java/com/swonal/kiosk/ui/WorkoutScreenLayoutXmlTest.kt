@@ -180,7 +180,7 @@ class WorkoutScreenLayoutXmlTest {
         assertHolds("exerciseHeaderCard", "tvExerciseTitle", "formDemoCard", "btnRestoreFormDemo")
         assertHolds("guidedNav", "btnPrevExercise", "guidedSet", "btnNextExercise")
         assertHolds("centerLoadStage", "leftArmGuide", "leftCableBar", "loadDialView", "rightCableBar", "rightArmGuide")
-        assertHolds("nextRow", "upNextCard")
+        assertHolds("nextRow", "upNextCard", "blockProgress")
         assertHolds("liftSelectors", "modeSelector", "assistSelector", "setupSelector")
         assertHolds("trainingPanelScroll", "upcomingPreview")
         val preview = DocumentBuilderFactory.newInstance().newDocumentBuilder()

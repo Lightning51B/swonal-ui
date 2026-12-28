@@ -210,11 +210,12 @@ export function flattenTemplateBlocks(blocks: WorkoutBlock[]): RoutineStep[] {
   blocks.forEach((block, blockIndex) => {
     if (!block.items || block.items.length === 0) return;
 
-    const append = (item: WorkoutBlock['items'][number], setNumber: number) => {
+    const append = (item: WorkoutBlock['items'][number], setNumber: number, itemIndex: number) => {
       const target = item.setTargets?.length === item.sets ? item.setTargets[setNumber - 1] : undefined;
       const mode = target?.mode ?? item.mode;
       steps.push({
         stepIndex: stepIndex++,
+        itemIndex,
         blockIndex,
         blockType: block.blockType,
         restSeconds: target?.restSeconds ?? block.restSeconds,
@@ -236,11 +237,11 @@ export function flattenTemplateBlocks(blocks: WorkoutBlock[]): RoutineStep[] {
     if (block.blockType === 'SUPERSET' || block.blockType === 'CIRCUIT') {
       const maxRounds = Math.max(...block.items.map((item) => item.sets));
       for (let round = 1; round <= maxRounds; round += 1) {
-        for (const item of block.items) if (round <= item.sets) append(item, round);
+        block.items.forEach((item, i) => { if (round <= item.sets) append(item, round, i); });
       }
     } else {
-      for (const item of block.items) {
-        for (let set = 1; set <= item.sets; set += 1) append(item, set);
+      for (const [i, item] of block.items.entries()) {
+        for (let set = 1; set <= item.sets; set += 1) append(item, set, i);
       }
     }
   });

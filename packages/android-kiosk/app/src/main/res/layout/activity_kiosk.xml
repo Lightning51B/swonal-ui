@@ -1244,7 +1244,12 @@
             android:layout_marginTop="16dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
-            <!-- Up Next Preview Card -->
+            <com.swonal.kiosk.ui.views.WorkoutProgressView
+                android:id="@+id/blockProgress"
+                android:layout_width="match_parent"
+                android:layout_height="158dp"
+                android:visibility="gone" />
+            <!-- Free Lift history -->
             <LinearLayout
                 android:id="@+id/upNextCard"
                 android:layout_width="0dp"

@@ -35,7 +35,8 @@ describe("the web kiosk is grouped like the machine's own screen", () => {
       'stepRoutine(1)',
       '>REPS</p>',
       'completeSet()',
-      'upNextLabel(',
+      '<WorkoutProgress ',
+      'Session history',
       "togglePanel('Quick controls')",
       'Voice Coach (',
     ].map(at);
@@ -104,7 +105,8 @@ describe('immersive demo and balance indicator', () => {
   it('places metrics over full-width media, above the mode row', () => {
     expect(stage).not.toContain('Expand form demo');
     expect(stage).toContain("largeDial ? 'h-[350px]' : 'h-[790px]'");
-    expect(stage).toContain("largeDial ? 'h-[940px]' : 'h-[500px]'");
+    expect(stage).toContain("largeDial ? 'h-[238px]' : 'h-[654px]'");
+    expect(stage).toContain("largeDial ? (currentStep ? 'h-[916px]' : 'h-[940px]') : 'h-[500px]'");
     expect(stage).toContain('scale-150 mx-[130px]');
     expect(at('aria-label="Performance details"')).toBeLessThan(at("panel === 'Quick controls'"));
     expect(stage).toContain('balanceAngle(symmetryMetrics.signedBalance)');

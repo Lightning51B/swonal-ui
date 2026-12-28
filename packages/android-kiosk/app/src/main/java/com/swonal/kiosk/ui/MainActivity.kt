@@ -59,6 +59,7 @@ import com.swonal.kiosk.model.AssistedRepTracker
 import com.swonal.kiosk.model.AutoCompleteSetTimer
 import com.swonal.kiosk.model.ArmAlignmentStatus
 import com.swonal.kiosk.model.ArmPositions
+import com.swonal.kiosk.model.WorkoutProgress
 import com.swonal.kiosk.model.ArmGuide
 import com.swonal.kiosk.model.ArmGuideState
 import com.swonal.kiosk.model.ArmGuideVisibility
@@ -2709,7 +2710,11 @@ class MainActivity : AppCompatActivity() {
             "FREE LIFT MODE"
         }
         val exerciseMissing = ex == null && ui.missingExerciseId != null
-        binding.tvMuscleGroup.text = if (step == null) "" else "MOVE ${ui.currentStepIdx + 1} / ${ui.routineSteps.size}"
+        binding.tvMuscleGroup.text = when {
+            step == null -> ""
+            ui.nextStep != null && ui.nextExercise != null -> "Preview  ›"
+            else -> "Library  ›"
+        }
         binding.tvMuscleGroup.visibility = View.VISIBLE
         binding.workoutProgress.apply {
             visibility = if (step != null) View.VISIBLE else View.INVISIBLE
@@ -2737,13 +2742,13 @@ class MainActivity : AppCompatActivity() {
         binding.btnLiftHome.text = if (ui.sessionState.activeSessionId != null) "Exit" else "Home"
         binding.chooseExercise.visibility = if (inRoutine) View.INVISIBLE else View.VISIBLE
         binding.guidedSet.text = step?.let { "SET ${it.setNumber} OF ${it.totalSetsInItem}" }
-        binding.upNextCard.setOnClickListener {
-            when {
-                !inRoutine -> openSessionPage(ui)
-                ui.nextStep != null && ui.nextExercise != null -> trainingPanel.preview()
-                else -> binding.btnWorkoutLibrary.performClick()
-            }
+        binding.upNextCard.setOnClickListener { openSessionPage(ui) }
+        val preview = View.OnClickListener {
+            if (ui.nextStep != null && ui.nextExercise != null) trainingPanel.preview()
+            else binding.btnWorkoutLibrary.performClick()
         }
+        binding.blockProgress.setOnClickListener(preview)
+        binding.tvMuscleGroup.setOnClickListener(if (inRoutine) preview else null)
         binding.btnPrevExercise.contentDescription = if (inRoutine) "Previous step" else "Previous exercise"
         binding.btnNextExercise.contentDescription = if (inRoutine) "Next step" else "Next exercise"
 
@@ -2844,27 +2849,15 @@ class MainActivity : AppCompatActivity() {
             if (ui.sessionState.activeSessionId != null) View.VISIBLE else View.GONE
         renderAutoCompleteCountdown(ui)
 
-        val nextStep = ui.nextStep
-        // In Work-In the next set is the next partner's, so preview their attachment.
-        val nextEx = ui.nextExercise?.let { ex -> ex.copy(accessory = ui.accessoryFor(ex, nextStep, ui.nextLifterId)) }
-        val upNextMode = shownLayout.modeOf(WorkoutCard.UP_NEXT)
-        binding.upNextCard.visibility = if (upNextMode == CardMode.HIDDEN) View.GONE else View.VISIBLE
-        if (nextStep != null && nextEx != null) {
-            val nextSides = SidesLabel.sidesOf(nextEx)
-            // The sides word goes in the heading: the one-line meta is cut off at the end. Compact shows
-            // the title line only (no heading), so the word goes at the start of that line instead.
-            binding.tvUpNextLabel.text = SidesLabel.upNextLabel(nextSides)
-            binding.tvUpNextTitle.text =
-                if (upNextMode == CardMode.COMPACT) SidesLabel.compactUpNextTitle(nextEx.name, nextSides)
-                else "${nextEx.name} · Set ${nextStep.setNumber}"
-            binding.tvUpNextMeta.visibility = if (upNextMode == CardMode.SHOWN) View.VISIBLE else View.GONE
-            binding.tvUpNextMeta.text = "Preview  ›"
-        } else {
-            binding.tvUpNextLabel.text = if (inRoutine) SidesLabel.upNextLabel(null) else "SESSION HISTORY"
-            binding.tvUpNextMeta.visibility = View.VISIBLE
-            binding.tvUpNextMeta.text = if (inRoutine) "Library  ›" else "View log  ›"
-            binding.tvUpNextTitle.text = if (inRoutine) "Final Step in Routine" else ui.loggedSetLabel()
+        val progress = WorkoutProgress.build(ui.routineSteps, ui.currentStepIdx, ui.currentSetLogs().orEmpty())
+        val names = progress?.moves.orEmpty().map { move ->
+            ui.exercises.firstOrNull { it.id == move.exerciseId }?.name ?: MISSING_EXERCISE_TITLE
         }
+        binding.blockProgress.bind(progress, names, p)
+        binding.tvUpNextLabel.text = "SESSION HISTORY"
+        binding.tvUpNextMeta.visibility = View.VISIBLE
+        binding.tvUpNextMeta.text = "View log  ›"
+        binding.tvUpNextTitle.text = if (inRoutine) "" else ui.loggedSetLabel()
 
         val coachCfg = ui.coachConfig
         // A coach set up or removed mid-set shows or hides the bar once the weight is off (syncWorkoutLayout).
@@ -2920,11 +2913,20 @@ class MainActivity : AppCompatActivity() {
         val showWorkoutHome = guided && ui.activeUser != null
         if (mayChange) workoutHome.visibility = if (showWorkoutHome) View.VISIBLE else View.GONE
         else if (!showWorkoutHome && workoutHome.visibility == View.VISIBLE) workoutHome.visibility = View.INVISIBLE
-        pendingStepLayout = workoutHome.visibility != (if (showWorkoutHome) View.VISIBLE else View.GONE) ||
+        val progressChanged = binding.blockProgress.visibility != (if (guided) View.VISIBLE else View.GONE)
+        val history = if (guided || ui.workoutLayout.isHidden(WorkoutCard.UP_NEXT)) View.GONE else View.VISIBLE
+        pendingStepLayout = progressChanged || binding.upNextCard.visibility != history || workoutHome.visibility != (if (showWorkoutHome) View.VISIBLE else View.GONE) ||
             guided != (binding.guidedNav.visibility != View.GONE) ||
             home.visibility != (if (showHome) View.VISIBLE else View.GONE)
         if (pendingStepLayout && mayChange) {
             binding.guidedNav.visibility = if (guided) View.VISIBLE else View.GONE
+            binding.blockProgress.visibility = if (guided) View.VISIBLE else View.GONE
+            binding.upNextCard.visibility = history
+            val edge = ((if (guided) 22 else 41) * resources.displayMetrics.density).toInt()
+            binding.nextRow.layoutParams = (binding.nextRow.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                leftMargin = edge
+                rightMargin = edge
+            }
             val footer = binding.footerRow
             val params = footer.layoutParams as ViewGroup.MarginLayoutParams
             params.topMargin = ((if (guided) 18 else 52) * resources.displayMetrics.density).toInt()
@@ -2934,7 +2936,11 @@ class MainActivity : AppCompatActivity() {
             binding.guidedNav.visibility = if (guided) View.VISIBLE else View.INVISIBLE
         }
         val demoChanged = demoGate.offer(ui.showDemoPip, weightEngaged = !mayChange)
-        if (demoChanged) trainingPanel.sizeDemo(demoGate.applied)
+        if (mayChange && (demoChanged || progressChanged)) trainingPanel.sizeDemo(demoGate.applied, guided)
+        if (!mayChange) {
+            if (guided && binding.upNextCard.visibility == View.VISIBLE) binding.upNextCard.visibility = View.INVISIBLE
+            if (!guided && binding.blockProgress.visibility == View.VISIBLE) binding.blockProgress.visibility = View.INVISIBLE
+        }
         val coachChanged = coachBarGate.offer(ui.coachConfigured, weightEngaged = !mayChange)
         if (!layoutGate.offer(ui.workoutLayout, weightEngaged = !mayChange)) return coachChanged || demoChanged
         applyWorkoutLayout(layoutGate.applied)

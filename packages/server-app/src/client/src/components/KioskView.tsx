@@ -1,3 +1,4 @@
+import { WorkoutProgress } from './WorkoutProgress';
 import { ArmGuidePair } from './ArmGuide';
 import { ConsoleLoading } from './ConsoleLoading';
 import { useConsoleLoading } from './consoleMotion';
@@ -116,7 +117,7 @@ import {
   modeSupportsModifier,
 } from '../types';
 import { soundEngine } from '../utils/soundEngine';
-import { sidesOf, sidesRepsSuffix, sidesTag, upNextLabel } from '../utils/sidesLabel';
+import { sidesOf, sidesRepsSuffix, sidesTag } from '../utils/sidesLabel';
 import { armsMatchExercise, formatArmTarget } from '../utils/armPositions';
 import { ATTACHMENT_BUTTONS, accessoryLabel } from '../utils/accessoryLabels';
 import { assistPart, weightPart, label as modeLabel } from '../utils/modeCombos';
@@ -1871,7 +1872,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
       {/* The lifting column retains its geometry while a sheet is open. */}
       <main className="flex-1 min-h-0 flex flex-col gap-3">
-        <section aria-label="Exercise demonstration" className={`relative -mx-7 shrink-0 ${largeDial ? 'h-[350px]' : 'h-[790px]'}`}>
+        <section aria-label="Exercise demonstration" className={`relative -mx-7 shrink-0 ${currentStep ? (largeDial ? 'h-[238px]' : 'h-[654px]') : (largeDial ? 'h-[350px]' : 'h-[790px]')}`}>
           <div className="relative z-10 mx-[70px] pt-1 min-h-[124px] max-h-[200px] overflow-y-auto">
             <div className="min-h-0 flex-1 overflow-y-auto">
               <div className="flex items-center gap-3 mb-1.5">
@@ -1882,14 +1883,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     ? activeTemplateName
                     : 'Free Lift Mode'}
                 </span>
-                {currentStep && <span className="ml-auto shrink-0 text-2xl font-mono text-[var(--text-muted)]">MOVE {currentStepIdx + 1} / {routineSteps.length}</span>}
+                {nextExercise && nextStep && <button className="ml-auto shrink-0 text-2xl font-bold text-[var(--accent-ink)]"
+                  onClick={() => togglePanel('Preview')}>Preview ›</button>}
                 {!activeTemplateName && <button className="absolute top-12 right-0 elevated-pill rounded-3xl border border-white/30 px-8 h-16 text-[28px] font-bold text-[var(--accent-ink)]"
                   onClick={() => openLibrary('exercises')}>Choose exercise ›</button>}
               </div>
-              {currentStep && <div className="flex gap-3 my-4" aria-label="Workout progress">
-                {routineSteps.map((step, i) => <span key={step.stepIndex} className="h-2 rounded-full flex-1"
-                  style={{background: i <= currentStepIdx ? 'var(--accent-primary)' : 'var(--border-subtle)'}} />)}
-              </div>}
               <h1 key={activeExercise?.id} className="exercise-heading pr-2 truncate font-bold leading-tight" style={{
                 maxWidth: currentStep ? '100%' : '66%',
                 fontSize: Math.min(60, Math.max(32, (currentStep ? 1600 : 1060) / (activeExercise?.name.length || 1))),
@@ -2484,7 +2482,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </button>
         </div>
         {/* Central 520px Weight Dial flanked closely by Left/Right Cable ROM Bars */}
-        <section className={`relative flex flex-col items-center justify-center shrink-0 ${largeDial ? 'h-[940px]' : 'h-[500px]'}`}>
+        <section className={`relative flex flex-col items-center justify-center shrink-0 ${largeDial ? (currentStep ? 'h-[916px]' : 'h-[940px]') : 'h-[500px]'}`}>
 
           {/* Flanking ROM Bars + 520px Dial Row */}
           <div className={`flex items-center justify-center ${largeDial ? 'gap-0' : 'gap-[60px]'}`}>
@@ -2671,20 +2669,21 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </div>
         </section>
 
-        <div className="workout-tile rounded-3xl mx-6 px-6 h-[86px] shrink-0 flex items-center gap-6 mt-3">
-          <div className={activeTemplateName ? 'flex items-center gap-6 min-w-0' : ''}>
-            <span className="block text-[22px] leading-6 uppercase font-bold opacity-70 shrink-0">
-              {activeTemplateName ? upNextLabel(nextExercise && nextStep ? sidesOf(nextExercise) : null) : 'Session history'}
-            </span>
-            <strong className="block text-[29px] leading-8 truncate">
-              {activeTemplateName ? nextExercise && nextStep ? `${nextExercise.name} · Set ${nextStep.setNumber}` : 'Final Step in Routine'
-                : logCount == null ? 'Current session' : `${logCount} logged set${logCount === 1 ? '' : 's'}`}
-            </strong>
+        {currentStep ? (
+          <WorkoutProgress steps={routineSteps} index={currentStepIdx} exercises={exercises}
+            logs={myLogs ?? []} accentText={accentTextColor}
+            preview={nextExercise && nextStep ? () => togglePanel('Preview') : undefined}/>
+        ) : (
+          <div className="workout-tile rounded-3xl mx-6 px-6 h-[86px] shrink-0 flex items-center gap-6 mt-3">
+            <div>
+              <span className="block text-[22px] leading-6 uppercase font-bold opacity-70">Session history</span>
+              <strong className="block text-[29px] leading-8 truncate">
+                {logCount == null ? 'Current session' : `${logCount} logged set${logCount === 1 ? '' : 's'}`}
+              </strong>
+            </div>
+            <button onClick={()=>openSession()} className="ml-auto text-[var(--accent-ink)] text-[27px] font-bold">View log ›</button>
           </div>
-          {nextExercise && nextStep ? (
-            <button className="ml-auto elevated-pill px-8 h-16 rounded-3xl border border-white/25 text-[var(--accent-ink)] text-[27px] font-bold" onClick={() => togglePanel('Preview')}>Preview ›</button>
-          ) : !activeTemplateName && <button onClick={()=>openSession()} className="ml-auto text-[var(--accent-ink)] text-[27px] font-bold">View log ›</button>}
-        </div>
+        )}
 
         <footer className="workout-tile mx-4 flex items-center justify-between px-6 h-[76px] shrink-0 rounded-3xl font-bold text-[27px] mt-auto text-[var(--accent-ink)]">
           <span className="text-[var(--text-muted)] text-[23px]"><span className={daemonConnected && wsConnected ? 'text-emerald-400' : 'text-amber-400'}>●</span> {daemonConnected && wsConnected ? 'Device ready' : 'Trainer disconnected'}</span>

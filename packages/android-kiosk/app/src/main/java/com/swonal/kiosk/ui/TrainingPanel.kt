@@ -80,11 +80,12 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
     }
 
     // Called only when the weight-off gate has accepted a layout change.
-    fun sizeDemo(visible: Boolean) = with(views) {
+    fun sizeDemo(visible: Boolean, guided: Boolean) = with(views) {
         val res = root.resources
         val slot = formDemoCard.parent as View
         slot.layoutParams = slot.layoutParams.apply {
             height = res.getDimensionPixelSize(if (visible) R.dimen.kiosk_form_demo_height else R.dimen.kiosk_hidden_demo_height)
+            if (guided && visible) height -= (87 * res.displayMetrics.density).toInt()
         }
         val dial = loadRow.loadDialView.parent as View
         dial.layoutParams = (dial.layoutParams as LinearLayout.LayoutParams).apply {
