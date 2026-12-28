@@ -88,7 +88,7 @@
 .console-home header .console-avatar { width:64px; font-size:34px; margin:0; }
 .console-home section { font-size:24px; }
 .console-home section :is(.text-sm,.text-xs) { font-size:21px; }
-.console-home section h3 { font-size:38px; }
+.console-home section h3 { font-size:38px; line-height:1.2; overflow-wrap:anywhere; }
 .console-home section .grid>div { padding:36px 0; }
 .console-summary { font-size:32px; color:var(--text-primary); background:radial-gradient(ellipse at top right,var(--accent-muted),transparent 48%),var(--bg-canvas); }
 .console-summary :is(.text-xs,.text-sm,.text-base) { font-size:25px; }
