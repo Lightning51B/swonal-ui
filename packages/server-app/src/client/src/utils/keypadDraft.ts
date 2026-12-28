@@ -19,3 +19,17 @@ export function nextKeypadDraft(
   if (replaceNext || prev === '0') return key;
   return prev.length < maxDigits ? `${prev}${key}` : prev;
 }
+
+/** Both presets and typed values belong to the lift and display units that opened the keypad. */
+export function weightEntryKey(owner: string | undefined, session: string | null | undefined,
+  exercise: string | undefined, step: number, generation: number, unit: string, bar: boolean) {
+  return JSON.stringify([owner, session, exercise, step, generation, unit, bar]);
+}
+
+export function keypadStillCurrent(dialog: Pick<HTMLDialogElement, 'open' | 'close'> | null,
+  opened: string | null, current: string): boolean {
+  if (!dialog?.open) return false;
+  if (opened === current) return true;
+  dialog.close();
+  return false;
+}

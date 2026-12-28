@@ -13,6 +13,18 @@ import java.io.File
 
 class WeightKeypadSafetyTest {
 
+    @Test
+    fun `both weight editors check carry eligibility before submitting to the existing keypad path`() {
+        val ui = File("src/main/java/com/swonal/kiosk/ui")
+        for (file in listOf("TrainingPanel.kt", "dialogs/WeightKeypadDialog.kt")) {
+            val source = File(ui, file).readText().substringAfter(
+                if (file == "TrainingPanel.kt") "private fun applyDraft()" else "override fun onValueChosen"
+            )
+            val submit = source.indexOf("repo.enterWeight(")
+            assertTrue(source.indexOf("repo.weightEditorAvailable(") in 0 until submit, file)
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `weight keypad stays open while weight is off and dismisses when either telemetry stream engages`() = runTest {

@@ -1,5 +1,6 @@
 package com.swonal.kiosk.ui
 
+import com.swonal.kiosk.ui.dialogs.weightEditorAvailable
 import com.swonal.kiosk.ui.views.MovementPreview
 import com.swonal.kiosk.ui.views.styleConsoleBack
 import android.graphics.drawable.GradientDrawable
@@ -108,7 +109,9 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
         if (repo.workoutScreenMayChange()) open(Page.PREVIEW)
     }
 
-    fun precision() = open(Page.PRECISION)
+    fun precision() {
+        if (repo.weightEditorAvailable(host)) open(Page.PRECISION)
+    }
 
     fun style(p: SwonalPalette) = with(views) {
         palette = p
@@ -337,7 +340,8 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
         val now = repo.telemetryFlow.value
         close()
         when (action) {
-            Page.PRECISION -> if (initial.targetWeightLb == now.targetWeightLb && weight != initial.targetWeightLb) {
+            Page.PRECISION -> if (initial.targetWeightLb == now.targetWeightLb && weight != initial.targetWeightLb &&
+                repo.weightEditorAvailable(host)) {
                 repo.enterWeight(weight, owner, bar)
             }
             Page.PREVIEW -> Unit

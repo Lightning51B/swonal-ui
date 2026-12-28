@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { nextKeypadDraft } from '../src/client/src/utils/keypadDraft';
+import { keypadStillCurrent, nextKeypadDraft, weightEntryKey } from '../src/client/src/utils/keypadDraft';
 
 const kioskView = () =>
   fs
@@ -92,5 +92,27 @@ describe('kiosk view weight keypad wiring', () => {
     expect(handler.indexOf('setWeightReplaceNext(false);')).toBeGreaterThan(draft);
     // Unconditional: Clear and ⌫ also end the replace.
     expect(handler).not.toMatch(/\bif\s*\(|\s\?\s|&&/);
+  });
+});
+
+describe('exact weight entry', () => {
+  const lift: Parameters<typeof weightEntryKey> = ['alex', 'session', 'row', 1, 2, 'LB', false];
+  const opened = weightEntryKey(...lift);
+  it.each(['other', 'new session', 'curl', 2, 3, 'KG', true].map((value, index) => ({value, index})))(
+    'discards a 30 lb draft when context field $index changes to $value', ({value, index}) => {
+      const dialog = { open: true, close() { this.open = false; } };
+      const next: typeof lift = [...lift];
+      next[index] = value;
+      const changed = weightEntryKey(...next);
+      expect(keypadStillCurrent(dialog, opened, changed)).toBe(false);
+      expect(dialog.open).toBe(false);
+      expect(keypadStillCurrent(dialog, opened, opened)).toBe(false);
+    });
+  it('permits a fresh draft for the new lifter and unit', () => {
+    const current = weightEntryKey('sam', 'session', 'row', 1, 2, 'KG', false);
+    const dialog = { open: true, close() { this.open = false; } };
+    expect(keypadStillCurrent(dialog, opened, current)).toBe(false);
+    dialog.open = true;
+    expect(keypadStillCurrent(dialog, current, current)).toBe(true);
   });
 });

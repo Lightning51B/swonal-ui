@@ -108,7 +108,7 @@ import { MusicPickerDialog } from './MusicPickerDialog';
 import { TrainingPrograms, useWorkoutSelection } from './TrainingPrograms';
 import { RoutineListControls, useRoutineSort } from './RoutineListControls';
 import { archiveRoutine, isArchived, visibleRoutines } from '../utils/routineList';
-import { nextKeypadDraft } from '../utils/keypadDraft';
+import { keypadStillCurrent, nextKeypadDraft, weightEntryKey } from '../utils/keypadDraft';
 import {
   AiCoachPublicConfig,
   CoachSuggestedAction,
@@ -270,7 +270,15 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const activeBar = isBarMove(activeExercise);
   // Whether the keypad was opened on a bar move: what is typed is read that way, or not sent (keypadMoveUnchanged).
   const [weightKeypadBar, setWeightKeypadBar] = useState(false);
-  const [weightKeypadNotice, setWeightKeypadNotice] = useState<string | null>(null);
+  const keypadOrigin = useRef<string | null>(null);
+  const entryKey = weightEntryKey(activeUser?.id, sessionState.activeSessionId, activeExercise?.id,
+    currentStepIdx, swonal.setGeneration, activeUnit, activeBar);
+  useLayoutEffect(() => {
+    if (keypadOrigin.current !== null && !keypadStillCurrent(weightDialogRef.current, keypadOrigin.current, entryKey)) {
+      keypadOrigin.current = null;
+      setWeightInputDraft('');
+    }
+  }, [entryKey]);
 
   // Friends & Nostr P2P Modal State
   const [friendsKioskTab, setFriendsKioskTab] = useState<'mycode' | 'feed' | 'add'>('mycode');
@@ -472,7 +480,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   useLayoutEffect(() => {
     setPanel(null);
     setShowArmInfo(false);
-  }, [activeUser?.id, sessionState.activeSessionId, activeExercise?.id, currentStepIdx, safetyEvent, telemetry.weight_enabled,
+  }, [entryKey, safetyEvent, telemetry.weight_enabled,
     activeUnit, activeBar, telemetry.profile_mode, telemetry.modifier_pct, telemetry.target_weight_lb, machineMaxLb, assistAdds]);
   useLayoutEffect(() => {
     setPaused(false);
@@ -1334,22 +1342,9 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     : telemetry.target_weight_lb;
   const displayWeight = shownWeight(shownWeightLb, activeUnit, activeBar, telemetry.weight_enabled);
   const displayTarget = formatDisplayWeight(telemetry.target_weight_lb, activeUnit);
-  // The keypad reads what is typed as a bar total or not, as when it opened. If the move changed that since, nothing
-  // is sent: the keypad shows the new move's weight and says so.
-  const keypadMoveUnchanged = (): boolean => {
-    if (activeBar === weightKeypadBar) return true;
-    setWeightKeypadBar(activeBar);
-    setWeightInputDraft(
-      activeUnit === 'KG' ? displayWeight.toFixed(1).replace(/\.0$/, '') : String(Math.round(displayWeight))
-    );
-    setWeightReplaceNext(true);
-    setWeightKeypadNotice(
-      activeBar
-        ? 'The exercise changed to a bar move: weights are now the bar total. Check the weight and set it again.'
-        : 'The exercise changed: weights are no longer the bar total. Check the weight and set it again.'
-    );
-    return false;
-  };
+  const keypadMoveUnchanged = (): boolean =>
+    keypadStillCurrent(weightDialogRef.current, keypadOrigin.current, entryKey) &&
+    activeBar === weightKeypadBar && !libraryEngaged.current && !telemetry.weight_enabled && !safetyEvent;
   // Per cable over the machine's per-cable top; on a bar move the bar's (barPerArmLimits: the same top, 200 shown on a
   // Tonal 1, 250 on a Tonal 2), so the ring fills at its top.
   const progress = Math.min(
@@ -2286,7 +2281,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     setWeightInputDraft(currentShown);
                     setWeightReplaceNext(true);
                     setWeightKeypadBar(activeBar);
-                    setWeightKeypadNotice(null);
+                    keypadOrigin.current = entryKey;
                     weightDialogRef.current?.showModal();
                   }}>{shownWeight(draftWeight, activeUnit, activeBar)}</button>
                   <div className="grid grid-cols-2 gap-4">
@@ -3683,11 +3678,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </span>
           <span className="ml-2 text-lg font-bold opacity-65">{unitLabel(activeUnit, weightKeypadBar)}</span>
         </div>
-        {weightKeypadNotice && (
-          <p role="status" className="text-sm font-bold text-center mb-3">
-            {weightKeypadNotice}
-          </p>
-        )}
 
         <div className="grid grid-cols-3 gap-2 mb-3">
           {quickWeights(activeUnit, machineModel, weightKeypadBar).map((preset) => (

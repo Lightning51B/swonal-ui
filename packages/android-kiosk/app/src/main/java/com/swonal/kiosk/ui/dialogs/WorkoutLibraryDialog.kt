@@ -76,6 +76,8 @@ import com.swonal.kiosk.model.Units
 import com.swonal.kiosk.model.UnknownExerciseException
 import com.swonal.kiosk.model.WorkoutBlock
 import com.swonal.kiosk.model.WorkoutTemplate
+import com.swonal.kiosk.model.RoutineStep
+import com.swonal.kiosk.net.KioskUiState
 import com.swonal.kiosk.theme.SwonalFonts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
@@ -861,7 +863,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 val steps = done?.exercises ?: Units.flattenTemplateBlocks(template?.blocks.orEmpty()).map { item ->
                     val exercise = exercises[item.exerciseId]
                     listOfNotNull(item.sourceSet, item.note, exercise?.name ?: "Unavailable", item.targetLabel(),
-                        item.accessory ?: exercise?.accessory, item.mode).joinToString(" · ")
+                        exercise?.let { r.uiStateFlow.value.accessoryFor(it, item) } ?: item.accessory, item.mode).joinToString(" · ")
                 }
                 host.addView(makeCardHeading(if (done == null) "Workout ${index + 1}" else if(done.skipped) "Skipped" else "✓ Completed", template?.name))
                 if (isFullScreen && index == focus.completed && template != null && focus.nextActiveTemplateId() == template.id) {
@@ -2774,7 +2776,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
         if (!isResumed || !canBrowse(repo.uiStateFlow.value) || previewOrigin > 0) return
         val steps = Units.flattenTemplateBlocks(template.blocks)
-        val exercises = repo.uiStateFlow.value.exercises.associateBy { it.id }
+        val shown = repo.uiStateFlow.value
+        val exercises = shown.exercises.associateBy { it.id }
+        val attachments = steps.associateWith { step ->
+            exercises[step.exerciseId]?.let { PreviewAttachment(shown, it, step) }
+        }
         val page = createCardRoot(30)
         page.addView(LinearLayout(requireContext()).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -2790,7 +2796,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val title = plan?.let { programWorkoutName(it, template, exercises.mapValues { entry -> entry.value.muscleGroup }) }
         page.addView(pageTitle(title ?: template.name,40).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
         // Imported rounds can each be a separate item. Only group the preview, never execution.
-        val moves = steps.groupBy { it.exerciseId to (it.accessory ?: exercises[it.exerciseId]?.accessory) }.values.toList()
+        val moves = steps.groupBy { it.exerciseId to attachments[it]?.label }.values.toList()
         val count = "${moves.size} ${if (moves.size == 1) "movement" else "movements"}  ·  ${steps.size} ${if (steps.size == 1) "set" else "sets"}"
         page.addView(pageTitle(count,23))
         if (plan != null) {
@@ -2805,7 +2811,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val preview = MovementPreview(requireActivity() as MainActivity,viewLifecycleOwner,palette,repo.uiStateFlow.value.serverUrl)
         val action = if (resumeId != null && plan != null) {
             makeAccentButton("Resume workout") {
-                if (page.isShown && canRecover(plan.userId)) startVerified(template, plan, resumeId)
+                if (page.isShown && canRecover(plan.userId)) startVerified(template, plan, attachments.values, resumeId)
             }.also { recoveryAction = plan.userId to it }
         } else if (first != null && movement != null) {
             makeAccentButton("Start workout") {
@@ -2815,7 +2821,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     Toast.makeText(context, "Exercise changed. Reopen the workout.", Toast.LENGTH_LONG).show()
                     return@makeAccentButton
                 }
-                startVerified(template, plan)
+                startVerified(template, plan, attachments.values)
             }
         } else pageTitle("Workout unavailable. Refresh the library.",24)
         action.textSize = 28f
@@ -2823,7 +2829,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             val step = group.first()
             val ex = exercises[step.exerciseId]
             val sets = if (group.size==1) "1 set" else "${group.size} sets"
-            PreviewMove(ex,step.accessory ?: ex?.accessory.orEmpty(),step.note ?: ex?.notes,
+            PreviewMove(ex,attachments[step]?.label.orEmpty(),step.note ?: ex?.notes,
                 "$sets  ·  " + group.map { it.targetLabel() }.distinct().joinToString(" / "),
                 ex?.let { "${ArmPositionSets.targetCoords(it)}   ·   ${loadLabel(it, step)}" })
         }
@@ -2850,7 +2856,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         pushPage(page)
     }
 
-    private fun startVerified(template: WorkoutTemplate, plan: TrainingProgram?, resumeId: String? = null) {
+    private fun startVerified(
+        template: WorkoutTemplate, plan: TrainingProgram?, attachments: Collection<PreviewAttachment?>, resumeId: String? = null
+    ) {
         val r = repo
         if (preparing || !canBrowse(r.uiStateFlow.value)) return
         if (!r.workoutScreenMayChange()) {
@@ -2867,7 +2875,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 val stillInterrupted = resumeId == null || (plan != null && r.localEngine.db.interruptedSession(plan) == resumeId)
                 if (!isResumed || parentFragmentManager.isStateSaved || !page.isShown ||
                     !canBrowse(r.uiStateFlow.value) || !r.workoutScreenMayChange() || generation != r.exerciseSelectionGeneration()) return@launch
-                if (!stillInterrupted || current == null || current.userId != template.userId || current.blocks != template.blocks ||
+                val live = r.uiStateFlow.value
+                if (attachments.any { it == null || !it.matches(live) } || !stillInterrupted || current == null ||
+                    current.userId != template.userId || current.blocks != template.blocks ||
                     current.archivedAt != template.archivedAt) {
                     Toast.makeText(context,"Workout changed. Return to the library to refresh.",Toast.LENGTH_LONG).show()
                 } else if ((resumeId == null || canRecover(current.userId)) &&
@@ -2894,6 +2904,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
         if (step == null && libraryFrame.childCount != 1) return
         val generation = repo.exerciseSelectionGeneration()
+        val shownAttachment = PreviewAttachment(repo.uiStateFlow.value, ex, step)
         val diagram = ArmGuidePair(requireContext()).apply { applyPalette(palette) }
         val page = createCardRoot(24)
         page.addView(makeBackButton(if (step == null) "Exercise library" else "Workout preview") { closePage() })
@@ -2911,7 +2922,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             }
             page.addView(media, LinearLayout.LayoutParams(-1, 0, 1.3f))
         }
-        page.addView(makeSectionLabel((step?.accessory ?: ex.accessory) + "  ·  " + ArmPositionSets.targetCoords(ex)).apply { textSize = 24f })
+        page.addView(makeSectionLabel(shownAttachment.label + "  ·  " + ArmPositionSets.targetCoords(ex)).apply { textSize = 24f })
         if (!com.swonal.kiosk.model.OffTonal.isOffTonal(ex)) page.addView(diagram, LinearLayout.LayoutParams(-1, 0, 1f))
         (step?.note ?: ex.notes)?.takeIf { it.isNotBlank() }?.let { cue ->
             page.addView(makeSectionLabel(cue).apply { setAllCaps(false); textSize = 21f; maxLines = 3; ellipsize = TextUtils.TruncateAt.END })
@@ -2923,7 +2934,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             val ui = repo.uiStateFlow.value
             if (!isResumed || parentFragmentManager.isStateSaved || page.parent !== libraryFrame ||
                 !canBrowse(ui)) return@makeAccentButton
-            if (generation != repo.exerciseSelectionGeneration() || ex !in ui.exercises) {
+            if (generation != repo.exerciseSelectionGeneration() || !shownAttachment.matches(ui)) {
+                Toast.makeText(context, "Setup changed. Check the attachment again.", Toast.LENGTH_LONG).show()
                 closeCatalog()
                 renderContent()
                 return@makeAccentButton
@@ -2977,7 +2989,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             })
 
             val metaText = buildString {
-                append("${ex.accessory} • ${ArmPositionSets.targetCoords(ex)}")
+                append("${repo.uiStateFlow.value.accessoryFor(ex)} • ${ArmPositionSets.targetCoords(ex)}")
                 if (oneRmLb != null && oneRmLb > 0) {
                     // A Smart Bar move's 1RM as the bar total ([BarWeight]), like its dial.
                     val bar = BarWeight.isBarMove(ex)
@@ -2997,4 +3009,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             })
         }
     }
+}
+
+/** The setup displayed to the lifter must still match the selection at Ready or Start. */
+internal class PreviewAttachment(ui: KioskUiState, private val exercise: Exercise, private val step: RoutineStep? = null) {
+    private val owner = ui.activeUser?.id
+    val label = ui.accessoryFor(exercise, step)
+
+    fun matches(live: KioskUiState) = owner == live.activeUser?.id && exercise in live.exercises &&
+        label == live.accessoryFor(exercise, step)
 }

@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 internal data class StageKey(val owner: String?, val session: String?, val step: Int, val exercise: String?, val accessory: String?) {
     companion object {
         fun of(ui: KioskUiState) = StageKey(ui.activeUser?.id,ui.sessionState.activeSessionId,ui.currentStepIdx,
-            ui.activeExercise?.id,ui.currentStep?.accessory ?: ui.activeExercise?.accessory)
+            ui.activeExercise?.id,ui.activeAccessory)
     }
     fun newMovement(previous: StageKey?) = previous != null && session != null && previous.session == session &&
         previous.owner == owner && step != previous.step && (previous.exercise != exercise || previous.accessory != accessory)

@@ -456,7 +456,8 @@ describe('Smart Bar wiring in the web views', () => {
     expect(kiosk).toContain('setWeight(perArmFromShown(val, activeUnit, weightKeypadBar));');
     expect(kiosk).toContain('setWeight(perArmFromShown(preset, activeUnit, weightKeypadBar));');
     expect(kiosk.split('if (!keypadMoveUnchanged()) return;').length - 1).toBe(2);
-    expect(kiosk).toMatch(/const keypadMoveUnchanged = \(\): boolean => \{\s*if \(activeBar === weightKeypadBar\) return true;/);
+    expect(kiosk).toContain('keypadOrigin.current = entryKey;');
+    expect(kiosk).toMatch(/const keypadMoveUnchanged[^;]+keypadStillCurrent[^;]+activeBar === weightKeypadBar/);
     expect(kiosk).not.toContain('KG_TO_LB');
   });
 

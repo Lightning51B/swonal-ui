@@ -42,6 +42,8 @@ internal class ExerciseBrowser(
     private val use: (Exercise) -> Unit
 ) : MovementPreview(host,owner,p,ui.serverUrl) {
     private val exercises = ui.exercises.sortedBy { it.name.lowercase() }
+    private val attachments = exercises.associate { it.id to ui.accessoryFor(it) }
+    private fun attachment(ex: Exercise) = attachments.getValue(ex.id)
     private val active = ui.activeExercise?.id
     private val recent = ui.recentSessions.flatMap { session ->
         session.setLogs.filter { it.userId.ifBlank { session.userId } == ui.activeUser?.id }
@@ -95,7 +97,7 @@ internal class ExerciseBrowser(
     fun render(firstRow: Int? = null) {
         stopDemo()
         body.removeAllViews()
-        val available = exercises.filter { accessory == null || accessory == it.accessory }
+        val available = exercises.filter { accessory == null || accessory == attachment(it) }
         val q = query
         val results = available.filter {
             (group.isNullOrEmpty() || group == it.muscleGroup) &&
@@ -134,7 +136,7 @@ internal class ExerciseBrowser(
         gravity = Gravity.CENTER
         isFocusable = true
         setOnClickListener {
-            val options = listOf<String?>(null) + exercises.map { it.accessory }.distinct()
+            val options = listOf<String?>(null) + exercises.map(::attachment).distinct()
             PopupMenu(host,this).apply {
                 options.forEachIndexed { i, key -> menu.add(0,i,0,key?.let { AccessoryCatalog.label(it) } ?: "All accessories") }
                 setOnMenuItemClickListener { accessory = options[it.itemId]; picked = null; render(); true }
@@ -167,7 +169,7 @@ internal class ExerciseBrowser(
         if (last.isNotEmpty()) {
             rule()
             body.addView(label("Recently used",38),-1,dp(76))
-            movements(last.map { PreviewMove(it) },null,null) { i,_ -> select(last[i]) }
+            movements(last.map { PreviewMove(it, attachment(it)) },null,null) { i,_ -> select(last[i]) }
         }
     }
 
@@ -181,13 +183,13 @@ internal class ExerciseBrowser(
             setPadding(dp(34),0,dp(10),0)
             setOnClickListener { if (isShown) use(ex) }
         }
-        showMovement(items.map { PreviewMove(it) },items.indexOf(ex),firstRow,action) { i,first -> select(items[i],first) }
+        showMovement(items.map { PreviewMove(it, attachment(it)) },items.indexOf(ex),firstRow,action) { i,first -> select(items[i],first) }
     }
 }
 
 internal data class PreviewMove(
     val exercise: Exercise?,
-    val accessory: String = exercise?.accessory.orEmpty(),
+    val accessory: String,
     val cue: String? = exercise?.notes,
     val target: String? = null,
     val setup: String? = null

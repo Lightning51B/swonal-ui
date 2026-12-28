@@ -66,6 +66,19 @@ function RestDemo({exercise:ex}:{exercise:Exercise}) {
   </div>;
 }
 
+/** Firefox 68 on the trainer has no ResizeObserver. Measure before the first paint on both paths. */
+export function watchRecoverySize(el: HTMLElement) {
+  const resize = () => el.style.setProperty('--rest-scale', String(Math.min(el.clientWidth / 941, el.clientHeight / 1672)));
+  resize();
+  if (typeof ResizeObserver === 'undefined') {
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }
+  const observer = new ResizeObserver(resize);
+  observer.observe(el);
+  return () => observer.disconnect();
+}
+
 export function RecoveryPage({state,back,review,ready}: {state:State;back:()=>void;review:()=>void;ready:()=>void}) {
   const {restSecondsRemaining:seconds,activeExercise:ex,currentStep:step,activeUnit:unit} = state;
   const session = state.sessions.find(s=>s.id===state.sessionState.activeSessionId);
@@ -76,11 +89,7 @@ export function RecoveryPage({state,back,review,ready}: {state:State;back:()=>vo
   useLayoutEffect(()=>{
     const el = viewport.current;
     if (!el) return;
-    const resize = () => el.style.setProperty('--rest-scale',String(Math.min(el.clientWidth/941,el.clientHeight/1672)));
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(el);
-    return ()=>observer.disconnect();
+    return watchRecoverySize(el);
   },[]);
   return <div ref={viewport} className="rest-viewport"><section className="rest-screen">
     <header><ConsoleBack onClick={back}>{step ? 'Workout' : 'Free Lift'}</ConsoleBack>

@@ -6,11 +6,47 @@ import com.swonal.kiosk.db.TrainingProgram
 import com.swonal.kiosk.db.localDay
 import com.swonal.kiosk.model.Exercise
 import com.swonal.kiosk.model.User
+import com.swonal.kiosk.model.RoutineStep
+import com.swonal.kiosk.net.SyncMode
 import com.swonal.kiosk.net.KioskUiState
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class TrainingHomeTest {
+    private val bench = Exercise("bench", "Bench Press", "Chest", "BAR")
+    private val step = RoutineStep(0, "STRAIGHT_SET", 0, bench.id, 1, 2, 10, 40.0, "standard", 0, 60)
+
+    @Test fun setupAndPreviewFollowTheActiveAttachmentAndRejectStaleSelections() {
+        val handles = ui.copy(exercises = listOf(bench), preferredAccessories = mapOf("a" to "HANDLES"))
+        val setup = PreviewAttachment(handles, bench)
+        val workout = PreviewAttachment(handles, bench, step)
+        assertEquals("HANDLES", setup.label)
+        assertEquals("HANDLES", workout.label)
+        assertTrue(setup.matches(handles))
+        val remembered = handles.copy(rememberedAccessories = mapOf("a|bench" to "BAR"))
+        assertFalse(setup.matches(remembered))
+        assertFalse(workout.matches(remembered))
+        assertEquals("BAR", PreviewAttachment(remembered, bench).label)
+        val explicit = PreviewAttachment(handles, bench, step.copy(accessory = "ROPE"))
+        assertEquals("ROPE", explicit.label)
+        assertTrue(explicit.matches(remembered))
+        assertFalse(explicit.matches(handles.copy(users = listOf(User("b", "Sam")))))
+        assertFalse(setup.matches(handles.copy(exercises = emptyList())))
+    }
+
+    @Test fun serverCarryCannotBeSubmittedEvenIfTheControlLinkChangesWhileEditing() {
+        val local = ui.copy(routineSteps = listOf(step, step.copy(setNumber = 2)))
+        val sync = local.copy(syncMode = SyncMode.SERVER_SYNC, syncConnected = true)
+        val server = sync.copy(wsConnected = true, daemonConnected = true)
+        assertTrue(local.canEditRoutineWeight(true))
+        assertTrue(sync.canEditRoutineWeight(true))
+        assertFalse(server.canEditRoutineWeight(true))
+        assertFalse(server.copy(currentStepIdx = 1).canEditRoutineWeight(true))
+        assertTrue(server.canEditRoutineWeight(false))
+        assertTrue(server.copy(routineSteps = emptyList()).canEditRoutineWeight(true))
+        assertTrue(server.copy(routineSteps = listOf(step.copy(programLoadPct = 75.0))).canEditRoutineWeight(true))
+    }
+
     @Test fun catalogBackFollowsTheEntryPage() {
         assertEquals(CatalogParent.HOME, CatalogParent.forEntry(HomeLibrary.PROGRAMS.name, null))
         assertEquals(CatalogParent.MY_PROGRAMS, CatalogParent.forEntry(HomeLibrary.PROGRAMS.name, "plan"))

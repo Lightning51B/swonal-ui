@@ -14,7 +14,9 @@ class ProgramDialogOwnerSourceTest {
         assertTrue(!day.contains("resumeId == null"))
         assertTrue(day.contains("preview(next,focus,interrupted)"))
         val preview = source.substringAfter("private fun preview(template:").substringBefore("private fun chooseMovement(")
-        assertTrue(preview.contains("startVerified(template, plan, resumeId)"))
+        assertTrue(preview.contains("startVerified(template, plan, attachments.values, resumeId)"))
+        assertTrue(preview.contains("attachments.any { it == null || !it.matches(live) }"))
+        assertTrue(source.contains("!shownAttachment.matches(ui)"))
         assertTrue(preview.contains("interruptedSession(plan) == resumeId"))
         assertTrue(preview.contains("startWorkoutTemplateIfCurrent(current, generation, resumeId)"))
     }

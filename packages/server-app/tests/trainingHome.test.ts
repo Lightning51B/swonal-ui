@@ -1,7 +1,8 @@
 import { ConsoleLoading } from '../src/client/src/components/ConsoleLoading';
 import { loadingComplete } from '../src/client/src/components/consoleMotion';
 import { workoutCard, matchesDuration } from '../src/client/src/components/ConsoleWorkouts';
-import { describe, expect, it } from 'vitest';
+import { watchRecoverySize } from '../src/client/src/components/RecoveryPage';
+import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FreeLiftBack, ProfilePage, TrainingHome, nextProgram } from '../src/client/src/components/TrainingHome';
@@ -237,4 +238,31 @@ it('requires both the visible ring interval and complete page data', () => {
   expect(ring).toContain('Loading Home…');
   expect(ring).toContain('width="144"');
   expect(ring).toContain('var(--accent-primary)');
+});
+
+describe('recovery viewport', () => {
+  it.each([false, true])('sizes on mount, resizes and detaches with observer support %s', supported => {
+    const events = new EventTarget();
+    const style = { setProperty: vi.fn() };
+    const el = { clientWidth: 941, clientHeight: 1672, style };
+    const disconnect = vi.fn();
+    let notify = () => { events.dispatchEvent(new Event('resize')); };
+    class Observer {
+      constructor(callback: () => void) { notify = callback; }
+      observe(target: HTMLElement) { expect(target).toBe(el); }
+      disconnect = disconnect;
+    }
+    vi.stubGlobal('window', events);
+    vi.stubGlobal('ResizeObserver', supported ? Observer : undefined);
+    try {
+      const stop = watchRecoverySize(el as unknown as HTMLElement);
+      expect(style.setProperty).toHaveBeenLastCalledWith('--rest-scale', '1');
+      el.clientHeight /= 2;
+      notify();
+      expect(style.setProperty).toHaveBeenLastCalledWith('--rest-scale', '0.5');
+      stop();
+      if (supported) expect(disconnect).toHaveBeenCalledOnce();
+      else { notify(); expect(style.setProperty).toHaveBeenCalledTimes(2); }
+    } finally { vi.unstubAllGlobals(); }
+  });
 });
