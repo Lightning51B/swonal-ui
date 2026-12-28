@@ -41,9 +41,14 @@ class ProgramDialogOwnerSourceTest {
     @Test
     fun `catalog navigation remains available while the captured lifter becomes stale`() {
         val catalog = source.substringAfter("private fun loadLibrary(").substringBefore("private fun showLibrary(")
-        val back = catalog.substringAfter("makePillButton(\"My Programs\")").substringBefore("val loading")
+        val back = catalog.substringAfter("makePillButton(catalogParent.label)").substringBefore("val loading")
         assertTrue(back.contains("host.isAttachedToWindow"))
-        assertTrue(back.contains("renderContent()"))
+        assertTrue(back.contains("!repo.isWeightCurrentlyEngaged()"))
+        assertTrue(back.contains("backFromCatalog()"))
+        val route = source.substringAfter("private fun backFromCatalog()").substringBefore("private fun loadLibrary(")
+        assertTrue(route.substringBefore("} else").contains("catalogParent == CatalogParent.HOME"))
+        assertTrue(route.substringBefore("} else").contains("dismiss()"))
+        assertTrue(route.substringAfter("} else").contains("renderContent()"))
         assertTrue(!back.contains("if (ready())"))
         assertTrue(catalog.contains("ready() && loading.parent == host"))
     }
