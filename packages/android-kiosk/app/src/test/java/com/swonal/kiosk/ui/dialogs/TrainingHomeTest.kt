@@ -34,6 +34,31 @@ class TrainingHomeTest {
         assertFalse(setup.matches(handles.copy(exercises = emptyList())))
     }
 
+    @Test fun householdRoutineUsesTheExecutionLifterThroughInspectionAndStart() {
+        val household = ui.copy(
+            users = listOf(User("a", "Alex"), User("b", "Sam")),
+            exercises = listOf(bench),
+            preferredAccessories = mapOf("a" to "BAR", "b" to "HANDLES")
+        )
+        assertEquals("BAR", PreviewAttachment(household, bench).label)
+        val preview = PreviewAttachment(household, bench, step, "b")
+        assertEquals("HANDLES", preview.label)
+        assertTrue(preview.matches(household))
+        assertTrue(preview.matchesStart(household, "b", "HANDLES"))
+        assertFalse(preview.matchesStart(household, "a", "BAR"))
+        assertFalse(preview.matchesStart(household, "b", "BAR")) // changed on disk before refresh
+        assertFalse(preview.matches(household.copy(users = listOf(User("a", "Alex")))))
+        assertFalse(preview.matches(household.copy(sessionState = household.sessionState.copy(activeUserId = "b"))))
+        val changed = household.copy(rememberedAccessories = mapOf("b|bench" to "BAR"))
+        assertFalse(preview.matches(changed))
+        assertFalse(preview.matchesStart(changed, "b", "HANDLES"))
+        assertEquals("BAR", PreviewAttachment(changed, bench, step, "b").label)
+        val explicit = PreviewAttachment(changed, bench, step.copy(accessory = "ROPE"), "b")
+        assertEquals("ROPE", explicit.label)
+        assertTrue(explicit.matchesStart(changed, "b", "HANDLES"))
+        assertTrue(PreviewAttachment(household, bench, step, "").matchesStart(household, "a", "BAR"))
+    }
+
     @Test fun serverCarryCannotBeSubmittedEvenIfTheControlLinkChangesWhileEditing() {
         val local = ui.copy(routineSteps = listOf(step, step.copy(setNumber = 2)))
         val sync = local.copy(syncMode = SyncMode.SERVER_SYNC, syncConnected = true)

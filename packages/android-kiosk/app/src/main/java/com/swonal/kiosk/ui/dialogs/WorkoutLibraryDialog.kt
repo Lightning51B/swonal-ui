@@ -2779,7 +2779,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val shown = repo.uiStateFlow.value
         val exercises = shown.exercises.associateBy { it.id }
         val attachments = steps.associateWith { step ->
-            exercises[step.exerciseId]?.let { PreviewAttachment(shown, it, step) }
+            exercises[step.exerciseId]?.let { PreviewAttachment(shown, it, step, template.userId) }
         }
         val page = createCardRoot(30)
         page.addView(LinearLayout(requireContext()).apply {
@@ -2840,10 +2840,16 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             preview.resetContent()
             restorePreview = { show(index,firstRow) }
             preview.showMovement(entries,index,firstRow,action,inspect = { position ->
-                val ex = entries[position].exercise
-                if (ex != null && page.isShown && canBrowse(repo.uiStateFlow.value)) {
+                val step = moves[position].first()
+                val attachment = attachments[step] ?: return@showMovement
+                val live = repo.uiStateFlow.value
+                if (page.isShown && canBrowse(live)) {
+                    if (!attachment.matches(live)) {
+                        Toast.makeText(context, "Setup changed. Reopen the workout.", Toast.LENGTH_LONG).show()
+                        return@showMovement
+                    }
                     preview.stopDemo()
-                    chooseMovement(ex,moves[position].first(),inspecting=true)
+                    chooseMovement(attachment.exercise, attachment)
                 }
             },pick = ::show)
         }
@@ -2872,11 +2878,15 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             try {
                 val current = if (plan != null) r.localEngine.db.currentProgramTemplate(plan.userId,plan.id,template.id,plan)
                     else r.localEngine.db.getTemplateById(template.id)
+                // Execution reloads this default before the first send. A stale household
+                // cache must not let the workout start with a different attachment.
+                val lifter = template.userId.ifBlank { r.uiStateFlow.value.activeUser?.id ?: return@launch }
+                val savedDefault = r.localEngine.getPreferredAccessory(lifter)
                 val stillInterrupted = resumeId == null || (plan != null && r.localEngine.db.interruptedSession(plan) == resumeId)
                 if (!isResumed || parentFragmentManager.isStateSaved || !page.isShown ||
                     !canBrowse(r.uiStateFlow.value) || !r.workoutScreenMayChange() || generation != r.exerciseSelectionGeneration()) return@launch
                 val live = r.uiStateFlow.value
-                if (attachments.any { it == null || !it.matches(live) } || !stillInterrupted || current == null ||
+                if (attachments.any { it == null || !it.matchesStart(live, lifter, savedDefault) } || !stillInterrupted || current == null ||
                     current.userId != template.userId || current.blocks != template.blocks ||
                     current.archivedAt != template.archivedAt) {
                     Toast.makeText(context,"Workout changed. Return to the library to refresh.",Toast.LENGTH_LONG).show()
@@ -2896,15 +2906,16 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         return BarWeight.compact(step.targetWeightLb,unit,bar) + " " + BarWeight.unitLabel(unit,bar)
     }
 
-    private fun chooseMovement(ex: Exercise, step: com.swonal.kiosk.model.RoutineStep? = null, inspecting: Boolean = false) {
+    private fun chooseMovement(ex: Exercise, inspection: PreviewAttachment? = null) {
         if (!isFullScreen) {
             repo.selectFreeExercise(ex)
             returnToLift()
             return
         }
-        if (step == null && libraryFrame.childCount != 1) return
+        val step = inspection?.step
+        if (inspection == null && libraryFrame.childCount != 1) return
         val generation = repo.exerciseSelectionGeneration()
-        val shownAttachment = PreviewAttachment(repo.uiStateFlow.value, ex, step)
+        val shownAttachment = inspection ?: PreviewAttachment(repo.uiStateFlow.value, ex)
         val diagram = ArmGuidePair(requireContext()).apply { applyPalette(palette) }
         val page = createCardRoot(24)
         page.addView(makeBackButton(if (step == null) "Exercise library" else "Workout preview") { closePage() })
@@ -2930,7 +2941,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         if (step != null) {
             page.addView(pageTitle("Target load   ·   ${loadLabel(ex, step)}",24))
         }
-        if (!inspecting) page.addView(makeAccentButton("Ready to lift") {
+        if (inspection == null) page.addView(makeAccentButton("Ready to lift") {
             val ui = repo.uiStateFlow.value
             if (!isResumed || parentFragmentManager.isStateSaved || page.parent !== libraryFrame ||
                 !canBrowse(ui)) return@makeAccentButton
@@ -3012,10 +3023,20 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 }
 
 /** The setup displayed to the lifter must still match the selection at Ready or Start. */
-internal class PreviewAttachment(ui: KioskUiState, private val exercise: Exercise, private val step: RoutineStep? = null) {
-    private val owner = ui.activeUser?.id
-    val label = ui.accessoryFor(exercise, step)
+internal class PreviewAttachment(
+    ui: KioskUiState,
+    val exercise: Exercise,
+    val step: RoutineStep? = null,
+    templateOwner: String? = null
+) {
+    private val viewer = ui.activeUser?.id
+    private val lifter = templateOwner?.takeIf { it.isNotBlank() } ?: viewer
+    val label = ui.accessoryFor(exercise, step, lifter)
 
-    fun matches(live: KioskUiState) = owner == live.activeUser?.id && exercise in live.exercises &&
-        label == live.accessoryFor(exercise, step)
+    fun matches(live: KioskUiState) = viewer != null && viewer == live.activeUser?.id &&
+        live.users.any { it.id == lifter } && exercise in live.exercises &&
+        label == live.accessoryFor(exercise, step, lifter)
+
+    fun matchesStart(live: KioskUiState, owner: String, savedDefault: String?) =
+        owner == lifter && live.preferredAccessories[owner] == savedDefault && matches(live)
 }
