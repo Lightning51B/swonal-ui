@@ -148,3 +148,33 @@ it('keeps the original workout controls in the header beside Free Lift navigatio
   }
   expect(header).toContain('<Settings size={20}');
 });
+
+describe('workout overlay safety and legacy browser support', () => {
+  it('routes all music triggers through the engagement guard and closes on live enable', () => {
+    expect(view.match(/onClick=\{openMusic\}/g)).toHaveLength(3);
+    expect(view.match(/musicDialogRef\.current\?\.showModal/g)).toHaveLength(1);
+    const open = view.slice(view.indexOf('function openMusic()'), view.indexOf('const motorWarning'));
+    expect(open).toContain('libraryEngaged.current || telemetry.weight_enabled || safetyEvent');
+    expect(open).toContain('setPanel(null)');
+    expect(view.slice(view.indexOf('if (frame.weight_enabled)'), view.indexOf('const openLibrary =')))
+      .toContain('closeLoadedLibrary(musicDialogRef.current, true)');
+  });
+
+  it('keeps emergency off in the modal and the dial out of its keyboard route', () => {
+    expect(stage).toContain('aria-modal="true"');
+    expect(stage).toContain('onClick={() => setWeightEnabled(false)}>WEIGHT OFF');
+    expect(stage).toContain('disabled={!!panel && !telemetry.weight_enabled}');
+    expect(view).toContain("document.addEventListener('focusin', contain)");
+    expect(view).toContain('opener.focus(');
+    expect(view.slice(view.indexOf('</header>'), view.indexOf('<main '))).toContain('{motorWarning}');
+    expect(stage).toContain('{motorWarning}');
+    expect(view.slice(view.indexOf('ref={libraryDialogRef}'), view.indexOf('<RecoveryPage'))).toContain('{motorWarning}');
+  });
+
+  it('renders setup without replaceAll and reflects open on fallback dialogs', () => {
+    expect(view).not.toContain('.replaceAll(');
+    const entry = fs.readFileSync(path.resolve(__dirname, '../src/client/src/main.tsx'), 'utf8');
+    expect(entry).toContain("Object.defineProperty(this, 'open'");
+    expect(entry).toContain("get: () => this.hasAttribute('open')");
+  });
+});

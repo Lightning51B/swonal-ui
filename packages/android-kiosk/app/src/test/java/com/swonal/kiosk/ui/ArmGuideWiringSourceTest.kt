@@ -41,7 +41,9 @@ class ArmGuideWiringSourceTest {
 
     @Test
     fun `a Weight On request from any source renders the guides without waiting for a frame`() {
-        assertTrue(activity.contains("repo.engageRequestFlow.collect { renderArmGuides("))
+        val engage = activity.substringAfter("repo.engageRequestFlow.collect {").substringBefore("}")
+        assertTrue(engage.contains("trainingPanel.invalidateIfStale()"))
+        assertTrue(engage.contains("renderArmGuides("))
     }
 
     @Test

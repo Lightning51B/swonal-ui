@@ -36,6 +36,13 @@ if (
   proto.showModal = function (this: HTMLElement & { open?: boolean }) {
     const backdrop = getOrCreateBackdrop();
     backdrop.style.display = 'block';
+    // Firefox ESR without HTMLDialogElement needs the same reflected state as a native dialog.
+    if (!('open' in this)) {
+      Object.defineProperty(this, 'open', {
+        get: () => this.hasAttribute('open'),
+        set: (value: boolean) => this.toggleAttribute('open', value),
+      });
+    }
     this.setAttribute('open', '');
     this.style.display = 'block';
     this.style.position = 'fixed';

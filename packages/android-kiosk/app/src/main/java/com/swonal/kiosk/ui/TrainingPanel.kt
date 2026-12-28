@@ -39,6 +39,7 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
 
     private var page: Page? = null
     private var origin = contextKey()
+    private var sheetRequest = repo.engageRequestFlow.value
     private var owner = repo.uiStateFlow.value.activeUser?.id
     private var bar = repo.uiStateFlow.value.activeBarMove
     private var initial = repo.telemetryFlow.value
@@ -177,15 +178,16 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
     }
 
     private fun blocked() = with(repo.uiStateFlow.value) {
-        authRequired || authChecking || safetyEvent != null || repo.isWeightCurrentlyEngaged()
+        authRequired || authChecking || safetyEvent != null || repo.loadBlockedNow()
     }
 
     fun invalidateIfStale() {
         if (page == null) return
-        if (blocked() || origin != contextKey()) close()
+        if (blocked() || sheetRequest != repo.engageRequestFlow.value || origin != contextKey()) close()
     }
 
     private fun open(next: Page) {
+        sheetRequest = repo.engageRequestFlow.value
         if (blocked()) return
         origin = contextKey()
         owner = repo.uiStateFlow.value.activeUser?.id
@@ -330,11 +332,11 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
         close()
         when (action) {
             Page.PRECISION -> if (initial.targetWeightLb == now.targetWeightLb && weight != initial.targetWeightLb) {
-                repo.enterWeight(weight, owner, bar)
+                repo.enterWeight(weight, owner, bar, sheetRequest)
             }
             Page.PREVIEW -> Unit
             Page.MODE -> if (initial.profileMode == now.profileMode && mode != initial.profileMode.lowercase()) {
-                repo.applyModeSelection(mode, initial.profileMode)
+                repo.applyModeSelection(mode, initial.profileMode, sheetRequest)
             }
             Page.REPS -> if (initialReps == repo.setRepCountFlow.value && reps != initialReps) repo.adjustSetReps(reps - initialReps)
             else -> Unit

@@ -7285,9 +7285,13 @@ class SwonalRepository(
         command: WeightCommand,
         limits: WeightLimits = _uiStateFlow.value.weightLimits,
         askedMode: String? = null,
-        carries: Boolean = false
+        carries: Boolean = false,
+        sheetRequest: Long? = null
     ): HandChange {
         val ui = _uiStateFlow.value
+        // Sheets edit an off-load snapshot. A handle press invalidates it even before the next frame.
+        if (sheetRequest != null && (sheetRequest != engageRequestFlow.value || loadBlockedNow() ||
+                ui.authChecking || ui.authRequired || ui.safetyEvent != null)) return HandChange.REFUSED
         val intentBefore = weightIntentSeq.get()
         // The dial and asked-% record as they were, put back below, still under the lock, if no link took the change.
         val snapshot = snapshotOptimisticDialLocked()
@@ -7295,7 +7299,8 @@ class SwonalRepository(
             command.weightLb,
             command.mode,
             command.modifierPct,
-            allowWhileEngaged = true,
+            allowWhileEngaged = sheetRequest == null,
+            owedIfLinkLost = sheetRequest == null,
             byLifter = false,
             handChange = true,
             maxPeakLb = totalLoadLb(command),
@@ -7543,7 +7548,8 @@ class SwonalRepository(
     fun enterWeight(
         weightLb: Double,
         forLifterId: String? = _uiStateFlow.value.activeUser?.id,
-        typedAsBarTotal: Boolean = _uiStateFlow.value.activeBarMove
+        typedAsBarTotal: Boolean = _uiStateFlow.value.activeBarMove,
+        sheetRequest: Long? = null
     ): Boolean {
         if (_uiStateFlow.value.authRequired) return true
         synchronized(telemetryLock) {
@@ -7571,7 +7577,7 @@ class SwonalRepository(
                 if (cmd.isSameLoadAs(base) && cmd.modifierPct >= cmd.askedModifierPct && !offTonalAskedOther) null
                 else weightLb to cmd
             } ?: return true
-            sendHandChangeLocked(picked.first, picked.second, limits, carries = true)
+            sendHandChangeLocked(picked.first, picked.second, limits, carries = true, sheetRequest = sheetRequest)
         }
         return true
     }
@@ -7948,12 +7954,12 @@ class SwonalRepository(
     private var modeShownUnsent: String? = null
 
     /** The sheet has already resolved the weight and assist. Do not re-toggle or retain the old assist. */
-    internal fun applyModeSelection(mode: String, expected: String) {
+    internal fun applyModeSelection(mode: String, expected: String, sheetRequest: Long = engageRequestFlow.value) {
         if (mode !in ModeCombos.WEIGHT_MODES && mode !in ModeCombos.ASSISTS && !ModeCombos.isComposite(mode)) return
-        changeMode(mode, toggle = true, expected = expected)
+        changeMode(mode, toggle = true, expected = expected, sheetRequest = sheetRequest)
     }
 
-    private fun changeMode(mode: String, toggle: Boolean, expected: String? = null) {
+    private fun changeMode(mode: String, toggle: Boolean, expected: String? = null, sheetRequest: Long? = null) {
         if (_uiStateFlow.value.authRequired) return
         val norm = mode.lowercase(Locale.US)
         if (Units.isExperimentalMode(norm) && !prefs.experimentalModesEnabled) {
@@ -7983,7 +7989,9 @@ class SwonalRepository(
             if (!toggle && next == shown && shown != modeShownUnsent) return@synchronized
             // Not confirmed (perhaps a read failed just after a restart): read /health again so a later pick can combine.
             if (!canCombine && combined != null && ModeCombos.isComposite(combined)) shouldRefreshHealth = true
-            val targetPct = if (canCombine && combined != null) {
+            val targetPct = if (expected != null && ModeCombos.weightPart(shown) == ModeCombos.weightPart(next)) {
+                Units.effectiveModifierPct(next, current.modifierPct)
+            } else if (canCombine && combined != null) {
                 ModePills.modifierPct(shown, current.modifierPct, next, norm)
             } else {
                 ModePills.alonePct(shown, current.modifierPct, next)
@@ -7996,7 +8004,7 @@ class SwonalRepository(
             val picked = lighterOfShownAndSent(current, sent, limits) { base ->
                 base.weightLb to weightCommandFor(base.weightLb, next, targetPct, limits)
             } ?: return@synchronized
-            when (sendHandChangeLocked(picked.first, picked.second, limits, askedMode = next)) {
+            when (sendHandChangeLocked(picked.first, picked.second, limits, askedMode = next, sheetRequest = sheetRequest)) {
                 HandChange.SHOWN_UNSENT -> modeShownUnsent = next
                 HandChange.SENT -> modeShownUnsent = null
                 // Put back: the mode shown is the one before the pick, as is the marker.

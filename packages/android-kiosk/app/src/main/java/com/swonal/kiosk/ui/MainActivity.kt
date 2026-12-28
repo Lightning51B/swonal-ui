@@ -1901,7 +1901,10 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 launch {
-                    repo.engageRequestFlow.collect { renderArmGuides(repo.telemetryFlow.value, repo.uiStateFlow.value) }
+                    repo.engageRequestFlow.collect {
+                        trainingPanel.invalidateIfStale()
+                        renderArmGuides(repo.telemetryFlow.value, repo.uiStateFlow.value)
+                    }
                 }
                 // 1. High-Frequency 30Hz Telemetry Hot Path (Canvas + strictly diffed discrete labels)
                 launch {

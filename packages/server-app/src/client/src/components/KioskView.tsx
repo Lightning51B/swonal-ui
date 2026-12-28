@@ -322,9 +322,16 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     if (frame.weight_enabled) {
       setPanel(null);
       weightDialogRef.current?.close();
+      closeLoadedLibrary(musicDialogRef.current, true);
+      closeLoadedLibrary(qrDialogRef.current, true);
     }
     closeLoadedLibrary(libraryDialogRef.current, frame.weight_enabled);
   }), [subscribeLiveTelemetry]);
+  useLayoutEffect(() => {
+    const unsafe = telemetry.weight_enabled || !!safetyEvent;
+    closeLoadedLibrary(musicDialogRef.current, unsafe || !!swonal.motorNotice);
+    closeLoadedLibrary(qrDialogRef.current, unsafe);
+  }, [telemetry.weight_enabled, safetyEvent, swonal.motorNotice]);
   const openLibrary = useCallback((tab: typeof libraryTab, home = false) => {
     if (libraryEngaged.current || telemetry.weight_enabled) return;
     setPanel(null);
@@ -467,13 +474,38 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   useEffect(() => {
     setPanel(open => open === 'Edit reps' ? null : open);
   }, [swonal.setGeneration, setRepCount]);
-  useEffect(() => {
-    if (!panel) return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) setPanel(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current;
+    if (!panel || !sheet) return;
+    const opener = document.activeElement;
+    const focusSheet = () => sheet.focus({ preventScroll: true });
+    const contain = (event: FocusEvent) => {
+      if (!sheet.contains(event.target as Node) && !document.querySelector('dialog[open]')) focusSheet();
     };
-    document.addEventListener('keydown', escape);
-    return () => document.removeEventListener('keydown', escape);
+    const key = (event: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      if (event.key === 'Escape') setPanel(null);
+      if (event.key !== 'Tab') return;
+      const items = Array.from(sheet.querySelectorAll<HTMLElement>(
+        'button, input, select, textarea, a[href], [tabindex]'
+      )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length);
+      const index = items.indexOf(document.activeElement as HTMLElement);
+      event.preventDefault();
+      if (!items.length) return focusSheet();
+      const next = event.shiftKey ? (index <= 0 ? items.length - 1 : index - 1) : (index + 1) % items.length;
+      items[next].focus();
+    };
+    focusSheet();
+    document.addEventListener('focusin', contain);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('focusin', contain);
+      document.removeEventListener('keydown', key);
+      if (opener instanceof HTMLElement && opener.isConnected && !document.querySelector('dialog[open]')) {
+        opener.focus({ preventScroll: true });
+      }
+    };
   }, [panel]);
   const previewOnly = swonal.previewAfterLog && !restSecondsRemaining;
   const recovering = restSecondsRemaining > 0 || previewOnly;
@@ -1357,6 +1389,44 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       ? Math.min(100, (musicState.progressMs / musicState.durationMs) * 100)
       : 0;
 
+  function openMusic() {
+    if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent || swonal.motorNotice) return;
+    setPanel(null);
+    void refreshMusicNow();
+    musicDialogRef.current?.showModal();
+  }
+
+  const motorWarning = (
+            <span className={swonal.motorNotice ? 'flex items-center gap-2 rounded-xl bg-[var(--bg-dialog)] shadow-lg' : 'contents'}>
+              <span
+                role="status"
+                aria-live="polite"
+                className={
+                  swonal.motorNotice
+                    ? 'inline-flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xl border'
+                    : 'sr-only'
+                }
+                style={swonal.motorNotice ? { borderColor: 'var(--accent-primary)' } : undefined}
+              >
+                {swonal.motorNotice && (
+                  <>
+                    <AlertTriangle size={15} />
+                    <span>{swonal.motorNotice}</span>
+                  </>
+                )}
+              </span>
+              {swonal.motorNoticeDismissable && (
+                <button
+                  type="button"
+                  onClick={swonal.dismissUnconfirmedLoad}
+                  className="elevated-pill min-w-[48px] min-h-[48px] inline-flex items-center justify-center rounded-xl hover:opacity-80"
+                  aria-label="Dismiss load notice"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </span>
+  );
   const audioTools = <>
           {/* Prominent Hands-Free AirPods / Voice Control Toggle Button */}
           <button
@@ -1384,10 +1454,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           {/* Spotify & On-Device Music Trigger */}
           <button
             type="button"
-            onClick={() => {
-              void refreshMusicNow();
-              musicDialogRef.current?.showModal();
-            }}
+            disabled={telemetry.weight_enabled || !!safetyEvent || !!swonal.motorNotice} onClick={openMusic}
             aria-label="Open Music & Speakers"
             title="Spotify Playlists & Tonal Speakers"
             className="elevated-pill px-2 py-3 rounded-2xl flex items-center gap-1.5 text-sm font-bold hover:opacity-90 transition"
@@ -1426,7 +1493,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           {/* Companion QR Remote Modal */}
           <button
             type="button"
-            onClick={() => qrDialogRef.current?.showModal()}
+            onClick={() => { if (!libraryEngaged.current && !telemetry.weight_enabled) { setPanel(null); qrDialogRef.current?.showModal(); } }}
             title="Open Companion QR Code Remote"
             className="elevated-pill px-3 py-3 rounded-2xl flex items-center gap-2 text-sm font-bold hover:opacity-90 transition"
           >
@@ -1600,39 +1667,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 <span>{lastPrBanner}</span>
               </span>
             )}
-            {/* A motor change owed or refused, or a start or finish that failed. Kept mounted (empty and visually
-                hidden with no notice), so the first notice is announced too. Its dismissal (a load that couldn't be
-                confirmed) stays beside it, outside the live region. */}
-            {/* With no notice the wrapper takes no room in the row (the live region is visually hidden). */}
-            <span className={swonal.motorNotice ? 'inline-flex items-center gap-2' : 'contents'}>
-              <span
-                role="status"
-                aria-live="polite"
-                className={
-                  swonal.motorNotice
-                    ? 'inline-flex items-center gap-2 px-4 py-2 rounded-xl font-black text-sm border'
-                    : 'sr-only'
-                }
-                style={swonal.motorNotice ? { borderColor: 'var(--accent-primary)' } : undefined}
-              >
-                {swonal.motorNotice && (
-                  <>
-                    <AlertTriangle size={15} />
-                    <span>{swonal.motorNotice}</span>
-                  </>
-                )}
-              </span>
-              {swonal.motorNoticeDismissable && (
-                <button
-                  type="button"
-                  onClick={swonal.dismissUnconfirmedLoad}
-                  className="elevated-pill min-w-[48px] min-h-[48px] inline-flex items-center justify-center rounded-xl hover:opacity-80"
-                  aria-label="Dismiss load notice"
-                >
-                  <X size={15} />
-                </button>
-              )}
-            </span>
             {overloadSuggestion?.ready && (
               <button
                 type="button"
@@ -1784,6 +1818,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         </div>
       </header>
 
+      <div hidden={!!panel || libraryOpen} className="absolute inset-x-7 top-28 z-50">{motorWarning}</div>
       {/* NOTIFICATION BANNERS (QUEUED WORKOUT / SAFETY CUTOUT): over the exercise card, so they never move or cover
           the load dial and its WEIGHT OFF */}
       <div className="relative z-20 h-4 shrink-0">
@@ -2181,13 +2216,15 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         </section>
           {panel && !telemetry.weight_enabled && !safetyEvent && (
             <div className="absolute inset-0 z-40 grid place-items-center bg-black/60" onClick={() => setPanel(null)}>
-              <div role="dialog" aria-label={panel} className="workout-sheet w-[964px] max-h-[86%] rounded-[30px] border-2 p-7 overflow-y-auto"
+              <div ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={panel} className="workout-sheet w-[964px] max-h-[86%] rounded-[30px] border-2 p-7 overflow-y-auto"
                 style={{ background: 'color-mix(in srgb, var(--bg-canvas) 86%, #668ab0)', borderColor: 'color-mix(in srgb, var(--text-muted) 35%, transparent)' }}
                 onClick={event => event.stopPropagation()}>
                 <div className="flex justify-between items-center mb-7">
                   <h2 className="font-bold text-[40px]">{panel === 'Preview' ? 'Up next' : panel}</h2>
+                  <button className="ml-auto mr-6 p-4 text-2xl text-red-300" onClick={() => setWeightEnabled(false)}>WEIGHT OFF</button>
                   <button aria-label="Close" onClick={() => setPanel(null)} className="size-16 elevated-pill rounded-2xl text-4xl">×</button>
                 </div>
+              {motorWarning}
               {panel === 'Preview' && nextExercise && nextStep &&
                 <UpcomingMovement exercise={nextExercise} step={nextStep}/>}
               {panel === 'Edit reps' && <div className="flex items-center justify-center gap-16 text-6xl font-bold">
@@ -2201,13 +2238,13 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                   <input className="block w-full my-8 h-4 accent-[var(--accent-primary)]" type="range" min="0" max="100" value={musicState.volumePct ?? 75}
                     onChange={e => void setMusicVolume(Number(e.target.value))} />
                 </label>
-                <button onClick={() => { void refreshMusicNow(); musicDialogRef.current?.showModal(); }} aria-label="Open Music & Speakers">
+                <button disabled={telemetry.weight_enabled || !!safetyEvent || !!swonal.motorNotice} onClick={openMusic} aria-label="Open Music & Speakers">
                   <Play/><span>Media<small>{musicState.isPlaying && musicState.trackName || 'Playback & source'}</small></span>
                 </button>
                 <button onClick={toggleVoiceListening} aria-pressed={isListening}>
                   <Mic/><span>Voice<small>{isListening ? 'Listening · Tap to stop' : 'Microphone'}</small></span>
                 </button>
-                <button onClick={() => qrDialogRef.current?.showModal()}>
+                <button onClick={() => { if (!libraryEngaged.current && !telemetry.weight_enabled) { setPanel(null); qrDialogRef.current?.showModal(); } }}>
                   <QrCode/><span>Phone<small>Connect companion</small></span>
                 </button>
                 <WorkInControl users={users} activeUser={activeUser} sessionState={sessionState}
@@ -2477,7 +2514,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           <span className="w-0.5 h-16 bg-current opacity-30" />
           <button className="elevated-pill rounded-full h-[68px] px-6 flex items-center justify-center gap-4 min-w-[370px] max-w-[44%] border border-white/25" onClick={() => togglePanel('Exercise setup')}>
             <Dumbbell className="text-[var(--accent-ink)] shrink-0" size={32}/>
-            <span className="truncate">{activeExercise ? `${armsAligned ? '' : 'Check · '}${(activeAccessory ?? activeExercise.accessory).toLowerCase().replaceAll('_', ' ').replace(/^./, c => c.toUpperCase())} · ${formatArmTarget(activeExercise)}` : 'Setup'}</span>
+            <span className="truncate">{activeExercise ? `${armsAligned ? '' : 'Check · '}${(activeAccessory ?? activeExercise.accessory).toLowerCase().replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())} · ${formatArmTarget(activeExercise)}` : 'Setup'}</span>
             <ChevronRight size={30} className="text-[var(--accent-ink)] shrink-0"/>
           </button>
         </div>
@@ -2538,6 +2575,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
               <button
                 type="button"
+                disabled={!!panel && !telemetry.weight_enabled}
                 onClick={toggleWeight}
                 aria-label="Toggle Weight Resistance"
                 className={`absolute w-[400px] h-[400px] rounded-full flex flex-col items-center justify-center transition-all duration-300 border-4 ${
@@ -2688,7 +2726,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         <footer className="workout-tile mx-4 flex items-center justify-between px-6 h-[76px] shrink-0 rounded-3xl font-bold text-[27px] mt-auto text-[var(--accent-ink)]">
           <span className="text-[var(--text-muted)] text-[23px]"><span className={daemonConnected && wsConnected ? 'text-emerald-400' : 'text-amber-400'}>●</span> {daemonConnected && wsConnected ? 'Device ready' : 'Trainer disconnected'}</span>
           {currentStep && <div className="flex items-center gap-6 text-[24px] text-[var(--text-primary)]">
-            <button className="flex items-center gap-3 h-16" onClick={() => {void refreshMusicNow(); musicDialogRef.current?.showModal();}}>
+            <button className="flex items-center gap-3 h-16" disabled={telemetry.weight_enabled || !!safetyEvent || !!swonal.motorNotice} onClick={openMusic}>
               <Volume2 size={28} className="text-[var(--accent-ink)]" />{musicState.volumePct ?? 75}% · Media
             </button>
             <button className="h-16" onClick={toggleVoiceListening} aria-pressed={isListening}>{isListening ? 'Listening' : 'Voice'}</button>
@@ -2944,6 +2982,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         className={`console-window rounded-3xl p-8 max-w-4xl w-full max-h-[82vh] overflow-y-auto ${page==='rest'?'rest-window':''}`}
       >
 
+        <div className="sticky top-0 z-50">{motorWarning}</div>
         {libraryOpen && page === 'rest' && recovering &&
           <RecoveryPage state={swonal} back={()=>libraryDialogRef.current?.close()}
             ready={()=>{
@@ -3651,6 +3690,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 if (!keypadMoveUnchanged()) return;
                 setWeight(perArmFromShown(preset, activeUnit, weightKeypadBar));
                 weightDialogRef.current?.close();
+      closeLoadedLibrary(musicDialogRef.current, true);
+      closeLoadedLibrary(qrDialogRef.current, true);
               }}
               className="elevated-pill py-2 rounded-xl font-mono font-bold text-xs hover:opacity-90 disabled:opacity-40"
             >
@@ -3687,6 +3728,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               setWeight(perArmFromShown(val, activeUnit, weightKeypadBar));
             }
             weightDialogRef.current?.close();
+      closeLoadedLibrary(musicDialogRef.current, true);
+      closeLoadedLibrary(qrDialogRef.current, true);
           }}
           className="w-full py-3.5 rounded-2xl font-black text-base"
           style={{ backgroundColor: 'var(--accent-primary)', color: accentTextColor }}
