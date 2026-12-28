@@ -1,3 +1,4 @@
+import { createEngageHold } from '../utils/companionEngageHold';
 import { CompanionHome, type HomeDestination } from './CompanionHome';
 import { isTimedOnly } from '../utils/setPlan';
 import { shouldQueueAfterStart } from '../utils/workoutStart';
@@ -229,7 +230,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     setWeight,
     setCoachWeight,
     toggleWeight,
-    setWeightEnabled,
+    setWeightEnabled: sendWeightEnabled,
     setWeightMode,
     tapModePill,
     applyDaemonHealth,
@@ -320,7 +321,11 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     () => visibleRoutines(lifterTemplates, { archivedView: showArchivedRoutines, sort: routineSort }),
     [lifterTemplates, showArchivedRoutines, routineSort]
   );
-  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { begin, cancel: cancelHoldEngage } = useMemo(() => createEngageHold(setHoldingEngage), []);
+  const setWeightEnabled = useCallback((enabled: boolean) => {
+    cancelHoldEngage();
+    return sendWeightEnabled(enabled);
+  }, [cancelHoldEngage, sendWeightEnabled]);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const musicDialogRef = useRef<HTMLDialogElement>(null);
   const workoutPickerDialogRef = useRef<HTMLDialogElement>(null);
@@ -329,11 +334,12 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   const destination = homeRoute?.owner === activeUser?.id ? homeRoute?.destination : undefined;
   const beginSelection = useWorkoutSelection(activeUser?.id, destination ?? tab);
   const selectTab = useCallback((nextTab: CompanionTab) => {
+    cancelHoldEngage();
     setHomeRoute(undefined);
     setTab(nextTab);
     if (nextTab !== 'remote') setCameraOwner(null);
     scrollContainerRef.current?.scrollTo({ top: 0 });
-  }, []);
+  }, [cancelHoldEngage]);
 
   function openHomeDestination(target: HomeDestination) {
     if (!activeUser || (!isSyncHub && telemetry.weight_enabled)) return;
@@ -584,21 +590,13 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     return () => clearInterval(interval);
   }, [applyDaemonHealth]);
 
-  const beginHoldEngage = () => {
-    if (telemetry.weight_enabled) return;
-    setHoldingEngage(true);
-    holdTimerRef.current = setTimeout(() => {
-      setHoldingEngage(false);
-      toggleWeight();
-    }, 450);
-  };
+  useLayoutEffect(() => cancelHoldEngage, [
+    cancelHoldEngage, tab, activeUser?.id, activeExercise?.id, isSyncHub,
+    showInitialBootstrapState, telemetry.weight_enabled, swonal.safetyEvent,
+  ]);
 
-  const cancelHoldEngage = () => {
-    setHoldingEngage(false);
-    if (holdTimerRef.current) {
-      clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
+  const beginHoldEngage = () => {
+    if (!telemetry.weight_enabled && !swonal.safetyEvent) begin(toggleWeight);
   };
 
   // Workout Builder state
