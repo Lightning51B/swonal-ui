@@ -3116,7 +3116,7 @@ class SwonalRepository(
             is WsInboundMessage.ServerError -> {
                 // The server relays the daemon's replies to all of its clients: a refused load is
                 // matched against this kiosk's own sends on this socket (handleLoadRefusal). A
-                // refusal of this kiosk's unflagged weight (the lifter's own pick, which the server
+                // refusal of this kiosk's manual weight (the lifter's own pick, which the server
                 // forwards flagged: refused by its own engaged check, or by the daemon with ENGAGED or
                 // LINK_LOST) starts no backoff and owes nothing, and the lifter is told. A
                 // refusal the server marks with any origin (its own Work-In rotation weight's,
@@ -3125,7 +3125,7 @@ class SwonalRepository(
                 // come to it unmarked.
                 if (msg.origin != null) {
                     Unit
-                } else if (msg.isLoadRefusal && via != null && takeUnflaggedWeightRefusal(via, msg)) {
+                } else if (msg.isLoadRefusal && via != null && takeLifterWeightRefusal(via, msg.command, msg.code, viaLocal = false)) {
                     val text = if (msg.code == LOAD_REFUSED_LINK_LOST) LIFTER_WEIGHT_MOTOR_LINK else msg.message
                     _effectsFlow.tryEmit(KioskEffect.ShowMessage(text))
                 } else if (msg.isLoadRefusal && via != null) {
@@ -6581,6 +6581,7 @@ class SwonalRepository(
         val via: WebSocket,
         val atMs: Long,
         val requireDisengaged: Boolean,
+        val sheetChange: Boolean,
         val command: WeightCommand,
         val loadBefore: WeightCommand?,
         val loadBeforeShownOn: WebSocket?
@@ -6755,21 +6756,21 @@ class SwonalRepository(
     private var owedWeightDelivered: OwedWeightDelivery? = null
 
     /**
-     * Whether [msg] (a set_weight refusal, code ENGAGED or LINK_LOST, unmarked) answers this kiosk's
-     * last weight, sent without require_disengaged on the server socket [via] just now
-     * ([MotorAccessoryGate.REFUSAL_MATCH_MS]): the lifter's own pick (+/-, keypad). `server-app`
-     * forwards every client set_weight flagged, so either its own engaged check (to the sender only)
-     * or the daemon (ENGAGED, or LINK_LOST with its board link down) refused it. If so, that send is
+     * Manual drafts are one-shot even when the transport requires disengagement. A refused
+     * sheet must not be retried like a prescribed step or carried into a later matching set.
+     * The direct daemon refuses only flagged loads. The server also flags keypad and dial picks.
+     * When the refusal matches the latest manual send on the same socket, that send is
      * used up and the motor kept its load ([lastWeightLoad] goes back to the one before). Nothing is
      * owed (the lifter's own pick never is) and no backoff starts. "Keep Weight Changes" doesn't carry it either
      * ([WeightCarry.refused]). Takes [weightSendLock], then, once that is free, [telemetryLock].
      */
-    private fun takeUnflaggedWeightRefusal(via: WebSocket, msg: WsInboundMessage.ServerError): Boolean {
-        if (msg.command != "set_weight" || (msg.code != LOAD_REFUSED_ENGAGED && msg.code != LOAD_REFUSED_LINK_LOST)) return false
+    private fun takeLifterWeightRefusal(via: WebSocket, command: String?, code: String?, viaLocal: Boolean): Boolean {
+        if (command != "set_weight" || (code != LOAD_REFUSED_ENGAGED && code != LOAD_REFUSED_LINK_LOST)) return false
         val now = monotonicNowMs()
         val refusedSeq = synchronized(weightSendLock) {
             val sent = lastWeightSend ?: return false
-            if (sent.via !== via || sent.requireDisengaged || (now - sent.atMs) !in 0L..MotorAccessoryGate.REFUSAL_MATCH_MS) {
+            if (!sent.sheetChange && (viaLocal || sent.requireDisengaged)) return false
+            if (sent.via !== via || (now - sent.atMs) !in 0L..MotorAccessoryGate.REFUSAL_MATCH_MS) {
                 return false
             }
             lastWeightSend = null
@@ -6832,12 +6833,12 @@ class SwonalRepository(
      * is let go, so a refusal of it, however soon it comes back, is matched against it
      * ([oweRefusedWeight]).
      */
-    private fun noteWeightSent(via: WebSocket, atMs: Long, command: WeightCommand, requireDisengaged: Boolean): Long {
+    private fun noteWeightSent(via: WebSocket, atMs: Long, command: WeightCommand, requireDisengaged: Boolean, sheetChange: Boolean = false): Long {
         afterWeightSentForTest?.invoke()
         val seq = weightIntentSeq.incrementAndGet()
         if (lastWeightLoad?.isSameLoadAs(command) == false) otherLoadSinceShown = true
         lastWeightSend = WeightSend(
-            seq, via, atMs, requireDisengaged, command,
+            seq, via, atMs, requireDisengaged, sheetChange, command,
             loadBefore = lastWeightLoad, loadBeforeShownOn = lastWeightLoadShownOn
         )
         lastWeightLoad = command
@@ -7169,7 +7170,7 @@ class SwonalRepository(
                 val local = localDaemon.currentSocket()
                 val sentOn = local?.takeIf { sendWeightOn(it, viaLocal = true, command, requireDisengaged) }
                     ?: serverWs?.takeIf { canSendMotorViaServer() && sendWeightOn(it, viaLocal = false, command, requireDisengaged) }
-                sentOn?.let { noteWeightSent(it, atMs, command, requireDisengaged) }
+                sentOn?.let { noteWeightSent(it, atMs, command, requireDisengaged, sheetChange = requireDisengaged && handChange) }
             }
         } finally {
             // Once the dial moved and the send is recorded (or failed): a +/- tap that read either before this sees
@@ -7586,7 +7587,7 @@ class SwonalRepository(
      * Under [telemetryLock]: a weight the lifter set on the dial (+/- or the keypad) took effect as [weightLb], the
      * weight that went out, sent as [seq] (null: shown with no motor expected). With their "Keep Weight Changes" on,
      * the routine's other sets planned as the one shown load it too ([WeightCarry]), unless that send is refused after
-     * all ([takeUnflaggedWeightRefusal]). Not on an off-Tonal move (only the lowest weight went out).
+     * all ([takeLifterWeightRefusal]). Not on an off-Tonal move (only the lowest weight went out).
      */
     private fun noteWeightCarryLocked(weightLb: Double, seq: Long?) {
         val ui = _uiStateFlow.value
@@ -7665,7 +7666,7 @@ class SwonalRepository(
      * still carry motor commands (one that dropped since may never have carried it), and nothing has settled
      * it since ([lastWeightSendSettled]: a live frame late enough, or a server one since that
      * daemon link changed, [settleTapBase]). Null otherwise: the change goes from the load shown alone.
-     * A refusal the kiosk matched to it ([takeUnflaggedWeightRefusal], [oweRefusedWeight]) clears
+     * A refusal the kiosk matched to it ([takeLifterWeightRefusal], [oweRefusedWeight]) clears
      * [lastWeightSend] too.
      */
     /**
@@ -8549,6 +8550,11 @@ class SwonalRepository(
      * the link's reader thread; non-blocking.
      */
     private fun handleLoadRefusal(via: WebSocket, viaLocal: Boolean, command: String, code: String) {
+        if (viaLocal && takeLifterWeightRefusal(via, command, code, viaLocal = true)) {
+            val text = if (code == LOAD_REFUSED_LINK_LOST) LIFTER_WEIGHT_MOTOR_LINK else "Weight engaged. Resistance change discarded."
+            _effectsFlow.tryEmit(KioskEffect.ShowMessage(text))
+            return
+        }
         val now = monotonicNowMs()
         val message = synchronized(telemetryLock) {
             noteLoadRefusal(now)
@@ -8633,7 +8639,7 @@ class SwonalRepository(
      * daemon runs commands in order; or the motor had that load already, and a refusal would cost
      * nothing), so no later refusal is its own. It is retired: an unmarked refusal of another
      * client's load (`server-app` can send a second refusal unmarked) owes nothing
-     * ([oweRefusedWeight]). Unflagged sends are kept for [takeUnflaggedWeightRefusal].
+     * ([oweRefusedWeight]). Manual sends are kept for [takeLifterWeightRefusal].
      *
      * The frame counts only if it can't predate the send before it ([WeightSend.loadBefore]): that
      * one asked for the same load (or there was none), or a frame on this link had already shown it
@@ -8665,7 +8671,7 @@ class SwonalRepository(
         val now = arrivedAtMs
         synchronized(weightSendLock) {
             val sent = lastWeightSend ?: return
-            if (!sent.requireDisengaged || sent.via !== via || !sent.command.isShownBy(frame)) return
+            if (sent.sheetChange || !sent.requireDisengaged || sent.via !== via || !sent.command.isShownBy(frame)) return
             // Negative too: a frame that came in before the send, then waited for the locks while it went out.
             if (now - sent.atMs < WEIGHT_SHOWN_AFTER_SEND_MS) return
             val afterLoadBefore = sent.loadBefore?.isSameLoadAs(sent.command) != false || sent.loadBeforeShownOn === via
@@ -8690,7 +8696,7 @@ class SwonalRepository(
         // Under the lock a send holds until it is recorded: a reply that beat its sender's record
         // waits here for it.
         val sent = lastWeightSend ?: return false
-        if (!sent.requireDisengaged || sent.via !== via) return false
+        if (sent.sheetChange || !sent.requireDisengaged || sent.via !== via) return false
         if ((now - sent.atMs) !in 0L..MotorAccessoryGate.REFUSAL_MATCH_MS) return false
         // Each send counts once. The motor kept the load it had.
         lastWeightSend = null

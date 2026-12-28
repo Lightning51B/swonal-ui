@@ -89,7 +89,8 @@ describe('SAFETY nothing covers or moves the web kiosk WEIGHT OFF', () => {
   it('centers the sheet only when disengaged and dismisses it on live engagement', () => {
     expect(stage).toContain('panel && !telemetry.weight_enabled && !safetyEvent');
     expect(stage).toContain('absolute inset-0 z-40 grid place-items-center');
-    expect(view).toMatch(/if \(frame.weight_enabled\) \{\s*setPanel\(null\)/);
+    expect(view).toContain('if (frame.weight_enabled) dismissUtilities()');
+    expect(view.slice(view.indexOf('const dismissUtilities'), view.indexOf('const openLibrary ='))).toContain('setPanel(null)');
     expect(stage.slice(at('onClick={toggleWeight}'))).not.toContain('stepPerArm(');
   });
 
@@ -156,8 +157,22 @@ describe('workout overlay safety and legacy browser support', () => {
     const open = view.slice(view.indexOf('function openMusic()'), view.indexOf('const motorWarning'));
     expect(open).toContain('libraryEngaged.current || telemetry.weight_enabled || safetyEvent');
     expect(open).toContain('setPanel(null)');
-    expect(view.slice(view.indexOf('if (frame.weight_enabled)'), view.indexOf('const openLibrary =')))
+    expect(view.slice(view.indexOf('const dismissUtilities'), view.indexOf('const openLibrary =')))
       .toContain('closeLoadedLibrary(musicDialogRef.current, true)');
+  });
+
+  it('guards Home and settings utilities and unwinds the full modal stack on live engagement', () => {
+    const guard = view.slice(view.indexOf('function openUtility('), view.indexOf('function openMusic()'));
+    expect(guard).toContain('libraryEngaged.current || telemetry.weight_enabled || safetyEvent');
+    expect(view.match(/onClick=\{openFriends\}/g)).toHaveLength(2);
+    const live = view.slice(view.indexOf('const dismissUtilities'), view.indexOf('const openLibrary ='));
+    expect(live).toContain('if (frame.weight_enabled) dismissUtilities()');
+    for (const ref of ['friendsDialogRef', 'mockDialogRef', 'profileDialogRef', 'qrDialogRef']) {
+      expect(view).toContain(`openUtility(${ref}.current`);
+      expect(view).not.toContain(`${ref}.current?.showModal()`);
+      expect(live).toContain(`closeLoadedLibrary(${ref}.current, true)`);
+    }
+    expect(live).toContain('closeLoadedLibrary(libraryDialogRef.current, true)');
   });
 
   it('keeps emergency off in the modal and the dial out of its keyboard route', () => {

@@ -313,25 +313,30 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   useConsoleLoading(libraryDialogRef, libraryOpen && !selection && !setupExercise &&
     !safetyEvent && !telemetry.weight_enabled && (page === 'home' || page === 'library') ? page : undefined);
   const libraryEngaged = useRef(telemetry.weight_enabled);
+  // Home and its utility dialogs are siblings in the browser top layer.
+  // Close children before Home, including on a live frame between React renders.
+  const dismissUtilities = useCallback(() => {
+    setPanel(null);
+    setShowQuickSettings(false);
+    closeLoadedLibrary(weightDialogRef.current, true);
+    closeLoadedLibrary(profileDialogRef.current, true);
+    closeLoadedLibrary(friendsDialogRef.current, true);
+    closeLoadedLibrary(mockDialogRef.current, true);
+    closeLoadedLibrary(musicDialogRef.current, true);
+    closeLoadedLibrary(qrDialogRef.current, true);
+    closeLoadedLibrary(libraryDialogRef.current, true);
+  }, []);
   useLayoutEffect(() => {
     libraryEngaged.current = telemetry.weight_enabled;
-    closeLoadedLibrary(libraryDialogRef.current, telemetry.weight_enabled);
-  }, [telemetry.weight_enabled, libraryOpen]);
+  }, [telemetry.weight_enabled]);
   useLayoutEffect(() => subscribeLiveTelemetry(frame => {
     libraryEngaged.current = frame.weight_enabled;
-    if (frame.weight_enabled) {
-      setPanel(null);
-      weightDialogRef.current?.close();
-      closeLoadedLibrary(musicDialogRef.current, true);
-      closeLoadedLibrary(qrDialogRef.current, true);
-    }
-    closeLoadedLibrary(libraryDialogRef.current, frame.weight_enabled);
-  }), [subscribeLiveTelemetry]);
+    if (frame.weight_enabled) dismissUtilities();
+  }), [subscribeLiveTelemetry, dismissUtilities]);
   useLayoutEffect(() => {
-    const unsafe = telemetry.weight_enabled || !!safetyEvent;
-    closeLoadedLibrary(musicDialogRef.current, unsafe || !!swonal.motorNotice);
-    closeLoadedLibrary(qrDialogRef.current, unsafe);
-  }, [telemetry.weight_enabled, safetyEvent, swonal.motorNotice]);
+    if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) dismissUtilities();
+    else if (swonal.motorNotice) closeLoadedLibrary(musicDialogRef.current, true);
+  }, [telemetry.weight_enabled, safetyEvent, swonal.motorNotice, libraryOpen, dismissUtilities]);
   const openLibrary = useCallback((tab: typeof libraryTab, home = false) => {
     if (libraryEngaged.current || telemetry.weight_enabled) return;
     setPanel(null);
@@ -1389,6 +1394,21 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       ? Math.min(100, (musicState.progressMs / musicState.durationMs) * 100)
       : 0;
 
+  function openUtility(dialog: HTMLDialogElement | null, prepare?: () => void) {
+    if (!dialog || libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
+    setPanel(null);
+    setShowQuickSettings(false);
+    prepare?.();
+    dialog.showModal();
+  }
+
+  function openFriends() {
+    openUtility(friendsDialogRef.current, () => {
+      setFriendsKioskTab('feed');
+      void loadKioskFriendsData();
+    });
+  }
+
   function openMusic() {
     if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent || swonal.motorNotice) return;
     setPanel(null);
@@ -1478,11 +1498,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           {/* Swocial Friends Feed (Icon-Only) */}
           <button
             type="button"
-            onClick={() => {
-              setFriendsKioskTab('feed');
-              void loadKioskFriendsData();
-              friendsDialogRef.current?.showModal();
-            }}
+            onClick={openFriends}
             aria-label="Open Swocial Feed"
             title="Swocial Feed"
             className="elevated-pill p-3 rounded-2xl flex items-center justify-center hover:opacity-90 transition"
@@ -1493,7 +1509,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           {/* Companion QR Remote Modal */}
           <button
             type="button"
-            onClick={() => { if (!libraryEngaged.current && !telemetry.weight_enabled) { setPanel(null); qrDialogRef.current?.showModal(); } }}
+            onClick={() => openUtility(qrDialogRef.current)}
             title="Open Companion QR Code Remote"
             className="elevated-pill px-3 py-3 rounded-2xl flex items-center gap-2 text-sm font-bold hover:opacity-90 transition"
           >
@@ -1504,11 +1520,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           {/* Hardware Telemetry Status Dot (shows full Tonal CDC details on press) */}
           <button
             type="button"
-            onClick={() => {
+            onClick={() => openUtility(mockDialogRef.current, () => {
               void refreshHaStatus();
               void refreshCalibration();
-              mockDialogRef.current?.showModal();
-            }}
+            })}
             aria-label={daemonConnected ? (isMockMode ? 'MOCK 30Hz' : 'TONAL CDC 30Hz') : 'DAEMON WAIT'}
             title={
               daemonConnected
@@ -1607,7 +1622,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           <div ref={quickSettingsRef} className="relative">
             <button
               type="button"
-              onClick={() => setShowQuickSettings((v) => !v)}
+              onClick={() => { if (!libraryEngaged.current && !telemetry.weight_enabled && !safetyEvent) setShowQuickSettings(v => !v); }}
               aria-label="Quick Settings"
               title="Customize Theme, Units, & Accent Color"
               className="elevated-pill px-4 py-3 rounded-2xl flex items-center gap-2 text-sm font-bold hover:opacity-90 transition"
@@ -1768,10 +1783,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowQuickSettings(false);
-                    profileDialogRef.current?.showModal();
-                  }}
+                  onClick={() => openUtility(profileDialogRef.current)}
                   className="w-full elevated-pill py-3 px-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2"
                 >
                   <Palette size={17} style={{ color: 'var(--accent-ink)' }} />
@@ -1780,11 +1792,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowQuickSettings(false);
-                    void loadKioskFriendsData();
-                    friendsDialogRef.current?.showModal();
-                  }}
+                  onClick={openFriends}
                   className="w-full elevated-pill py-3 px-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 hover:opacity-90"
                 >
                   <Users size={16} style={{ color: 'var(--accent-ink)' }} />
@@ -2244,12 +2252,12 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 <button onClick={toggleVoiceListening} aria-pressed={isListening}>
                   <Mic/><span>Voice<small>{isListening ? 'Listening · Tap to stop' : 'Microphone'}</small></span>
                 </button>
-                <button onClick={() => { if (!libraryEngaged.current && !telemetry.weight_enabled) { setPanel(null); qrDialogRef.current?.showModal(); } }}>
+                <button onClick={() => openUtility(qrDialogRef.current)}>
                   <QrCode/><span>Phone<small>Connect companion</small></span>
                 </button>
                 <WorkInControl users={users} activeUser={activeUser} sessionState={sessionState}
                   weightEnabled={telemetry.weight_enabled} accentTextColor={accentTextColor} onChange={togglePartnerMode} />
-                <button onClick={() => {setPanel(null);setShowQuickSettings(true);}}>
+                <button onClick={() => { if (!libraryEngaged.current && !telemetry.weight_enabled && !safetyEvent) { setPanel(null); setShowQuickSettings(true); } }}>
                   <Settings/><span>Settings<small>Device & preferences</small></span>
                 </button>
             {sessionState.activeSessionId && (
@@ -2268,6 +2276,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                   <p className="opacity-70">TARGET {unitLabel(activeUnit, activeBar)}{!activeBar && ' PER SIDE'}</p>
                   <button aria-label="Enter exact weight" className="tabular-nums text-[126px] leading-none my-10" onClick={() => {
                     setPanel(null);
+                    if (libraryEngaged.current || telemetry.weight_enabled || safetyEvent) return;
                     const currentShown =
                       activeUnit === 'KG'
                         ? shownWeight(draftWeight, activeUnit, activeBar).toFixed(1).replace(/\.0$/, '')
@@ -3690,8 +3699,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 if (!keypadMoveUnchanged()) return;
                 setWeight(perArmFromShown(preset, activeUnit, weightKeypadBar));
                 weightDialogRef.current?.close();
-      closeLoadedLibrary(musicDialogRef.current, true);
-      closeLoadedLibrary(qrDialogRef.current, true);
               }}
               className="elevated-pill py-2 rounded-xl font-mono font-bold text-xs hover:opacity-90 disabled:opacity-40"
             >
@@ -3728,8 +3735,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               setWeight(perArmFromShown(val, activeUnit, weightKeypadBar));
             }
             weightDialogRef.current?.close();
-      closeLoadedLibrary(musicDialogRef.current, true);
-      closeLoadedLibrary(qrDialogRef.current, true);
           }}
           className="w-full py-3.5 rounded-2xl font-black text-base"
           style={{ backgroundColor: 'var(--accent-primary)', color: accentTextColor }}
