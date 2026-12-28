@@ -31,6 +31,7 @@ import {
   WorkoutTemplate,
 } from '../types';
 import { resolveAccessory } from '../utils/accessories';
+import { rotationTarget } from '../utils/armPositions';
 import {
   AccessoryDeclaration,
   heldButtonEngageNotice,
@@ -369,6 +370,8 @@ export function useSwonalState(kioskRoute = false) {
   });
 
   const [telemetry, setTelemetry] = useState<TelemetryFrame>(DEFAULT_TELEMETRY);
+  const [armsLive, setArmsLive] = useState(false);
+  const armHoldUntil = useRef(0);
   const [daemonConnected, setDaemonConnected] = useState(false);
   const [tonalSyncConnected, setTonalSyncConnected] = useState(false);
   const tonalSyncWsSeqRef = useRef(0);
@@ -1059,6 +1062,10 @@ export function useSwonalState(kioskRoute = false) {
   const sendWs = useCallback((payload: Record<string, unknown>): boolean => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(payload));
+      if (payload.type === 'enable_weight' || payload.type === 'toggle_weight') {
+        armHoldUntil.current = Date.now() + 2500;
+        setArmsLive(false);
+      }
 
       // The lifter's own weight (setWeight, or a coach weight they tapped, setCoachWeight: the only set_weights sent
       // here): a lifter switch's pending load gives way.
@@ -1648,6 +1655,11 @@ export function useSwonalState(kioskRoute = false) {
 
       let receivedSession = false;
       let receivedTelemetry = false;
+      let lastArmFrame = 0;
+      const armWatch = window.setInterval(() => {
+        if (closed || wsRef.current !== ws) window.clearInterval(armWatch);
+        else if (Date.now() - lastArmFrame > 2500) setArmsLive(false);
+      }, 500);
       ws.onmessage = (event) => {
         if (closed || wsRef.current !== ws) return;
         const messageSeq = ++wsMessageSeqRef.current;
@@ -1727,6 +1739,9 @@ export function useSwonalState(kioskRoute = false) {
 
             const prev = telemetryRef.current;
             const discreteChanged =
+              !receivedTelemetry || prev.snapshot !== frame.snapshot || prev.link_lost !== frame.link_lost ||
+              prev.arm_positions.rotation.left_unlocked !== frame.arm_positions.rotation.left_unlocked ||
+              prev.arm_positions.rotation.right_unlocked !== frame.arm_positions.rotation.right_unlocked ||
               prev.weight_enabled !== frame.weight_enabled ||
               prev.target_weight_lb !== frame.target_weight_lb ||
               prev.applied_resistance_lb !== frame.applied_resistance_lb ||
@@ -1750,6 +1765,8 @@ export function useSwonalState(kioskRoute = false) {
               Math.abs(prev.right_cable.velocity - frame.right_cable.velocity) >= 0.2;
 
             const now = Date.now();
+            lastArmFrame = now;
+            setArmsLive(!frame.snapshot && !frame.link_lost && !frame.weight_enabled && now >= armHoldUntil.current);
             liveTelemetryListenersRef.current.forEach((cb) => cb(frame));
             if (discreteChanged || (cableChanged && now - lastTelemetryCommitMsRef.current >= 250)) {
               telemetryRef.current = frame;
@@ -1982,6 +1999,8 @@ export function useSwonalState(kioskRoute = false) {
 
       ws.onclose = () => {
         if (wsRef.current !== ws) return;
+        window.clearInterval(armWatch);
+        setArmsLive(false);
         reconnecting = true;
         setRestSnapshotReady(false);
         setWsConnected(false);
@@ -2151,8 +2170,8 @@ export function useSwonalState(kioskRoute = false) {
           accessory: resolveAccessory(exercise.accessory, step?.accessory),
           height_left: exercise.recommendedHeight,
           height_right: exercise.recommendedHeight,
-          rot_left: exercise.recommendedRotation,
-          rot_right: exercise.recommendedRotation,
+          rot_left: rotationTarget(exercise),
+          rot_right: rotationTarget(exercise),
           angle_left: exercise.recommendedAngle,
           angle_right: exercise.recommendedAngle,
         }),
@@ -3319,6 +3338,7 @@ export function useSwonalState(kioskRoute = false) {
     sessions,
     sessionState,
     telemetry,
+    liveArms: armsLive && daemonConnected && wsConnected ? telemetry.arm_positions : undefined,
     heartRate:
       heartRate && (!heartRate.userId || !activeUser?.id || heartRate.userId === activeUser.id)
         ? heartRate

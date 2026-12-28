@@ -131,7 +131,12 @@ class SessionPageDialog : BaseSwonalDialog() {
                 launch {
                     repo.telemetryFlow.collect { frame ->
                         if (frame.weightEnabled) dismissAllowingStateLoss()
-                        else recovery?.updateArms?.invoke(frame)
+                        else recovery?.updateArms?.invoke(frame, repo.workoutScreenMayChange())
+                    }
+                }
+                launch {
+                    repo.motorUnreachableFlow.collect { unreachable ->
+                        recovery?.updateArms?.invoke(repo.telemetryFlow.value, !unreachable && repo.workoutScreenMayChange())
                     }
                 }
                 launch { repo.localDaemon.localTelemetry.collect { if (it.weightEnabled) dismissAllowingStateLoss() } }
@@ -148,7 +153,7 @@ class SessionPageDialog : BaseSwonalDialog() {
                     if (screen != null) {
                         if (previous == null) {
                             screen.showTarget(ui)
-                            screen.updateArms?.invoke(repo.telemetryFlow.value)
+                            screen.updateArms?.invoke(repo.telemetryFlow.value, repo.workoutScreenMayChange())
                             loadDemo(screen,ui)
                         }
                         if (changed) screen.result(ui,ui.lastSet(),selected != null)

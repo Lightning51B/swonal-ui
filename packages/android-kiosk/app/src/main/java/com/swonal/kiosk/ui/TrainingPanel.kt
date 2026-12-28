@@ -86,15 +86,15 @@ internal class TrainingPanel(private val host: MainActivity, private val views: 
         slot.layoutParams = slot.layoutParams.apply {
             height = res.getDimensionPixelSize(if (visible) R.dimen.kiosk_form_demo_height else R.dimen.kiosk_hidden_demo_height)
         }
-        val dial = loadDialView.parent as View
+        val dial = loadRow.loadDialView.parent as View
         dial.layoutParams = (dial.layoutParams as LinearLayout.LayoutParams).apply {
             width = if (visible) res.getDimensionPixelSize(R.dimen.kiosk_dial_size) else 0
             weight = if (visible) 0f else 1f
             val margin = if (visible) res.getDimensionPixelSize(R.dimen.kiosk_dial_margin) else 0
             setMargins(margin, 0, margin, 0)
         }
-        leftCableBar.tallTrack = !visible
-        rightCableBar.tallTrack = !visible
+        loadRow.leftCableBar.tallTrack = !visible
+        loadRow.rightCableBar.tallTrack = !visible
     }
 
     fun preview() {

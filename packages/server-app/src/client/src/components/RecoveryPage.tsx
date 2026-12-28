@@ -3,7 +3,8 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, Maximize, Minimize, Pause, Play, Check } from 'lucide-react';
 import type { useSwonalState } from '../hooks/useSwonalState';
 import type { Exercise, SetLogEntry } from '../types';
-import { acceptedPositions, formatArmTarget } from '../utils/armPositions';
+import { ArmGuidePair } from './ArmGuide';
+import { formatArmTarget } from '../utils/armPositions';
 import { isBarExerciseId, shownWeight, totalSuffix } from '../utils/barWeight';
 import { isTimedOnly } from '../utils/setPlan';
 import './recovery.css';
@@ -32,60 +33,11 @@ function RestClock({seconds, paused}: {seconds:number; paused:boolean}) {
 }
 
 type Positions = State['telemetry']['arm_positions'];
-const tilt = [0, 36, 56, 82, 109, 135];
-const swing = [0, 0, 30, 50, 70, 90, 110];
-
-function ArmSide({exercise:ex, arms, side}: {exercise:Exercise; arms?:Positions; side:'left'|'right'}) {
-  const left = side === 'left';
-  const h = arms?.height?.[side], r = arms?.rotation?.[side], a = arms?.angle?.[side];
-  const unlocked = arms?.rotation?.[left ? 'left_unlocked' : 'right_unlocked'];
-  const rotations = acceptedPositions(ex.allowedRotations,ex.recommendedRotation);
-  const heights = acceptedPositions(ex.allowedHeights,ex.recommendedHeight);
-  const angles = acceptedPositions(ex.allowedAngles,ex.recommendedAngle);
-  const color = (value:number|undefined, allowed:number[]) =>
-    value == null ? '#94a3b8' : allowed.includes(value) && !unlocked ? '#34d399' : '#fbbf24';
-  const hc = color(h, heights), rc = color(r, rotations), ac = color(a, angles);
-  const y = (height:number) => 131 - (height-1)*9;
-  const x = left ? 61 : 249;
-  return <>
-    <g transform={left ? 'translate(155 0) scale(-1 1)' : 'translate(155 0)'} strokeLinecap="round">
-      <path d="M22 59v72" stroke="#64748b" strokeWidth="5"/>
-      {Array.from({length:9},(_,i)=><path key={i} d={`M16 ${y(i+1)}h12`} stroke="#94a3b8"/>)}
-      {heights.map(n=><path key={n} d={`M11 ${y(n)}h22`} stroke="#ffffff45" strokeWidth="6"/>)}
-      <g transform={`translate(22 ${y(ex.recommendedHeight)})`}>
-        <path transform={`rotate(${-tilt[ex.recommendedAngle]})`} d="M0 0v36" stroke="#ffffff45" strokeWidth="11"/>
-      </g>
-      {h != null && <g transform={`translate(22 ${y(h)})`}>
-        {a != null && tilt[a]!=null && <path transform={`rotate(${-tilt[a]})`} d={a?'M0 0v36':'M0 0v18'} stroke={ac} strokeWidth="9"/>}
-        <circle r="10" fill={unlocked?'none':hc} stroke={hc} strokeWidth="3"/>
-      </g>}
-      <g transform="translate(83 62)">
-        <path d="M-9 0h46" stroke="#64748b" strokeWidth="3"/>
-        {swing.slice(1).map((deg,i)=><g key={deg} transform={`rotate(${deg})`}>
-          <path d="M0 0h31" stroke={rotations.includes(i+1)?'#ffffff47':'#ffffff14'} strokeWidth="8"/>
-          <circle cx="31" r="3" fill="#758599"/>
-        </g>)}
-        {r != null && swing[r]!=null && <path transform={`rotate(${swing[r]})`} d="M0 0h31" stroke={rc} strokeWidth="7"/>}
-        <circle r="4" fill="white"/>
-      </g>
-    </g>
-    <text x={x} y="127" fontSize="15" fill="currentColor">{left?'L':'R'}{unlocked?' UNLOCKED':''}</text>
-    <text x={x} y="152" fontSize="19">
-      <tspan fill={hc}>H{h??'–'}</tspan> <tspan fill={rc}>R{r??'–'}</tspan> <tspan fill={ac}>A{a??'–'}</tspan>
-    </text>
-  </>;
-}
-
 function ArmTarget({exercise:ex,attachment,cue,arms}:{exercise:Exercise;attachment:string;cue?:string|null;arms?:Positions}) {
   const onTrainer = ex.place !== 'off-tonal' && attachment !== 'BODYWEIGHT';
   return <div className="rest-target" aria-label="Arm configuration">
     <strong>{attachment}</strong>
-    {onTrainer && <svg viewBox="0 0 310 175" role="img" aria-label="Arm positions" textAnchor="middle" fontFamily="monospace">
-      <text x="155" y="28" fill="var(--text-primary)" fontSize="18">TARGET　{formatArmTarget(ex)}</text>
-      <rect x="139" y="50" width="32" height="90" rx="7" fill="#94a3b822"/>
-      <ArmSide side="left" exercise={ex} arms={arms}/>
-      <ArmSide side="right" exercise={ex} arms={arms}/>
-    </svg>}
+    {onTrainer && <><b>{formatArmTarget(ex)}</b><ArmGuidePair exercise={ex} arms={arms}/></>}
     <span>{cue || ex.notes}</span>
   </div>;
 }
@@ -153,7 +105,7 @@ export function RecoveryPage({state,back,review,ready}: {state:State;back:()=>vo
         {step && <p>Set {step.setNumber} of {step.totalSetsInItem} ·
           {!isTimedOnly(step) && ' '+step.targetReps+' reps'}{step.targetSeconds ? ' '+step.targetSeconds+' sec':''}</p>}</div>
       {state.showDemoPip !== false && <RestDemo key={ex.id+ex.mediaUrl} exercise={ex}/>}
-      <ArmTarget arms={state.telemetry?.arm_positions} exercise={ex} attachment={state.activeAccessory || step?.accessory || ex.accessory} cue={step?.note}/>
+      <ArmTarget arms={state.liveArms} exercise={ex} attachment={state.activeAccessory || step?.accessory || ex.accessory} cue={step?.note}/>
       <button className="rest-review" onClick={review}>Review setup <ChevronRight size={38} strokeWidth={3}/></button>
     </>}
   </section></div>;

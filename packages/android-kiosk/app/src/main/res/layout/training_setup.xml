@@ -28,7 +28,7 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:orientation="vertical">
-            <!-- Arm-setup diagram (front view of the rails + rotation fans) + Info button -->
+            <!-- Left and right arm guides + Info button -->
             <FrameLayout
                 android:id="@+id/btnArmSync"
                 android:layout_width="match_parent"
@@ -38,7 +38,7 @@
                 android:focusable="true"
                 android:paddingHorizontal="6dp"
                 android:paddingVertical="4dp">
-                <com.swonal.kiosk.ui.views.ArmSetupDiagramView
+                <com.swonal.kiosk.ui.views.ArmGuidePair
                     android:id="@+id/armSetupDiagram"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent" />

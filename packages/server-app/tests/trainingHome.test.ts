@@ -97,7 +97,7 @@ describe('console transitions', () => {
     const ex = {id:'curl',catalogKey:'bicep-curl',name:'Bicep Curl',mediaUrl:'/media/curl.svg',accessory:'HANDLES',
       recommendedHeight:1,recommendedAngle:1,recommendedRotation:4,allowedRotations:[4,5]};
     const state = {sessions:[],sessionState:{activeSessionId:'s'},restSecondsRemaining:59,activeExercise:ex,
-      telemetry:{arm_positions:{height:{left:4,right:1},rotation:{left:2,right:5},angle:{left:1,right:2}}}};
+      telemetry:{},liveArms:{height:{left:4,right:1},rotation:{left:2,right:5},angle:{left:1,right:2}}};
     const render = (showDemoPip:boolean) => renderToStaticMarkup(createElement(RecoveryPage,{
       state:{...state,showDemoPip} as any,back:()=>{},review:()=>{},ready:()=>{},
     }));
@@ -112,8 +112,9 @@ describe('console transitions', () => {
     expect(html).toContain('>H4</tspan>');
     expect(html).toContain('>R5</tspan>');
     expect(html).toContain('>A2</tspan>');
-    expect(html).toContain('>L</text>');
-    expect(html).toContain('>R</text>');
+    expect(html).toContain('>LEFT');
+    expect(html).toContain('>RIGHT');
+    for (const axis of ['ROTATION','ANGLE','HEIGHT']) expect(html.split('>'+axis+'</text>')).toHaveLength(3);
     expect(html.indexOf('Form demo')).toBeLessThan(html.indexOf('Arm configuration'));
     expect(render(false)).not.toContain('/media/curl.svg');
     expect(render(false)).toContain('H1 R4–5 A1');

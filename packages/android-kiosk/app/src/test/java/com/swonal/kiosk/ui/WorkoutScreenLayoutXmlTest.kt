@@ -37,12 +37,14 @@ class WorkoutScreenLayoutXmlTest {
         .newDocumentBuilder()
         .parse(File("src/main/res/layout/activity_kiosk.xml"))
         .documentElement.apply {
-            val setup = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-                .parse(File("src/main/res/layout/training_setup.xml")).documentElement
-            val include = getElementsByTagName("include").let { nodes ->
-                (0 until nodes.length).map { nodes.item(it) as Element }.single { it.getAttribute("layout") == "@layout/training_setup" }
+            for (layout in listOf("training_setup", "workout_load_row")) {
+                val child = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                    .parse(File("src/main/res/layout/$layout.xml")).documentElement
+                val include = getElementsByTagName("include").let { nodes ->
+                    (0 until nodes.length).map { nodes.item(it) as Element }.single { it.getAttribute("layout") == "@layout/$layout" }
+                }
+                include.parentNode.replaceChild(ownerDocument.importNode(child, true), include)
             }
-            include.parentNode.replaceChild(ownerDocument.importNode(setup, true), include)
         }
 
     private fun Element.id(): String = getAttribute("android:id").substringAfter("@+id/")
@@ -177,6 +179,7 @@ class WorkoutScreenLayoutXmlTest {
         assertEquals("40dp", byId("btnQuickPrefs")!!.getAttribute("android:layout_height"))
         assertHolds("exerciseHeaderCard", "tvExerciseTitle", "formDemoCard", "btnRestoreFormDemo")
         assertHolds("guidedNav", "btnPrevExercise", "guidedSet", "btnNextExercise")
+        assertHolds("centerLoadStage", "leftArmGuide", "leftCableBar", "loadDialView", "rightCableBar", "rightArmGuide")
         assertHolds("nextRow", "upNextCard")
         assertHolds("liftSelectors", "modeSelector", "assistSelector", "setupSelector")
         assertHolds("trainingPanelScroll", "upcomingPreview")

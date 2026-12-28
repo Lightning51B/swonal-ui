@@ -1,3 +1,4 @@
+import { ArmGuidePair } from './ArmGuide';
 import { ConsoleLoading } from './ConsoleLoading';
 import { useConsoleLoading } from './consoleMotion';
 import { ExerciseLibrary } from './ExerciseLibrary';
@@ -1242,14 +1243,26 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-color-scheme: light)').matches);
 
+  const liveArms = swonal.liveArms;
+  const armTarget = activeExercise && activeExercise.place !== 'off-tonal' && activeExercise.accessory !== 'BODYWEIGHT'
+    ? activeExercise : null;
+  const hasLiveArms = !!liveArms;
+  const armsSet = !!armTarget && !!liveArms && armsMatchExercise(armTarget, liveArms);
+  const [guideChoice, chooseGuide] = useState<boolean | null>(null);
+  useLayoutEffect(() => chooseGuide(null), [armTarget?.id]);
+  useLayoutEffect(() => {
+    if (!hasLiveArms || armsSet) chooseGuide(choice => choice === true ? null : choice);
+  }, [hasLiveArms, armsSet]);
+  const showGuides = !!armTarget && !!liveArms && (guideChoice ?? !armsSet);
+
   // Arm alignment check against current exercise
   const armsAligned = useMemo(() => {
     if (!activeExercise) return true;
     return (
-      armsMatchExercise(activeExercise, telemetry.arm_positions) &&
+      armsMatchExercise(activeExercise, liveArms) &&
       telemetry.accessory === (activeAccessory ?? activeExercise.accessory)
     );
-  }, [activeExercise, activeAccessory, telemetry.arm_positions, telemetry.accessory]);
+  }, [activeExercise, activeAccessory, liveArms, telemetry.accessory]);
 
   // Library routines: the lifter filter, then the main list or the Archived view, sorted.
   const lifterTemplates = useMemo(() => {
@@ -2246,7 +2259,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               {panel === 'Exercise setup' && (
         <section className="space-y-4">
           <p className="text-2xl">{activeExercise?.notes}</p>
-          <div className="min-w-0 h-[260px] flex flex-col gap-3">
+          <div className="min-w-0 flex flex-col gap-3">
             {/* Arm Position Guide Badge + H/R/A Info Bubble */}
             {activeExercise && (
               <div className="relative w-full flex-1 flex">
@@ -2278,21 +2291,13 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                       : undefined
                   }
                 >
-                  <div className="flex flex-col items-center gap-1.5">
+                  <div className="flex w-full flex-col items-center gap-1.5">
                     <span className="flex items-center gap-2">
                       <CheckCircle2 size={18} />
                       ARMS {armsAligned ? 'ALIGNED' : 'ADJUST'} • {activeAccessory ?? activeExercise.accessory}
                     </span>
                     <span className="text-3xl font-black">{formatArmTarget(activeExercise)}</span>
-                    {/* Where each arm is now */}
-                    <span className="flex gap-6 tabular-nums">
-                      {(['left', 'right'] as const).map((side) => (
-                        <span key={side}>
-                          {side === 'left' ? 'L' : 'R'} · H{telemetry.arm_positions?.height?.[side] ?? '–'} R
-                          {telemetry.arm_positions?.rotation?.[side] ?? '–'} A{telemetry.arm_positions?.angle?.[side] ?? '–'}
-                        </span>
-                      ))}
-                    </span>
+                    <ArmGuidePair exercise={activeExercise} arms={liveArms}/>
                   </div>
                   <button
                     type="button"
@@ -2487,6 +2492,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             <KioskCableBar
               largeDial={largeDial}
               side="left"
+              exercise={armTarget}
+              arms={liveArms}
+              showGuides={showGuides}
+              onToggleGuides={() => chooseGuide(!showGuides)}
               label="LEFT"
               activeUnit={activeUnit}
               initialCable={telemetry.left_cable}
@@ -2608,6 +2617,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             <KioskCableBar
               largeDial={largeDial}
               side="right"
+              exercise={armTarget}
+              arms={liveArms}
+              showGuides={showGuides}
+              onToggleGuides={() => chooseGuide(!showGuides)}
               label="RIGHT"
               activeUnit={activeUnit}
               initialCable={telemetry.right_cable}

@@ -148,7 +148,7 @@ class SafetySpineFontsTest {
     fun `the safety banners keep the system font and today's corners`() {
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/res/layout/activity_kiosk.xml"))
         val all = doc.getElementsByTagName("*")
-        val spineIds = mutableSetOf("loadDialView")
+        val spineIds = mutableSetOf("loadRow.loadDialView")
         for (i in 0 until all.length) {
             val el = all.item(i) as Element
             val id = el.getAttribute("android:id").removePrefix("@+id/")

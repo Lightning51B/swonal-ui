@@ -9,8 +9,7 @@ import com.swonal.kiosk.ui.views.FormDemoImage
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.swonal.kiosk.ui.MainActivity
-import com.swonal.kiosk.ui.views.ArmSetupDiagramView
-import com.swonal.kiosk.model.ArmSetupDiagram
+import com.swonal.kiosk.ui.views.ArmGuidePair
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -79,6 +78,7 @@ import com.swonal.kiosk.model.WorkoutBlock
 import com.swonal.kiosk.model.WorkoutTemplate
 import com.swonal.kiosk.theme.SwonalFonts
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -2894,7 +2894,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
         if (step == null && libraryFrame.childCount != 1) return
         val generation = repo.exerciseSelectionGeneration()
-        val diagram = ArmSetupDiagramView(requireContext()).apply { applyPalette(palette) }
+        val diagram = ArmGuidePair(requireContext()).apply { applyPalette(palette) }
         val page = createCardRoot(24)
         page.addView(makeBackButton(if (step == null) "Exercise library" else "Workout preview") { closePage() })
         page.addView(makeSectionLabel("Exercise setup"))
@@ -2912,7 +2912,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             page.addView(media, LinearLayout.LayoutParams(-1, 0, 1.3f))
         }
         page.addView(makeSectionLabel((step?.accessory ?: ex.accessory) + "  ·  " + ArmPositionSets.targetCoords(ex)).apply { textSize = 24f })
-        page.addView(diagram, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (!com.swonal.kiosk.model.OffTonal.isOffTonal(ex)) page.addView(diagram, LinearLayout.LayoutParams(-1, 0, 1f))
         (step?.note ?: ex.notes)?.takeIf { it.isNotBlank() }?.let { cue ->
             page.addView(makeSectionLabel(cue).apply { setAllCaps(false); textSize = 21f; maxLines = 3; ellipsize = TextUtils.TruncateAt.END })
         }
@@ -2944,7 +2944,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         player.playWhenReady = true
                         playerView.setOnClickListener { player.playWhenReady = !player.playWhenReady }
                     }
-                    repo.telemetryFlow.collect { diagram.update(ArmSetupDiagram.build(it, ex)) }
+                    combine(repo.telemetryFlow, repo.motorUnreachableFlow) { frame, unreachable ->
+                        frame to !unreachable
+                    }.collect { (frame, connected) ->
+                        diagram.bind(frame, ex, connected && repo.workoutScreenMayChange())
+                    }
                 } finally {
                     playerView?.player = null
                     player?.release()

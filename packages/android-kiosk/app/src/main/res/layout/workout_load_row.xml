@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/loadRow"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:orientation="horizontal">
+        <com.swonal.kiosk.ui.views.CableTravelView
+            android:id="@+id/leftCableBar"
+            android:layout_width="@dimen/kiosk_cable_width"
+            android:layout_height="wrap_content" />
+        <FrameLayout
+            android:layout_width="@dimen/kiosk_dial_size"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="@dimen/kiosk_dial_margin"
+            android:clipChildren="false">
+            <com.swonal.kiosk.ui.views.LoadDialView
+                android:id="@+id/loadDialView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center" />
+        </FrameLayout>
+        <com.swonal.kiosk.ui.views.CableTravelView
+            android:id="@+id/rightCableBar"
+            android:layout_width="@dimen/kiosk_cable_width"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+    <com.swonal.kiosk.ui.views.ArmGuideView
+        android:id="@+id/leftArmGuide"
+        android:layout_width="78dp"
+        android:layout_gravity="start"
+        android:layout_height="match_parent"
+        android:visibility="invisible" />
+    <com.swonal.kiosk.ui.views.ArmGuideView
+        android:id="@+id/rightArmGuide"
+        android:layout_width="78dp"
+        android:layout_gravity="end"
+        android:layout_height="match_parent"
+        android:visibility="invisible" />
+</FrameLayout>

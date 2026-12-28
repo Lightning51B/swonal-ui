@@ -1033,32 +1033,9 @@
             android:layout_weight="1"
             android:gravity="center"
             android:orientation="vertical">
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="horizontal">
-                <com.swonal.kiosk.ui.views.CableTravelView
-                    android:id="@+id/leftCableBar"
-                    android:layout_width="@dimen/kiosk_cable_width"
-                    android:layout_height="wrap_content" />
-                <FrameLayout
-                    android:layout_width="@dimen/kiosk_dial_size"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="@dimen/kiosk_dial_margin"
-                    android:clipChildren="false">
-                    <com.swonal.kiosk.ui.views.LoadDialView
-                        android:id="@+id/loadDialView"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_gravity="center" />
-                </FrameLayout>
-                <com.swonal.kiosk.ui.views.CableTravelView
-                    android:id="@+id/rightCableBar"
-                    android:layout_width="@dimen/kiosk_cable_width"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
+            <include
+                android:id="@+id/loadRow"
+                layout="@layout/workout_load_row" />
             <!-- PR 1RM, PR Celebration & Progressive Overload Strip -->
         </LinearLayout>
         <LinearLayout

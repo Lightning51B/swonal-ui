@@ -1,3 +1,4 @@
+import { ArmGuidePair } from './ArmGuide';
 import { MovementPreview } from './ExerciseLibrary';
 import { ConsoleBack } from './ConsoleBack';
 import React, { useLayoutEffect, useRef, useState } from 'react';
@@ -62,7 +63,6 @@ export function MovementPage({exercise, step, state, back, ready, busy, error, b
   exercise: Exercise; step?: RoutineStep; state: State; back: () => void; ready: () => void;
   busy?: boolean; error?: string; backLabel?: string; inspecting?: boolean;
 }) {
-  const arms = state.telemetry.arm_positions;
   const bar = isBarExerciseId(state.exercises, exercise.id);
   return <section className="console-page">
     <header><ConsoleBack disabled={busy} onClick={back}>{backLabel}</ConsoleBack>Exercise setup<span/></header>
@@ -71,11 +71,8 @@ export function MovementPage({exercise, step, state, back, ready, busy, error, b
     <Demo exercise={exercise}/>
     <section className="console-card"><b className="float-right text-[var(--accent-ink)]">{step?.accessory ?? exercise.accessory}</b>
       <small>ARM SETUP</small>
-      <div className="grid grid-cols-2 gap-4 mt-5">{(['left','right'] as const).map(side=>
-        <div key={side} className="text-center elevated-pill rounded-2xl p-5">
-          <strong className="text-amber-300">{formatArmTarget(exercise)} · {side==='left'?'L':'R'}</strong>
-          <small>Current · H{arms?.height?.[side] ?? '–'} R{arms?.rotation?.[side] ?? '–'} A{arms?.angle?.[side] ?? '–'}</small>
-        </div>)}</div>
+      <strong>{formatArmTarget(exercise)}</strong>
+      <ArmGuidePair exercise={exercise} arms={state.liveArms}/>
     </section>
     {(step?.note || exercise.notes) && <section className="console-card"><b>Exercise cues</b><p>{step?.note || exercise.notes}</p></section>}
     {step && <section className="console-card"><small>TARGET LOAD</small>

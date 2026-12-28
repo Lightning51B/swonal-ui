@@ -1,9 +1,15 @@
 import React, { useEffect, useRef } from 'react';
-import { TelemetryFrame } from '../types';
+import { ArmGuide } from './ArmGuide';
+import { armMatch } from '../utils/armPositions';
+import type { Exercise, TelemetryFrame } from '../types';
 
 interface KioskCableBarProps {
   side: 'left' | 'right';
   label: string;
+  exercise: Exercise | null;
+  arms?: TelemetryFrame['arm_positions'];
+  showGuides: boolean;
+  onToggleGuides: () => void;
   largeDial: boolean;
   activeUnit: 'LB' | 'KG';
   initialCable: { position: number; velocity: number };
@@ -14,7 +20,8 @@ interface KioskCableBarProps {
 // applied weight for its motor, which each cable pulls in full; the dial shows it ("… per side").
 
 export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
-  ({ side, largeDial, label, activeUnit, initialCable, subscribeLiveTelemetry }) => {
+  ({ side, largeDial, label, exercise, arms, showGuides, onToggleGuides, activeUnit, initialCable, subscribeLiveTelemetry }) => {
+    const armSet = exercise && arms && armMatch(exercise, arms, side).matched;
     const height = largeDial ? 620 : 330;
     const innerTrack = height - 6; // border and inset
     const travel = innerTrack - 22; // puck diameter
@@ -57,9 +64,15 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
     const initialTrailFillPx = initialPct > 0 ? initialOffsetPx + 11 : 0;
 
     return (
-      <div className="w-36 flex flex-col items-center gap-2 shrink-0">
-        <span className="text-2xl font-mono font-bold uppercase opacity-75">
-          {label}
+      <div className="relative w-36 flex flex-col items-center gap-2 shrink-0">
+        {showGuides && exercise && arms &&
+          <svg viewBox="0 0 78 427" role="img" aria-label={side+' arm guide'}
+            className="absolute pointer-events-none top-1/2 -translate-y-1/2"
+            style={{[side]:largeDial ? -4 : -60, width:largeDial ? 54 : 84, height:largeDial ? 300 : 414}}>
+            <ArmGuide side={side} exercise={exercise} arms={arms}/>
+          </svg>}
+        <span className="relative text-2xl font-mono font-bold uppercase opacity-75">
+          {label}{armSet && <span className="absolute left-full ml-1 text-emerald-400">✓</span>}
         </span>
         <div style={{height}} className="relative w-[28px] elevated-pill rounded-full overflow-hidden">
           <div className="absolute inset-[2px] rounded-[11px] overflow-hidden">
@@ -95,6 +108,8 @@ export const KioskCableBar: React.FC<KioskCableBarProps> = React.memo(
             ROM {initialCable.position.toFixed(0)}
           </p>
         </div>
+        {exercise && arms && <button type="button" aria-label={'Toggle arm guides from '+side+' cable'}
+          aria-pressed={showGuides} className="absolute inset-0 w-full" onClick={onToggleGuides}/>}
       </div>
     );
   }

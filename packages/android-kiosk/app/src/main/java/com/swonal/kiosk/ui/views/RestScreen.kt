@@ -14,8 +14,6 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.widget.TextViewCompat
-import com.swonal.kiosk.model.ArmSetupDiagram
-import com.swonal.kiosk.model.ArmSetupDiagramState
 import com.swonal.kiosk.model.TelemetryFrame
 import com.swonal.kiosk.model.BarWeight
 import com.swonal.kiosk.model.SetLog
@@ -146,7 +144,7 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         sheet.scaleY = scale
     }
 
-    var updateArms: ((TelemetryFrame) -> Unit)? = null
+    var updateArms: ((TelemetryFrame, Boolean) -> Unit)? = null
         private set
 
     fun showTarget(ui: KioskUiState) {
@@ -161,26 +159,15 @@ internal class RestScreen(context: Context, private val p: SwonalPalette, privat
         demo.visibility = if (showMedia) VISIBLE else GONE
         val x = if (showMedia) 595 else 45
         val w = if (showMedia) 310 else 858
-        sheet.textAt(attachment,x,demoTop,w,40,23,p.textMuted,true)
+        val setup = if (cable) "$attachment · ${com.swonal.kiosk.model.ArmPositionSets.targetCoords(ex)}" else attachment
+        sheet.textAt(setup,x,demoTop,w,40,20,p.textMuted,true)
         if (cable) {
             val target = ex.copy(accessory = attachment)
-            val diagram = ArmSetupDiagramView(context).apply {
+            val diagram = ArmGuidePair(context).apply {
                 applyPalette(p)
             }
-            // The setup view measures in dp, while the rest sheet uses fixed artwork coordinates.
-            val width = maxOf(w, (228 * resources.displayMetrics.density).toInt())
-            val scale = w.toFloat() / width
-            diagram.pivotX = 0f
-            diagram.pivotY = 0f
-            diagram.scaleX = scale
-            diagram.scaleY = scale
-            sheet.put(diagram, x, demoTop + 60, width, (212 / scale).toInt())
-            var previous: ArmSetupDiagramState? = null
-            updateArms = { frame ->
-                val state = ArmSetupDiagram.build(frame, target, previous)
-                previous = state
-                diagram.update(state)
-            }
+            sheet.put(diagram, x, demoTop + 42, w, 250)
+            updateArms = { frame, live -> diagram.bind(frame, target, live) }
         }
         sheet.textAt(step?.note ?: ex.notes.orEmpty(),x,demoTop+300,w,55,20,p.textMuted,true).maxLines = 2
         demo.bringToFront()
