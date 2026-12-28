@@ -109,7 +109,7 @@ export function ExerciseLibrary({exercises,sessions,owner,activeId,hidden,titleI
       <h2>Muscle groups</h2>
       <ExerciseGradients/>
       <div className="muscle-grid">{[...groups,''].map(g=><button key={g} onClick={()=>{open(g);select(undefined);}}>
-        {g?<ExerciseFigure group={g}/>:<Equipment kind="HANDLES"/>}<strong>{g||'All movements'}</strong><ChevronRight/>
+        <ExerciseFigure group={g || 'Full body'}/><strong>{g||'All movements'}</strong><ChevronRight/>
       </button>)}</div>
       {!!last.length && <><h2>Recently used</h2>{rows(last)}</>}
     </>}

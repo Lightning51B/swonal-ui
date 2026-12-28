@@ -154,7 +154,7 @@ internal class ExerciseBrowser(
                 val button = row().apply {
                     background = p.elevatedPillDrawable(density, 16f)
                     setPadding(dp(10),dp(6),dp(16),dp(6))
-                    addView(if (name.isEmpty()) symbol("HANDLES") else ExerciseFigure(host,name),dp(135),-1)
+                    addView(ExerciseFigure(host, name.ifEmpty { "Full body" }),dp(135),-1)
                     flex(label(name.ifEmpty { "All movements" },32),8)
                     addView(label("›",42))
                     isFocusable = true
