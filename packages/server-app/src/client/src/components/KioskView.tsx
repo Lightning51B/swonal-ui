@@ -2755,6 +2755,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           if (!libraryDialogRef.current?.hasAttribute('open')) setLibraryOpen(false);
         }}
         onCancel={event => {
+          const back = libraryDialogRef.current?.querySelector<HTMLButtonElement>('[data-program-back]');
+          if (back) { event.preventDefault(); back.click(); return; }
           if (fromHome.current && libraryTab !== 'home') {
             event.preventDefault();
             openLibrary('home');
@@ -2767,7 +2769,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           onClick={() => setWeightEnabled(false)}>WEIGHT OFF</button>
         {libraryOpen && (
           <>
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between mb-6" style={swonal.programsAvailable && (libraryTab === 'programs' || libraryTab === 'workouts') ? {display:"none"} : undefined}>
           {libraryTab !== 'home' && <button type="button" className="elevated-pill px-4 min-h-12 rounded-xl text-sm font-bold"
             onClick={() => openLibrary('home')}>← Home</button>}
           <h2 id="library-dialog-title" className="text-2xl font-black">
@@ -2794,7 +2796,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             <a href="/history" className="elevated-pill px-4 min-h-12 rounded-xl text-sm font-bold flex items-center justify-center">Progress</a>
           </nav>
         ) : libraryTab === 'programs' || libraryTab === 'workouts' ? (
-          activeUser && swonal.programsAvailable && <TrainingPrograms initialWorkouts={libraryTab === 'workouts'} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
+          activeUser && swonal.programsAvailable && <TrainingPrograms home={()=>openLibrary('home')} initialWorkouts={libraryTab === 'workouts'} beginSelection={beginSelection} sessions={swonal.sessions} server={swonal.isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id+libraryTab} userId={activeUser.id} templates={templates}
             busy={swonal.busy !== null} onStart={tpl => {
               void startWorkoutTemplate(tpl);
               libraryDialogRef.current?.close();

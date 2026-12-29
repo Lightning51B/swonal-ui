@@ -3545,7 +3545,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun resolveMediaUrl(serverUrl: String, mediaUrl: String?): String? {
+    internal fun prepareFormVideo(player: ExoPlayer, fullUrl: String) {
+        val item = MediaItem.fromUri(fullUrl)
+        val calls = app.repository.cloudSyncManager.catalogClipCalls(fullUrl)
+        if (calls == null) {
+            player.setMediaItem(item)
+        } else {
+            val source = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
+                .setDataSourceFactory(androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(calls))
+                .createMediaSource(item)
+            player.setMediaSource(source)
+        }
+        player.prepare()
+    }
+
+    internal fun resolveMediaUrl(serverUrl: String, mediaUrl: String?): String? {
         if (mediaUrl.isNullOrBlank()) return null
         val trimmed = mediaUrl.trim()
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("file://")) {
@@ -3596,17 +3610,7 @@ class MainActivity : AppCompatActivity() {
                 it.repeatMode = Player.REPEAT_MODE_ONE
                 it.volume = 0f
             }
-            val item = MediaItem.fromUri(fullUrl)
-            val calls = app.repository.cloudSyncManager.catalogClipCalls(fullUrl)
-            if (calls == null) {
-                player.setMediaItem(item)
-            } else {
-                val source = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this)
-                    .setDataSourceFactory(androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(calls))
-                    .createMediaSource(item)
-                player.setMediaSource(source)
-            }
-            player.prepare()
+            prepareFormVideo(player, fullUrl)
             player.playWhenReady = true
         } else {
             // Pause any active ExoPlayer WITHOUT resetting lastMediaUrl (prevents Coil reload loop!)
