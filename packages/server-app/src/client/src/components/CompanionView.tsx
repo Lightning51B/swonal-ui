@@ -2146,7 +2146,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
           {!showInitialBootstrapState && activeUser && (isSyncHub || (!telemetry.weight_enabled && !swonal.safetyEvent)) && (
             <div className="space-y-3">
-              {tab === 'home' ? <CompanionHome name={activeUser.name} syncHub={isSyncHub} programs={swonal.programsAvailable}
+              {swonal.programsAvailable && (destination === 'programs' || destination === 'workouts') ? null : tab === 'home' ? <CompanionHome name={activeUser.name} syncHub={isSyncHub} programs={swonal.programsAvailable}
                 ongoing={!!sessionState.activeSessionId || !!swonal.routineSteps.length || sessionState.partnerModeEnabled || !!sessionState.queuedWorkout}
                 open={openHomeDestination}/> :
                 <button type="button" className="elevated-pill px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
@@ -2816,7 +2816,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
         {!showInitialBootstrapState && tab === 'builder' && (
           <div className="space-y-4">
-            {activeUser && destination !== 'routines' && swonal.programsAvailable && <TrainingPrograms initialWorkouts={destination === 'workouts'} beginSelection={beginSelection} sessions={swonal.sessions} companion={!isSyncHub && telemetry.weight_enabled ? 'locked' : 'available'} server={isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id} userId={activeUser.id} templates={templates}
+            {activeUser && destination !== 'routines' && swonal.programsAvailable && <TrainingPrograms action={isSyncHub ? 'Queue next' : 'Start next'} home={destination === 'programs' || destination === 'workouts' ? ()=>selectTab('home') : undefined} initialWorkouts={destination === 'workouts'} beginSelection={beginSelection} sessions={swonal.sessions} companion={!isSyncHub && telemetry.weight_enabled ? 'locked' : 'available'} server={isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id+(destination ?? '')} userId={activeUser.id} templates={templates}
               busy={swonal.busy !== null} onStart={tpl => {
                 const current = beginSelection();
                 void startWorkoutTemplate(tpl, isSyncHub).then(result => {
