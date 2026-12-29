@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { createEngageHold } from '../utils/companionEngageHold';
 import { CompanionHome, type HomeDestination } from './CompanionHome';
 import { isTimedOnly } from '../utils/setPlan';
@@ -348,14 +349,30 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     setHomeRoute({ owner: activeUser.id, destination: target });
   }
 
+  const engaged = useRef(telemetry.weight_enabled);
+  function openPicker(dialog: HTMLDialogElement | null) {
+    if (engaged.current || telemetry.weight_enabled || swonal.safetyEvent) return;
+    cancelHoldEngage();
+    dialog?.showModal();
+  }
+
   useLayoutEffect(() => {
     if (homeRoute && !destination) selectTab(isSyncHub ? 'history' : 'remote');
-    if (isSyncHub || (tab !== 'home' && !destination)) return;
-    if (telemetry.weight_enabled || swonal.safetyEvent) {
-      selectTab('remote');
-      return;
-    }
-    return subscribeLiveTelemetry(frame => { if (frame.weight_enabled) selectTab('remote'); });
+    if (isSyncHub) return;
+    const update = (enabled: boolean) => {
+      engaged.current = enabled;
+      if (!enabled && !swonal.safetyEvent) return;
+      let returnToRemote = tab === 'home' || !!destination;
+      for (const dialog of [musicDialogRef.current, workoutPickerDialogRef.current]) {
+        if (dialog?.hasAttribute('open')) {
+          dialog.close();
+          returnToRemote = true;
+        }
+      }
+      if (returnToRemote) selectTab('remote');
+    };
+    update(telemetry.weight_enabled);
+    return subscribeLiveTelemetry(frame => update(frame.weight_enabled));
   }, [homeRoute, destination, tab, isSyncHub, telemetry.weight_enabled, swonal.safetyEvent, subscribeLiveTelemetry, selectTab]);
 
   const showInitialBootstrapState = shouldShowBootstrapScreen(bootstrapState);
@@ -1239,17 +1256,21 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   // Called whenever blocks or steps shift position or a different routine loads, so search text and
   // uncommitted weight drafts never end up attached to the wrong block or step. (A field removed while
   // focused, e.g. its routine deleted, gets no blur, so its draft would otherwise carry over.)
-  const clearBlockSearch = () => {
+  const clearBlockSearch = useCallback(() => {
     setExerciseSearch('');
     setSearchBlockIdx(null);
     setWeightDraft({});
-  };
+  }, []);
+
+  // A save belongs to one editor instance, even when the same routine is reopened.
+  const editor = useRef({ saving: false });
 
   const loadTemplateIntoBuilder = (tpl: WorkoutTemplate) => {
     if (requiresProgramTargets(tpl.blocks)) {
       showToast(PROGRAM_TARGETS_TRAINER_NOTICE);
       return;
     }
+    editor.current = { saving: false };
     setEditingTemplateId(tpl.id);
     setRoutineName(tpl.name);
     setRoutineDesc(tpl.description ?? '');
@@ -1263,13 +1284,19 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     showToast(`Editing "${tpl.name}"`);
   };
 
-  const resetBuilder = () => {
+  const resetBuilder = useCallback(() => {
+    editor.current = { saving: false };
     setEditingTemplateId(null);
     setRoutineName('');
     setRoutineDesc('');
     setBlocks([{ blockType: 'STRAIGHT_SET', restSeconds: 60, items: [] }]);
     clearBlockSearch();
-  };
+  }, [clearBlockSearch]);
+
+  useLayoutEffect(() => {
+    resetBuilder();
+    return () => { editor.current = { saving: false }; };
+  }, [activeUser?.id, resetBuilder]);
 
   const addBlock = () => {
     setBlocks((prev) => [
@@ -1388,6 +1415,17 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   };
 
   const saveRoutine = async (andQueue: boolean) => {
+    const source = editor.current;
+    if (source.saving) return;
+    source.saving = true;
+    try {
+      await persistRoutine(andQueue, () => editor.current === source);
+    } finally {
+      source.saving = false;
+    }
+  };
+
+  const persistRoutine = async (andQueue: boolean, sameEditor: () => boolean) => {
     if (!activeUser) return;
     const currentTemplate = templates.find(template => template.id === editingTemplateId);
     if (requiresProgramTargets(currentTemplate?.blocks) || requiresProgramTargets(blocks)) {
@@ -1434,11 +1472,12 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
       }
       const created = (await resp.json()) as { id: string };
       savedId = created.id;
-      setEditingTemplateId(created.id);
+      if (sameEditor()) setEditingTemplateId(created.id);
     }
 
     await refreshBootstrap();
 
+    if (!sameEditor()) return;
     if (current?.() && savedId) {
       await queueTemplateToTonal(savedId, routineName.trim());
     } else {
@@ -1466,12 +1505,13 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   };
 
   const deleteTemplate = async (templateId: string) => {
+    const source = editor.current;
     const resp = await fetch(`/api/templates/${encodeURIComponent(templateId)}`, {
       method: 'DELETE',
     });
     if (resp.ok) {
       await refreshBootstrap();
-      if (editingTemplateId === templateId) resetBuilder();
+      if (editor.current === source && editingTemplateId === templateId) resetBuilder();
       showToast('Deleted routine');
     }
   };
@@ -1495,12 +1535,19 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     showToast(`Triggered BLE ${action}`);
   };
 
+  const pickerExit = !isSyncHub && (
+    <button type="button" onClick={() => setWeightEnabled(false)}
+      className="sticky top-0 z-10 mb-3 w-full py-3 rounded-xl bg-rose-600 text-white font-black">
+      WEIGHT OFF
+    </button>
+  );
+
   const workoutControls = tab === 'remote' && !showInitialBootstrapState && !isSyncHub && (
     <div className="flex items-center justify-between gap-2 flex-wrap">
       <div className="flex items-center gap-2 min-w-0">
         <button
           type="button"
-          onClick={() => workoutPickerDialogRef.current?.showModal()}
+          onClick={() => openPicker(workoutPickerDialogRef.current)}
           className="h-8 px-2.5 rounded-lg elevated-pill inline-flex items-center gap-1.5 text-xs font-sans font-bold hover:opacity-90 shrink-0"
         >
           <Dumbbell size={13} style={{ color: 'var(--accent-ink)' }} />
@@ -1738,7 +1785,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                   type="button"
                   onClick={() => {
                     void refreshMusicNow();
-                    musicDialogRef.current?.showModal();
+                    openPicker(musicDialogRef.current);
                   }}
                   title="Spotify Playlists & Tonal Speakers"
                   aria-label="Open Music & Speakers"
@@ -2621,12 +2668,13 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
 
 
-            <dialog
+            {createPortal(<dialog
               ref={workoutPickerDialogRef}
               closedby="any"
               aria-labelledby="companion-workout-picker-title"
               className="rounded-3xl p-6 max-w-lg w-full max-h-[82vh] overflow-y-auto"
             >
+              {pickerExit}
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
                   <Dumbbell size={20} style={{ color: 'var(--accent-ink)' }} />
@@ -2730,7 +2778,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                   Close
                 </button>
               </div>
-            </dialog>
+            </dialog>, document.body)}
 
             {/* Collapsible Mock Hardware Handle Shortcuts (shown only in --mock mode) */}
             {isMockMode && (
@@ -3817,6 +3865,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
       <MusicPickerDialog
         dialogRef={musicDialogRef}
+        emergencyAction={pickerExit}
         activeUser={activeUser}
         activeProviderId={activeProviderId}
         musicProviders={musicProviders}
