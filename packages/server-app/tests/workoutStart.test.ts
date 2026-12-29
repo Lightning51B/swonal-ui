@@ -21,10 +21,12 @@ it('queues refused ordinary workouts, never refused native or superseded choices
   }
 });
 
-it('closes the modal on engagement even if it was opened while disengaged', () => {
-  const dialog = { open: true, close: vi.fn() };
+it('closes an attribute-only legacy library on engagement and ignores closed dialogs', () => {
+  const attributes = new Set(['open']);
+  const dialog = { hasAttribute: (key: string) => attributes.has(key), close: vi.fn(() => attributes.delete('open')) };
   closeLoadedLibrary(dialog, false);
   expect(dialog.close).not.toHaveBeenCalled();
+  closeLoadedLibrary(dialog, true);
   closeLoadedLibrary(dialog, true);
   expect(dialog.close).toHaveBeenCalledOnce();
 });

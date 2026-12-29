@@ -1892,7 +1892,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         topControls.addView(makeAccentButton("+ New Routine") {
             val fm = parentFragmentManager
             if (!fm.isStateSaved && fm.findFragmentByTag("routine_builder") == null) {
-                RoutineBuilderDialog.newInstance(null) { renderContent() }.show(fm, "routine_builder")
+                RoutineBuilderDialog.newInstance(null) {
+                    if (isAdded && dialog?.isShowing == true) renderContent()
+                }.show(fm, "routine_builder")
             }
         }.apply {
             textSize = 12f
@@ -2141,7 +2143,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             actionRow.addView(makePillButton("Edit") {
                 val fm = parentFragmentManager
                 if (!fm.isStateSaved && fm.findFragmentByTag("routine_builder") == null) {
-                    RoutineBuilderDialog.newInstance(tpl.id) { renderContent() }.show(fm, "routine_builder")
+                    RoutineBuilderDialog.newInstance(tpl.id) {
+                        if (isAdded && dialog?.isShowing == true) renderContent()
+                    }.show(fm, "routine_builder")
                 }
             }.apply {
                 textSize = 12f

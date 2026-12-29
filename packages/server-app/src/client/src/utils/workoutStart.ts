@@ -33,8 +33,8 @@ export async function readCurrentTemplate(userId: string, id: string, signal: Ab
   return latest;
 }
 
-export function closeLoadedLibrary(dialog: Pick<HTMLDialogElement, 'open' | 'close'> | null, engaged: boolean) {
-  if (engaged && dialog?.open) dialog.close();
+export function closeLoadedLibrary(dialog: Pick<HTMLDialogElement, 'hasAttribute' | 'close'> | null, engaged: boolean) {
+  if (engaged && dialog?.hasAttribute('open')) dialog.close();
 }
 
 export async function unchangedWorkout(owner: string, template: Pick<WorkoutTemplate, 'id' | 'blocks'>,

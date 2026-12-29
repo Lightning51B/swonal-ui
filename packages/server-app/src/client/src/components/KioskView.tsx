@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { isTimedOnly } from '../utils/setPlan';
 import { closeLoadedLibrary } from '../utils/workoutStart';
 import { ProgramInterval } from './ProgramInterval';
@@ -302,7 +303,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     if (libraryEngaged.current || telemetry.weight_enabled) return;
     const dialog = libraryDialogRef.current;
     if (!dialog) return;
-    if (!dialog.open) {
+    if (!dialog.hasAttribute('open')) {
       fromHome.current = tab === 'home';
       dialog.showModal();
     }
@@ -2747,10 +2748,11 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
       </dialog>
 
       {/* DIALOG 3: WORKOUT ROUTINES & EXERCISE LIBRARY */}
-      <dialog
+      {/* Keep the full-screen library above the legacy body backdrop, outside the scaled kiosk. */}
+      {createPortal(<dialog
         ref={libraryDialogRef}
         onClose={() => {
-          if (!libraryDialogRef.current?.open) setLibraryOpen(false);
+          if (!libraryDialogRef.current?.hasAttribute('open')) setLibraryOpen(false);
         }}
         onCancel={event => {
           if (fromHome.current && libraryTab !== 'home') {
@@ -3016,7 +3018,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         )}
           </>
         )}
-      </dialog>
+      </dialog>, document.body)}
 
       {/* DIALOG 4: PROFILE & ACCENT CUSTOMIZER */}
       <dialog
