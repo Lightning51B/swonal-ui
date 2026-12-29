@@ -578,7 +578,6 @@ export function TrainingPrograms({
     try {
       if (!plan) {
         const verified = await readCurrentTemplate(userId, template.id, controller.signal, template);
-        if (verified.archivedAt) throw new Error();
         if (current() && !controller.signal.aborted) onStart(verified);
         return;
       }
@@ -763,7 +762,10 @@ export function TrainingPrograms({
       {preview ? <WorkoutPreview template={preview.template} exercises={exercises}
         origin={workouts ? 'Workouts' : 'Programs'} queue={action === 'Queue next'}
         busy={busy || pending} error={error} back={() => {
-          preparing.current?.abort();
+          if (preparing.current) {
+            preparing.current.abort();
+            setPending(false);
+          }
           beginSelection();
           setError('');
           showPreview(undefined);
