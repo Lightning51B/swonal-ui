@@ -16,36 +16,11 @@ import javax.xml.parsers.DocumentBuilderFactory
  * name are real.
  */
 class WorkoutScreenLayoutXmlTest {
-    @Test
-    fun `fast pages show the ring and slow pages have no extra delay`() {
-        assertEquals(500L, loadingDelayMs(0L))
-        assertEquals(440L, loadingDelayMs(60L))
-        assertEquals(0L, loadingDelayMs(500L))
-        assertEquals(0L, loadingDelayMs(850L))
-    }
-
-    @Test
-    fun `only local controls animate without horizontal page motion`() {
-        assertTrue(ConsoleMotion.values().all { it.x == 0f })
-        assertEquals(200L, ConsoleMotion.TRAINING.millis)
-        assertEquals(.98f, ConsoleMotion.PRECISION.scale)
-        assertEquals(-32f, ConsoleMotion.QUICK.y)
-    }
-
 
     private val root: Element = DocumentBuilderFactory.newInstance()
         .newDocumentBuilder()
         .parse(File("src/main/res/layout/activity_kiosk.xml"))
-        .documentElement.apply {
-            for (layout in listOf("training_setup", "workout_load_row")) {
-                val child = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-                    .parse(File("src/main/res/layout/$layout.xml")).documentElement
-                val include = getElementsByTagName("include").let { nodes ->
-                    (0 until nodes.length).map { nodes.item(it) as Element }.single { it.getAttribute("layout") == "@layout/$layout" }
-                }
-                include.parentNode.replaceChild(ownerDocument.importNode(child, true), include)
-            }
-        }
+        .documentElement
 
     private fun Element.id(): String = getAttribute("android:id").substringAfter("@+id/")
 
@@ -58,30 +33,6 @@ class WorkoutScreenLayoutXmlTest {
 
     private fun Element.children(): List<Element> =
         (0 until childNodes.length).mapNotNull { childNodes.item(it) as? Element }
-
-    @Test
-    fun `compact metrics separate columns and emphasize readings over labels`() {
-        assertEquals("@layout/workout_metrics", byId("metricSummary")?.getAttribute("layout"))
-        val row = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-            .parse(File("src/main/res/layout/workout_metrics.xml")).documentElement.children()
-        assertEquals(listOf("LinearLayout", "View", "LinearLayout", "View", "LinearLayout"), row.map { it.tagName })
-        row.filter { it.tagName == "LinearLayout" }.forEach { column ->
-            val (value, label) = column.children()
-            fun Element.sizeSp() = getAttribute("android:textSize").removeSuffix("sp").toInt()
-            assertTrue(value.sizeSp() > label.sizeSp(), value.id())
-        }
-    }
-
-    @Test
-    fun `exercise actions share the title row and quick actions stay separate from volume`() {
-        assertEquals(byId("tvExerciseTitle")!!.parentNode, byId("chooseExercise")!!.parentNode)
-        assertTrue(byId("repTile")!!.descendantIds().containsAll(listOf("tvRepsLabel", "tvCompletedReps", "tvTargetReps", "editRepsIcon")))
-        assertTrue("restSummary" in byId("exerciseHeaderCard")!!.descendantIds())
-        for (id in listOf("btnNativeMedia", "btnVoiceControl", "btnCallAgent")) {
-            assertEquals(byId("quickTools"), byId(id)!!.parentNode)
-            assertEquals("match_parent", byId(id)!!.getAttribute("android:layout_width"))
-        }
-    }
 
     @Test
     fun `every view a card or the safety spine names exists`() {
@@ -98,7 +49,7 @@ class WorkoutScreenLayoutXmlTest {
         assertEquals("include", include.tagName)
         assertEquals("@layout/trainer_camera_panel", include.getAttribute("layout"))
         val layers = root.children().map { it.id() }
-        assertEquals(listOf("backdropView", "mainColumn", "trainerCameraPanel", "panelBackdrop", "mediaStageOverlay", "authLockScrim"), layers)
+        assertEquals(listOf("backdropView", "mainColumn", "trainerCameraPanel", "mediaStageOverlay", "authLockScrim"), layers)
         val panel = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File("src/main/res/layout/trainer_camera_panel.xml")).documentElement
         assertEquals("LinearLayout", panel.tagName)
@@ -152,76 +103,29 @@ class WorkoutScreenLayoutXmlTest {
     }
 
     @Test
-    fun `the screen reads demo, telemetry, selectors, weight, movement, reps, next and footer`() {
+    fun `the screen reads exercise, setup, reps, telemetry, weight, then the footer`() {
         val order = byId("mainColumn")!!.children().map { it.id() }
         assertEquals(
             listOf(
-                "queuedWorkoutBanner", "exerciseSetupStage", "telemetrySlot", "liftSelectors",
-                "centerLoadStage", "guidedNav", "setControlDeck", "nextRow", "footerRow"
+                "queuedWorkoutBanner", "programStrip", "exerciseSetupStage", "setControlDeck", "telemetrySlot",
+                "centerLoadStage", "footerRow", "musicDock"
             ),
             order.dropWhile { it != "queuedWorkoutBanner" }
         )
         val cards = byId("exerciseSetupStage")!!.children().first()
-        assertEquals(listOf("exerciseHeaderCard"), cards.children().map { it.id() })
-        val panel = byId("panelBackdrop")!!
-        assertEquals("gone", panel.getAttribute("android:visibility"))
-        assertEquals("match_parent", panel.getAttribute("android:layout_height"))
-        assertEquals("rootContainer", (panel.parentNode as Element).id())
-        assertEquals("center", byId("trainingPanel")!!.getAttribute("android:layout_gravity"))
-        assertEquals("match_parent", (byId("formDemoCard")!!.parentNode as Element).getAttribute("android:layout_width"))
+        assertEquals(listOf("exerciseHeaderCard", "setupCard"), cards.children().map { it.id() })
         fun assertHolds(card: String, vararg ids: String) {
             val inside = byId(card)!!.descendantIds()
             ids.forEach { assertTrue(it in inside, "$card does not hold $it") }
         }
-        assertHolds("topStatusBar", "btnLiftHome", "profilePillsContainer", "btnWorkoutHome", "btnCalendar", "btnPartnerMode",
-            "btnAudioControls", "btnCompanionQr", "btnSwocial", "btnHistory", "btnQuickPrefs", "btnHardwareStatus")
-        assertEquals("18dp", byId("ivQuickPrefs")!!.getAttribute("android:layout_width"))
-        assertEquals("40dp", byId("btnQuickPrefs")!!.getAttribute("android:layout_height"))
-        assertHolds("exerciseHeaderCard", "tvExerciseTitle", "formDemoCard", "btnRestoreFormDemo")
-        assertHolds("guidedNav", "btnPrevExercise", "guidedSet", "btnNextExercise")
-        assertHolds("centerLoadStage", "leftArmGuide", "leftCableBar", "loadDialView", "rightCableBar", "rightArmGuide")
-        assertHolds("nextRow", "upNextCard", "blockProgress")
-        assertHolds("liftSelectors", "modeSelector", "assistSelector", "setupSelector")
-        assertHolds("trainingPanelScroll", "upcomingPreview")
-        val preview = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-            .parse(File("src/main/res/layout/upcoming_preview.xml")).documentElement
-        assertEquals(listOf("upcomingMedia", "previewSummary"), preview.children().map { it.id() })
-        assertTrue("previewSummary" !in byId("telemetryStrip")!!.descendantIds())
-        assertHolds("trainingPanel", "setupCard", "precisionRow", "quickTools", "closeTrainingPanel")
-        assertHolds("precisionRow", "btnStepMinusLarge", "btnStepMinusSmall", "btnStepPlusSmall", "btnStepPlusLarge")
-        assertHolds("quickTools", "musicDock", "programStrip")
-        assertHolds("footerRow", "quickToolsButton", "deviceLabel")
-        assertHolds("setupCard", "armSetupDiagram", "btnAccHandles", "btnAccBar", "btnAccRope", "btnAccStraps", "modifierControlRow")
-        assertHolds("modeChoices", "btnModeStandard", "btnModeEccentric", "btnModeChains", "btnModeSmartFlex", "btnModeSpotter", "btnModeBurnout")
-        assertHolds("repCorrection", "btnRepMinus", "btnRepPlus")
-        assertHolds("quickTools", "btnWorkoutLibrary", "btnHome", "prBadgePill", "btnHeartRatePill")
-        assertHolds("formDemoCard", "demoPlayback")
-        assertHolds("setControlDeck", "tvCompletedReps", "btnCompleteSet", "btnCancelAutoComplete")
-        assertHolds("quickTools", "btnFinishWorkout", "btnTodayRoutine")
-        val wiring = File("src/main/java/com/swonal/kiosk/ui/MainActivity.kt").readText()
-        assertTrue(wiring.contains("binding.btnCancelAutoComplete.setOnClickListener { repo.cancelAutoComplete() }"))
-        assertTrue(wiring.substringAfter("binding.btnFinishWorkout.setOnClickListener {").substringBefore("}").contains("repo.finishWorkout()"))
+        assertHolds("exerciseHeaderCard", "tvExerciseTitle", "upNextCard", "btnPrevExercise", "btnWorkoutLibrary", "btnNextExercise", "formDemoCard", "btnRestoreFormDemo")
+        assertHolds("setupCard", "armSetupDiagram", "btnAccHandles", "btnAccBar", "btnAccRope", "btnAccStraps",
+            "btnModeStandard", "btnModeEccentric", "btnModeChains", "btnModeSmartFlex", "btnModeSpotter", "btnModeBurnout", "modifierControlRow")
+        assertHolds("setControlDeck", "btnRepMinus", "tvCompletedReps", "btnRepPlus", "btnCompleteSet", "btnCancelAutoComplete", "btnFinishWorkout")
     }
 
     @Test
-    fun `media reaches the screen edges and the metrics overlap its lower edge`() {
-        for (id in listOf("mainColumn", "exerciseSetupStage", "exerciseHeaderCard", "formDemoMediaFrame")) {
-            val layer = byId(id)!!
-            assertEquals("match_parent", layer.getAttribute("android:layout_width"))
-            assertTrue(layer.getAttribute("android:paddingHorizontal").isEmpty())
-            assertTrue(layer.getAttribute("android:padding").isEmpty())
-        }
-        val overlap = -byId("exerciseSetupStage")!!.getAttribute("android:layout_marginBottom").removeSuffix("dp").toInt()
-        assertTrue(byId("expandDemo") == null)
-        assertEquals("top|center_horizontal", byId("stepperCenterFallback")!!.getAttribute("android:layout_gravity"))
-        assertEquals("48dp", byId("btnRestoreFormDemo")!!.getAttribute("android:layout_height"))
-        assertTrue(byId("demoPlayback")!!.getAttribute("android:layout_marginBottom").removeSuffix("dp").toInt() > overlap)
-        assertTrue(overlap >= 80)
-        assertEquals("zoom", byId("pvFormDemo")!!.getAttribute("app:resize_mode"))
-    }
-
-    @Test
-    fun `the modifier row and visible demo have stable default heights`() {
+    fun `the modifier row and the form demo open inside fixed heights`() {
         // Showing either must not move the load dial below them.
         listOf("modifierControlRow" to "@dimen/kiosk_setup_height", "formDemoCard" to "@dimen/kiosk_form_demo_height").forEach { (id, height) ->
             val fixed = generateSequence(byId(id)!!.parentNode as? Element) { it.parentNode as? Element }

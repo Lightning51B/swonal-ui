@@ -469,8 +469,7 @@ describe('askedPctForShown (a weight change starts from the % asked, as stock re
     // On a bar move the step moves the bar total (#380's stepPerArm); still no %.
     expect(companion).toContain('setWeight(stepPerArm(telemetry.target_weight_lb, -stepSmall, activeUnit, activeBar))');
     const kiosk = read('../src/client/src/components/KioskView.tsx');
-    expect(kiosk).toContain('setDraftWeight(value => stepPerArm(value, delta, activeUnit, activeBar))');
-    expect(kiosk).toContain('setWeight(draftWeight);');
+    expect(kiosk).toContain('setWeight(stepPerArm(telemetry.target_weight_lb, -stepSmall, activeUnit, activeBar))');
     expect(kiosk).toContain('onClick={() => setWeight(overloadSuggestion.recommendedWeightLb)}');
   });
 });

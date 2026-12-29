@@ -10,7 +10,7 @@ data class ArmAlignmentState(
     val status: ArmAlignmentStatus,
     val leftMatched: Boolean,
     val rightMatched: Boolean,
-    /** Both arms, or either one when the move uses one arm (see [ArmAlignmentHelper.usesOneArm]). */
+    /** Both arms for two-arm exercises; either arm for unilateral ones. */
     val armsMatched: Boolean,
     val accessoryMatched: Boolean,
     val leftUnlocked: Boolean,
@@ -23,21 +23,13 @@ data class ArmAlignmentState(
 
 /**
  * Acceptable arm-position sets per exercise. Tonal V1 scales: height 1 (bottom) … 9 (top, up to 12 allowed),
- * rotation 2 … 6 (1 is storage, never a target: see [ROTATION_LOCKS]), angle 0 (folded, live reading only) /
- * 1 (down) … 5 (up).
+ * rotation 1 (stowed) … 6, angle 0 (folded, live reading only) / 1 (down) … 5 (up).
  * An empty allowed list means only the recommended value counts.
  */
 object ArmPositionSets {
     val HEIGHT_RANGE = 1..12
     val ROTATION_RANGE = 1..6
     val ANGLE_RANGE = 1..5
-
-    /**
-     * The rotation positions that lock. 1 is storage, the arm folded away behind the machine: it is sensed but doesn't
-     * lock, so a loose arm there can swing into someone or damage its own lock. It is never a place to lift from,
-     * whatever an exercise's stored values say.
-     */
-    val ROTATION_LOCKS = 2..6
     const val ANGLE_FOLDED = 0
 
     /** Parses a stored comma list ("4, 5") into sorted distinct ints, ignoring junk and out-of-range values. */
@@ -60,14 +52,7 @@ object ArmPositionSets {
     fun effective(allowed: List<Int>, recommended: Int): List<Int> = allowed.ifEmpty { listOf(recommended) }
 
     fun heightSet(ex: Exercise): List<Int> = effective(ex.allowedHeights, ex.recommendedHeight)
-
-    /** Only positions that lock: a 1 is dropped, or becomes 2 (the nearest that locks) when it is all there is. */
-    fun rotationSet(ex: Exercise): List<Int> {
-        val asked = effective(ex.allowedRotations, ex.recommendedRotation)
-        if (asked.all { it in ROTATION_LOCKS }) return asked
-        return asked.filter { it in ROTATION_LOCKS }.ifEmpty { listOf(ex.recommendedRotation.coerceIn(ROTATION_LOCKS)) }
-    }
-
+    fun rotationSet(ex: Exercise): List<Int> = effective(ex.allowedRotations, ex.recommendedRotation)
     fun angleSet(ex: Exercise): List<Int> = effective(ex.allowedAngles, ex.recommendedAngle)
 
     fun heightMatches(ex: Exercise, h: Int): Boolean = h in heightSet(ex)
@@ -107,9 +92,6 @@ object ArmPositionSets {
 
 object ArmAlignmentHelper {
 
-    /** All reps on one side. Alternating moves are unilateral too, but use both arms in turn. */
-    fun usesOneArm(ex: Exercise): Boolean = ex.unilateral && ex.sides != ExerciseFields.SIDES_ALTERNATING
-
     fun evaluate(frame: TelemetryFrame, ex: Exercise): ArmAlignmentState {
         val arms = frame.armPositions
         val leftUnlocked = arms.rotation.leftUnlocked || arms.height.leftUnlocked || arms.angle.leftUnlocked
@@ -122,8 +104,7 @@ object ArmAlignmentHelper {
 
         val leftMatched = armMatches(leftUnlocked, arms.height.left, arms.rotation.left, arms.angle.left)
         val rightMatched = armMatches(rightUnlocked, arms.height.right, arms.rotation.right, arms.angle.right)
-        val oneArm = usesOneArm(ex)
-        val armsMatched = if (oneArm) leftMatched || rightMatched else leftMatched && rightMatched
+        val armsMatched = if (ex.unilateral) leftMatched || rightMatched else leftMatched && rightMatched
 
         val accessoryMatched = frame.accessory.equals(ex.accessory, ignoreCase = true)
 
@@ -137,18 +118,18 @@ object ArmAlignmentHelper {
         } else {
             "L:$leftCoords R:$rightCoords"
         }
-        // One-arm move with one matching arm: report the working arm only.
+        // Unilateral with one matching arm: report the working arm only.
         val matchedCoords = when {
-            !oneArm || (leftMatched && rightMatched) -> leftCoords
+            !ex.unilateral || (leftMatched && rightMatched) -> leftCoords
             leftMatched -> "L:$leftCoords"
             else -> "R:$rightCoords"
         }
 
         val anyUnlocked = leftUnlocked || rightUnlocked
         val status = when {
-            oneArm && armsMatched && accessoryMatched -> ArmAlignmentStatus.ALIGNED
-            oneArm && !armsMatched && anyUnlocked -> ArmAlignmentStatus.UNLOCKED
-            oneArm -> ArmAlignmentStatus.ADJUST
+            ex.unilateral && armsMatched && accessoryMatched -> ArmAlignmentStatus.ALIGNED
+            ex.unilateral && !armsMatched && anyUnlocked -> ArmAlignmentStatus.UNLOCKED
+            ex.unilateral -> ArmAlignmentStatus.ADJUST
             anyUnlocked -> ArmAlignmentStatus.UNLOCKED
             armsMatched && accessoryMatched -> ArmAlignmentStatus.ALIGNED
             else -> ArmAlignmentStatus.ADJUST

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { keypadStillCurrent, nextKeypadDraft, weightEntryKey } from '../src/client/src/utils/keypadDraft';
+import { nextKeypadDraft } from '../src/client/src/utils/keypadDraft';
 
 const kioskView = () =>
   fs
@@ -70,9 +70,7 @@ describe('kiosk view weight keypad wiring', () => {
       opens.push(at);
       at = src.indexOf('weightDialogRef.current?.showModal()', at + 1);
     }
-    // Both pointer and keyboard open the sheet. Its numeric button opens the keypad.
-    expect(src.split("togglePanel('Adjust resistance')")).toHaveLength(3);
-    expect(opens).toHaveLength(1);
+    expect(opens).toHaveLength(2);
     opens.forEach((open, i) => {
       // This open path's own seed: after the previous showModal, so one path can't vouch for another.
       const seed = src.lastIndexOf('setWeightInputDraft(currentShown);', open);
@@ -92,27 +90,5 @@ describe('kiosk view weight keypad wiring', () => {
     expect(handler.indexOf('setWeightReplaceNext(false);')).toBeGreaterThan(draft);
     // Unconditional: Clear and ⌫ also end the replace.
     expect(handler).not.toMatch(/\bif\s*\(|\s\?\s|&&/);
-  });
-});
-
-describe('exact weight entry', () => {
-  const lift: Parameters<typeof weightEntryKey> = ['alex', 'session', 'row', 1, 2, 'LB', false];
-  const opened = weightEntryKey(...lift);
-  it.each(['other', 'new session', 'curl', 2, 3, 'KG', true].map((value, index) => ({value, index})))(
-    'discards a 30 lb draft when context field $index changes to $value', ({value, index}) => {
-      const dialog = { open: true, close() { this.open = false; } };
-      const next: typeof lift = [...lift];
-      next[index] = value;
-      const changed = weightEntryKey(...next);
-      expect(keypadStillCurrent(dialog, opened, changed)).toBe(false);
-      expect(dialog.open).toBe(false);
-      expect(keypadStillCurrent(dialog, opened, opened)).toBe(false);
-    });
-  it('permits a fresh draft for the new lifter and unit', () => {
-    const current = weightEntryKey('sam', 'session', 'row', 1, 2, 'KG', false);
-    const dialog = { open: true, close() { this.open = false; } };
-    expect(keypadStillCurrent(dialog, opened, current)).toBe(false);
-    dialog.open = true;
-    expect(keypadStillCurrent(dialog, current, current)).toBe(true);
   });
 });

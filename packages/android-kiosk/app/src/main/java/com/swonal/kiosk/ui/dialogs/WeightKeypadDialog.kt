@@ -1,10 +1,6 @@
 package com.swonal.kiosk.ui.dialogs
 
-import android.content.Context
 import android.os.Bundle
-import android.widget.Toast
-import com.swonal.kiosk.net.KioskUiState
-import com.swonal.kiosk.net.SwonalRepository
 import android.view.View
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -16,23 +12,6 @@ import com.swonal.kiosk.model.WeightLimits
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
-
-/**
- * A server refusal has no request ID. Next can replace the outstanding send before
- * the refusal arrives. Don't open or submit an editor that could carry that draft.
- * A sync account alone does not route commands to the server. Check the control socket.
- */
-internal fun KioskUiState.canEditRoutineWeight(keepChanges: Boolean): Boolean {
-    val step = currentStep ?: return true
-    return !keepChanges || !wsConnected || step.programLoadPct != null
-}
-
-internal fun SwonalRepository.weightEditorAvailable(context: Context): Boolean {
-    val ui = uiStateFlow.value
-    if (ui.canEditRoutineWeight(isKeepWeightChanges(ui.activeUser?.id))) return true
-    Toast.makeText(context, "To edit this set safely, turn off Keep Weight Changes in Settings.", Toast.LENGTH_LONG).show()
-    return false
-}
 
 /**
  * Exact target weight keypad dialog matching `KioskView.tsx`:
@@ -120,7 +99,6 @@ class WeightKeypadDialog : NumericKeypadDialog() {
 
     override fun onValueChosen(value: Double): Boolean {
         if (value <= 0.0) return false
-        if (!repo.weightEditorAvailable(requireContext())) return true
         // A bar total is halved here, as typed; [enterWeight] sends nothing if the move stopped (or started) being a
         // bar move since the keypad opened ([barTotal]): the number would load twice or half what was meant.
         val set = repo.enterWeight(

@@ -1,7 +1,6 @@
 package com.swonal.kiosk.ui.dialogs
 
 import android.os.Bundle
-import com.swonal.kiosk.theme.SwonalFonts
 import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
@@ -18,7 +17,7 @@ import kotlinx.coroutines.launch
  */
 class AuthLockDialog : BaseSwonalDialog() {
 
-    override val isFullScreen = true
+    override val maxDialogWidthDp: Int = 380
     override val cancelableOnOutside: Boolean = false
 
     private var showServerEditor = false
@@ -29,12 +28,12 @@ class AuthLockDialog : BaseSwonalDialog() {
         savedInstanceState: Bundle?
     ): View {
         val p = palette
-        val root = createCardRoot(38)
+        val root = createCardRoot(22)
         root.addView(createDialogHeader("Swonal Gym Locked", showClose = false))
 
         val subtitle = TextView(requireContext()).apply {
-            text = "Enter the gym passcode to unlock ${repo.uiStateFlow.value.serverUrl}."
-            textSize = 22f
+            text = "Enter your Swonal passcode to unlock ${repo.uiStateFlow.value.serverUrl}."
+            textSize = 12.5f
             setTextColor(p.textMuted)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -44,13 +43,13 @@ class AuthLockDialog : BaseSwonalDialog() {
         root.addView(subtitle)
 
         val passcodeInput = makeInput(
-            "Gym passcode",
+            "Passcode",
             "",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         ).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(72)
+                dp(44)
             ).apply { bottomMargin = dp(8) }
         }
         root.addView(passcodeInput)
@@ -70,16 +69,9 @@ class AuthLockDialog : BaseSwonalDialog() {
             val code = passcodeInput.text.toString()
             if (code.isNotBlank()) repo.submitPasscode(code)
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(72))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
         }
         root.addView(unlockBtn)
-        root.addView(makePillButton("WEIGHT OFF") { repo.disableWeight(reportIfUnanswered = true) }.apply {
-            minimumHeight = dp(66)
-            textSize = 22f
-            typeface = SwonalFonts.interExtraBold(requireContext())
-            background = p.criticalBannerDrawable(resources.displayMetrics.density,12f,interactive = true)
-            setTextColor(p.criticalText)
-        }, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(18) })
 
         // Escape hatch: edit server URL if kiosk was pointed at a locked or unreachable server
         val serverEditorBox = LinearLayout(requireContext()).apply {
@@ -93,7 +85,7 @@ class AuthLockDialog : BaseSwonalDialog() {
         val urlInput = makeInput("Server URL", repo.uiStateFlow.value.serverUrl).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(64)
+                dp(40)
             ).apply { bottomMargin = dp(8) }
         }
         serverEditorBox.addView(urlInput)
@@ -105,7 +97,7 @@ class AuthLockDialog : BaseSwonalDialog() {
             serverEditorBox.visibility = View.GONE
             showServerEditor = false
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
         })
 
         val toggleServerBtn = makePillButton("Change Server URL") {
@@ -115,7 +107,7 @@ class AuthLockDialog : BaseSwonalDialog() {
             textSize = 11.5f
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(60)
+                dp(36)
             ).apply { topMargin = dp(10) }
         }
         root.addView(toggleServerBtn)
@@ -124,7 +116,7 @@ class AuthLockDialog : BaseSwonalDialog() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 repo.uiStateFlow.collect { st ->
-                    subtitle.text = "Enter the gym passcode to unlock ${st.serverUrl}."
+                    subtitle.text = "Enter your Swonal passcode to unlock ${st.serverUrl}."
                     unlockBtn.isEnabled = !st.authChecking
                     unlockBtn.alpha = if (st.authChecking) 0.55f else 1f
                     unlockBtn.text = if (st.authChecking) "Verifying..." else "Unlock Swonal"

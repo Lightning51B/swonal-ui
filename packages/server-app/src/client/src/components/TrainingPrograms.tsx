@@ -1,7 +1,3 @@
-import { ConsoleLoading } from './ConsoleLoading';
-import { ConsoleBack } from './ConsoleBack';
-import { ConsoleCatalog } from './ConsoleCatalog';
-import { ConsolePrograms } from './ConsolePrograms';
 import { readCurrentTemplate } from '../utils/workoutStart';
 import { useProgramShelf } from './useProgramShelf';
 import { CompanionLibrary } from './CompanionLibrary';
@@ -459,7 +455,7 @@ export function useWorkoutSelection(userId?: string, tab?: string) {
   };
 }
 
-export async function readPlans(userId: string, signal: AbortSignal): Promise<Plan[]> {
+async function readPlans(userId: string, signal: AbortSignal): Promise<Plan[]> {
   const response = await fetch(`/api/programs?userId=${encodeURIComponent(userId)}`, { signal, cache: 'no-store' });
   if (!response.ok) throw new Error();
   const data = await response.json();
@@ -469,11 +465,6 @@ export async function readPlans(userId: string, signal: AbortSignal): Promise<Pl
 
 export function TrainingPrograms({
   initialWorkouts = false,
-  workoutHome,
-  consolePage = false,
-  closeCatalog,
-  initialCalendar,
-  initialProgram,
   beginSelection,
   sessions,
   companion,
@@ -494,30 +485,21 @@ export function TrainingPrograms({
   beginSelection: () => () => boolean;
   sessions: readonly unknown[];
   initialWorkouts?: boolean;
-  workoutHome?: ()=>void;
-  consolePage?: boolean;
-  closeCatalog?: ()=>void;
-  initialCalendar?: boolean;
-  initialProgram?: string;
   companion?: 'available' | 'locked';
   server?: boolean;
   action?: string;
-  onStart: (template: WorkoutTemplate, plan?: Plan, extra?: string) => void;
+  onStart: (template: WorkoutTemplate) => void;
 }) {
   const [plans, setPlans] = useState<Plan[]>([]);
-  const directCatalog = consolePage && !initialCalendar && !initialWorkouts && !initialProgram;
-  const [browsing, setBrowsing] = useState(directCatalog);
-  const [catalogFromHome, setCatalogFromHome] = useState(directCatalog);
+  const [browsing, setBrowsing] = useState(false);
   useEffect(() => {
     if (companion === 'locked') {
       setBrowsing(false);
       setOrder('All');
     }
   }, [companion]);
-  const [advanced,setAdvanced] = useState(false);
   const [workouts, setWorkouts] = useState(initialWorkouts);
   const [library, setLibrary] = useState<Reference[]>([]);
-  const [catalogPending, setCatalogPending] = useState(true);
   const [reference, setReference] = useState<Reference>();
   const [limit, setLimit] = useState(20);
   const [expanded, setExpanded] = useState('');
@@ -595,7 +577,7 @@ export function TrainingPrograms({
         return;
       }
       const verified = await readCurrentTemplate(userId, template.id, controller.signal, template);
-      if (!controller.signal.aborted && current()) onStart(verified,plan,extra);
+      if (!controller.signal.aborted && current()) onStart(verified);
     } catch {
       if (!controller.signal.aborted && current()) {
         setError('Could not verify this workout. Refresh the calendar and try again.');
@@ -614,16 +596,14 @@ export function TrainingPrograms({
         const data = await r.json();
         if (Array.isArray(data) && !c.signal.aborted) setLibrary(data);
       })
-      .catch(() => {}) // An optional catalog must never block local programs.
-      .finally(() => { if (!c.signal.aborted) setCatalogPending(false); });
+      .catch(() => {}); // An optional catalog must never block local programs.
     return () => c.abort();
   }, [reload]);
 
-  const [order, setOrder] = useState(consolePage && !initialProgram && !initialWorkouts ? 'Recommended' : 'All');
-  const [ranking, setRanking] = useState(order === 'Recommended');
+  const [order, setOrder] = useState('All');
   const [highLoad, setHighLoad] = useState<string[]>([]);
   useEffect(() => {
-    if (order !== 'Recommended') { setRanking(false); return; }
+    if (order !== 'Recommended') return;
     const controller = new AbortController();
     fetch('/api/readiness/' + encodeURIComponent(userId), { signal: controller.signal })
       .then(async (r) => {
@@ -639,7 +619,7 @@ export function TrainingPrograms({
       })
       .catch(() => {
         /* Optional readiness data */
-      }).finally(() => { if (!controller.signal.aborted) setRanking(false); });
+      });
     return () => controller.abort();
   }, [order, userId, reload]);
   const [preferred, setPreferred] = useState<number[]>([]);
@@ -719,11 +699,11 @@ export function TrainingPrograms({
 
   function renderReference(p: Reference) {
     return (
-      <div className={consolePage ? "program-reference" : "p-3"}>
+      <div className="p-3">
         <button type="button" className={control} onClick={() => shelf('stars', p.id)}>
           {saved.stars.includes(p.id) ? '★ Favorite' : '☆ Favorite'}
         </button>
-        <ReferenceSchedule confirmEnrollment={consolePage}
+        <ReferenceSchedule
           plan={p}
           beginSelection={beginSelection}
           routines={routines}
@@ -736,11 +716,11 @@ export function TrainingPrograms({
             refresh((n) => n + 1);
           }}
           action={action}
-          onStart={(tpl,program) => {
+          onStart={(tpl) => {
             setBrowsing(false);
             clearFilters();
             refresh((n) => n + 1);
-            onStart(tpl,program);
+            onStart(tpl);
           }}
           onCopy={(schedule, weekdays) => {
             setPreferred(weekdays);
@@ -756,27 +736,8 @@ export function TrainingPrograms({
     );
   }
 
-  if (consolePage && !editing && !advanced) {
-    if (browsing) return <>{(catalogPending || loading || ranking) && <span hidden data-page-pending/>}<ConsoleCatalog library={library} programs={visibleLibrary} filtersValue={saved.filters}
-      update={update} stars={saved.stars} shelf={shelf} order={order} setOrder={setOrder} notice={offline || error}
-      backHome={catalogFromHome ? workoutHome : undefined} detail={renderReference} exit={to=>{
-        if (to==='close') return closeCatalog?.();
-        setBrowsing(false);
-        clearFilters();
-        setWorkouts(to==='workouts');
-        if(to==='create'){setEditing(true);setWeeks([[]]);setReference(undefined);setPreferred([]);setError('');}
-      }}/></>;
-    if (workouts) return <><CatalogWorkouts preview saved={routines} beginSelection={beginSelection} key={reload} userId={userId}
-        navigation={initialWorkouts && workoutHome ? {origin:'Home',back:workoutHome} :
-          {origin:'Program library',back:()=>{setWorkouts(false);setBrowsing(true);}}}
-        disabled={busy || pending} queue={false} onStart={onStart}/></>;
-    return <>{loading && <span hidden data-page-pending/>}<ConsolePrograms browse={()=>{clearFilters();setCatalogFromHome(false);setBrowsing(true);}} initial={initialProgram} plans={plans} library={library} templates={byId}
-          busy={busy || pending} notice={error} advanced={()=>setAdvanced(true)}
-          renderReference={renderReference} preview={(p,t)=>void startCurrent(p,t)}/></>;
-  }
   return (
-    <><section className="surface-card rounded-3xl p-5 space-y-4">
-      {consolePage && !editing && <ConsoleBack onClick={()=>setAdvanced(false)}>Explore programs</ConsoleBack>}
+    <section className="surface-card rounded-3xl p-5 space-y-4">
       <div className="flex flex-wrap gap-2 items-center justify-between">
         <h2 className="font-black text-lg">
           {plans.length ? userName + ' · Training calendar' : 'Training programs'}
@@ -838,7 +799,7 @@ export function TrainingPrograms({
         />
       )}
       {workouts ? (
-        <CatalogWorkouts preview={consolePage} beginSelection={beginSelection} key={reload} userId={userId} disabled={busy || pending} queue={action === 'Queue next'} onStart={onStart} />
+        <CatalogWorkouts beginSelection={beginSelection} key={reload} userId={userId} disabled={busy || pending} queue={action === 'Queue next'} onStart={onStart} />
       ) : editing ? (
         <form
           className="space-y-3"
@@ -1176,7 +1137,7 @@ export function TrainingPrograms({
                     type="button"
                     onClick={() => void startCurrent(p, next)}
                   >
-                    {consolePage ? 'Preview' : action} · {next.name}
+                    {action} · {next.name}
                   </button>
                 ) : (
                   <b>{p.completed === days.length ? 'Program complete' : 'Next workout unavailable'}</b>
@@ -1255,7 +1216,7 @@ export function TrainingPrograms({
           </>}
         </>
       )}
-    </section></>
+    </section>
   );
 }
 
@@ -1279,7 +1240,6 @@ type LibraryDay = {
 };
 
 function ReferenceSchedule({
-  confirmEnrollment,
   beginSelection,
   plan,
   routines,
@@ -1291,8 +1251,7 @@ function ReferenceSchedule({
   busy,
 }: {
   onEnroll: () => void;
-  confirmEnrollment: boolean;
-  onStart: (template: WorkoutTemplate, plan?:Plan) => void;
+  onStart: (template: WorkoutTemplate) => void;
   userId: string;
   action: string;
   busy: boolean;
@@ -1310,7 +1269,6 @@ function ReferenceSchedule({
   const [customize, setCustomize] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
-  const [confirm,setConfirm] = useState(false);
   async function startLibrary() {
     if (busy || request.current) return;
     const current = beginSelection();
@@ -1353,7 +1311,7 @@ function ReferenceSchedule({
             latest.completed !== program.completed || latest.weeks.flat()[latest.completed] !== id) onEnroll();
         else {
           const next = await readCurrentTemplate(userId, id, controller.signal);
-          if (!controller.signal.aborted && current()) onStart(next,latest);
+          if (!controller.signal.aborted && current()) onStart(next);
         }
       }
     } catch {
@@ -1370,7 +1328,6 @@ function ReferenceSchedule({
       .then(async (r) => {
         if (!r.ok) throw new Error();
         const data = await r.json();
-        if (!Array.isArray(data) || !data.length) throw new Error();
         if (!c.signal.aborted) setDays(data);
       })
       .catch(() => {
@@ -1379,24 +1336,23 @@ function ReferenceSchedule({
     return () => c.abort();
   }, [plan.id]);
   if (failed) return <p>Could not load the schedule.</p>;
-  if (!days.length) return <p data-page-pending>Loading schedule…</p>;
+  if (!days.length) return <p>Loading schedule…</p>;
   const weeks = Array.from({ length: plan.weeks }, (_, i) => days.filter((d) => d.week === i + 1));
   return (
     <div className="space-y-3">
       <p className="text-sm font-bold">{[plan.goals, plan.trainingType].filter(Boolean).join(' · ')}</p>
       <p className="text-sm">{plan.description}</p>
-      <Weekdays value={preferred} onChange={days=>{setConfirm(false);setPreferred(days);}} />
-      {confirm && <p>Confirm this schedule for {plan.name}. Your current program may be paused.</p>}
+      <Weekdays value={preferred} onChange={setPreferred} />
       <button
         type="button"
         className={control + ' w-full'}
         style={accent}
         disabled={busy || preparing}
-        onClick={()=>{if (confirmEnrollment && !confirm) setConfirm(true); else {setConfirm(false);void startLibrary();}}}
+        onClick={startLibrary}
       >
         {preparing
           ? 'Preparing workouts…'
-          : confirm ? 'Confirm enrollment' : preferred.length && !preferred.includes(new Date().getDay())
+          : preferred.length && !preferred.includes(new Date().getDay())
             ? 'Enroll for next training day'
             : action === 'Queue next'
               ? 'Queue program workout'
@@ -1414,7 +1370,7 @@ function ReferenceSchedule({
           <h4 className="font-bold">Week {i + 1}</h4>
           {week.map((d) => (
             <div key={d.number} className="text-sm py-2">
-              <WorkoutSets day={d} consolePage={confirmEnrollment} />
+              <WorkoutSets day={d} />
               {customize && (
                 <select
                   aria-label={`Week ${d.week} day ${d.day} routine`}
@@ -1467,7 +1423,7 @@ type LibrarySet = {
   weightPercentage?: number;
 };
 
-function WorkoutSets({ day, consolePage }: { day: LibraryDay; consolePage?:boolean }) {
+function WorkoutSets({ day }: { day: LibraryDay }) {
   const [open, setOpen] = useState(false);
   const [sets, setSets] = useState<LibrarySet[]>();
   const [failed, setFailed] = useState(false);
@@ -1494,8 +1450,8 @@ function WorkoutSets({ day, consolePage }: { day: LibraryDay; consolePage?:boole
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <b style={{ color: 'var(--accent-ink)' }}>{consolePage ? 'Day ' : 'D'}{day.day}</b>
-        <span className="flex-1">{consolePage && new RegExp('^(Week '+day.week+' - )?Day '+day.day+'$', 'i').test(day.title) ? '' : day.title}</span>
+        <b style={{ color: 'var(--accent-ink)' }}>D{day.day}</b>
+        <span className="flex-1">{day.title}</span>
         {day.seconds ? <span className="text-xs opacity-70">{Math.round(day.seconds / 60)} min</span> : null}
         <span aria-hidden>{open ? '−' : '+'}</span>
       </button>
@@ -1504,7 +1460,7 @@ function WorkoutSets({ day, consolePage }: { day: LibraryDay; consolePage?:boole
           {failed
             ? 'Unable to load sets.'
             : !sets
-              ? (consolePage ? <ConsoleLoading inline status="Loading sets…"/> : 'Loading sets…')
+              ? 'Loading sets…'
               : !sets.length
                 ? 'No sets available.'
                 : null}

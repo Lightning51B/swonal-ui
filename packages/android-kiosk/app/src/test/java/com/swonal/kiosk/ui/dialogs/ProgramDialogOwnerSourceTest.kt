@@ -9,22 +9,6 @@ class ProgramDialogOwnerSourceTest {
     private val source = File("src/main/java/com/swonal/kiosk/ui/dialogs/WorkoutLibraryDialog.kt").readText()
 
     @Test
-    fun `the current scheduled day opens the preview even with saved progress`() {
-        val day = source.substringAfter("if (showingDay && focus != null)").substringBefore("renderProgramDay(host")
-        assertTrue(!day.contains("resumeId == null"))
-        assertTrue(day.contains("preview(next,focus,interrupted)"))
-        val preview = source.substringAfter("private fun preview(template:").substringBefore("private fun chooseMovement(")
-        assertTrue(preview.contains("startVerified(template, plan, attachments.values, resumeId)"))
-        assertTrue(preview.contains("PreviewAttachment(shown, it, step, template.userId)"))
-        assertTrue(preview.contains("chooseMovement(attachment.exercise, attachment)"))
-        assertTrue(source.contains("val shownAttachment = inspection ?: PreviewAttachment("))
-        assertTrue(preview.contains("attachments.any { it == null || !it.matchesStart(live, lifter, savedDefault) }"))
-        assertTrue(source.contains("!shownAttachment.matches(ui)"))
-        assertTrue(preview.contains("interruptedSession(plan) == resumeId"))
-        assertTrue(preview.contains("startWorkoutTemplateIfCurrent(current, generation, resumeId)"))
-    }
-
-    @Test
     fun `open programs are rebuilt when repository identity or lock changes`() {
         val observer = source.substringAfter("override fun onViewCreated(").substringBefore("override fun onDestroyView()")
         assertTrue(observer.contains("repo.uiStateFlow.collect"))
@@ -46,14 +30,9 @@ class ProgramDialogOwnerSourceTest {
     @Test
     fun `catalog navigation remains available while the captured lifter becomes stale`() {
         val catalog = source.substringAfter("private fun loadLibrary(").substringBefore("private fun showLibrary(")
-        val back = catalog.substringAfter("makePillButton(catalogParent.label)").substringBefore("val loading")
+        val back = catalog.substringAfter("makePillButton(\"My Programs\")").substringBefore("val loading")
         assertTrue(back.contains("host.isAttachedToWindow"))
-        assertTrue(back.contains("!repo.isWeightCurrentlyEngaged()"))
-        assertTrue(back.contains("backFromCatalog()"))
-        val route = source.substringAfter("private fun backFromCatalog()").substringBefore("private fun loadLibrary(")
-        assertTrue(route.substringBefore("} else").contains("catalogParent == CatalogParent.HOME"))
-        assertTrue(route.substringBefore("} else").contains("dismiss()"))
-        assertTrue(route.substringAfter("} else").contains("renderContent()"))
+        assertTrue(back.contains("renderContent()"))
         assertTrue(!back.contains("if (ready())"))
         assertTrue(catalog.contains("ready() && loading.parent == host"))
     }

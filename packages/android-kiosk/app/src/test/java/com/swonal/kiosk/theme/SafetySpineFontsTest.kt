@@ -89,12 +89,11 @@ class SafetySpineFontsTest {
         val faces = Regex("""typeface = (.+)""").findAll(dial).map { it.groupValues[1].trim() }.toList()
         assertEquals(
             listOf(
-                "SwonalFonts.monoExtraBold(context)", "SwonalFonts.interExtraBold(context)",
-                "SwonalFonts.interExtraBold(context)", "SwonalFonts.interBlack(context)",
+                "SwonalFonts.monoExtraBold(context)", "SwonalFonts.interExtraBold(context)", "SwonalFonts.interBlack(context)",
                 "SwonalFonts.interExtraBold(context)"
             ),
             faces,
-            "weight number, symmetry, unit label, WEIGHT ON / OFF pill, the off-Tonal motor line"
+            "weight number, unit label, WEIGHT ON / OFF pill, the off-Tonal motor line"
         )
         assertFalse(dial.contains("SwonalFonts.sans"), "the dial must not use the pack's font")
         assertFalse(dial.contains("activeFamily") || dial.contains("ThemeFontFamily") || dial.contains("fontFamily"))
@@ -130,8 +129,8 @@ class SafetySpineFontsTest {
         // The known WEIGHT OFF buttons. One added elsewhere shows up here: check it, then add it.
         assertEquals(
             listOf(
-                "AgentCallDialog.kt", "AppSettingsDialog.kt", "AuthLockDialog.kt", "DiagnosticsDialog.kt", "HistoryScreen.kt",
-                "SafetyDisclaimerDialog.kt", "SessionPageDialog.kt", "TrainingHomeDialog.kt", "UpdateDialog.kt"
+                "AgentCallDialog.kt", "AppSettingsDialog.kt", "DiagnosticsDialog.kt", "HistoryScreen.kt",
+                "SafetyDisclaimerDialog.kt", "UpdateDialog.kt"
             ),
             found.sorted()
         )
@@ -148,7 +147,7 @@ class SafetySpineFontsTest {
     fun `the safety banners keep the system font and today's corners`() {
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/res/layout/activity_kiosk.xml"))
         val all = doc.getElementsByTagName("*")
-        val spineIds = mutableSetOf("loadRow.loadDialView")
+        val spineIds = mutableSetOf("loadDialView")
         for (i in 0 until all.length) {
             val el = all.item(i) as Element
             val id = el.getAttribute("android:id").removePrefix("@+id/")

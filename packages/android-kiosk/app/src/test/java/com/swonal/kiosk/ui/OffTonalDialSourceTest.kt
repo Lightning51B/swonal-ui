@@ -62,7 +62,7 @@ class OffTonalDialSourceTest {
         val flat = activity.replace(Regex("\\s+"), " ")
         assertTrue(
             flat.contains(
-                "binding.loadRow.loadDialView.setOffTonalTarget( OffTonal.dialTarget( ui.activeExercise, ui.currentStep, " +
+                "binding.loadDialView.setOffTonalTarget( OffTonal.dialTarget( ui.activeExercise, ui.currentStep, " +
                     "ui.activeExercise?.let { app.repository.shownAttachmentFor(it, ui) }, ui.activeUnit, " +
                     "ui.activeAutoAdjustSetting ) )"
             ),

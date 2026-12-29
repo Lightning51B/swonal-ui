@@ -209,12 +209,11 @@ export function flattenTemplateBlocks(blocks: WorkoutBlock[]): RoutineStep[] {
   blocks.forEach((block, blockIndex) => {
     if (!block.items || block.items.length === 0) return;
 
-    const append = (item: WorkoutBlock['items'][number], setNumber: number, itemIndex: number) => {
+    const append = (item: WorkoutBlock['items'][number], setNumber: number) => {
       const target = item.setTargets?.length === item.sets ? item.setTargets[setNumber - 1] : undefined;
       const mode = target?.mode ?? item.mode;
       steps.push({
         stepIndex: stepIndex++,
-        itemIndex,
         blockIndex,
         blockType: block.blockType,
         restSeconds: target?.restSeconds ?? block.restSeconds,
@@ -236,11 +235,11 @@ export function flattenTemplateBlocks(blocks: WorkoutBlock[]): RoutineStep[] {
     if (block.blockType === 'SUPERSET' || block.blockType === 'CIRCUIT') {
       const maxRounds = Math.max(...block.items.map((item) => item.sets));
       for (let round = 1; round <= maxRounds; round += 1) {
-        block.items.forEach((item, i) => { if (round <= item.sets) append(item, round, i); });
+        for (const item of block.items) if (round <= item.sets) append(item, round);
       }
     } else {
-      for (const [i, item] of block.items.entries()) {
-        for (let set = 1; set <= item.sets; set += 1) append(item, set, i);
+      for (const item of block.items) {
+        for (let set = 1; set <= item.sets; set += 1) append(item, set);
       }
     }
   });
@@ -370,8 +369,6 @@ export function useSwonalState() {
   });
 
   const [telemetry, setTelemetry] = useState<TelemetryFrame>(DEFAULT_TELEMETRY);
-  const [armsLive, setArmsLive] = useState(false);
-  const armHoldUntil = useRef(0);
   const [daemonConnected, setDaemonConnected] = useState(false);
   const [tonalSyncConnected, setTonalSyncConnected] = useState(false);
   const tonalSyncWsSeqRef = useRef(0);
@@ -477,7 +474,6 @@ export function useSwonalState() {
   const [selectedExerciseId, setSelectedExerciseId] = useState<string>('');
   const [installedName, setActiveTemplateName] = useState<string | null>(null);
   const [installedSteps, setRoutineSteps] = useState<RoutineStep[]>([]);
-  const [previewStep, setPreviewStep] = useState<RoutineStep | null>(null);
   const [installedIndex, setCurrentStepIdx] = useState<number>(0);
   // The socket can lag a Start reply or replay a provisional end after a failed
   // Finish. Hide the prescription on a mismatch, keeping exactly one plan so
@@ -1062,10 +1058,6 @@ export function useSwonalState() {
   const sendWs = useCallback((payload: Record<string, unknown>): boolean => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(payload));
-      if (payload.type === 'enable_weight' || payload.type === 'toggle_weight') {
-        armHoldUntil.current = Date.now() + 2500;
-        setArmsLive(false);
-      }
 
       // The lifter's own weight (setWeight, or a coach weight they tapped, setCoachWeight: the only set_weights sent
       // here): a lifter switch's pending load gives way.
@@ -1655,11 +1647,6 @@ export function useSwonalState() {
 
       let receivedSession = false;
       let receivedTelemetry = false;
-      let lastArmFrame = 0;
-      const armWatch = window.setInterval(() => {
-        if (closed || wsRef.current !== ws) window.clearInterval(armWatch);
-        else if (Date.now() - lastArmFrame > 2500) setArmsLive(false);
-      }, 500);
       ws.onmessage = (event) => {
         if (closed || wsRef.current !== ws) return;
         const messageSeq = ++wsMessageSeqRef.current;
@@ -1739,9 +1726,6 @@ export function useSwonalState() {
 
             const prev = telemetryRef.current;
             const discreteChanged =
-              !receivedTelemetry || prev.snapshot !== frame.snapshot || prev.link_lost !== frame.link_lost ||
-              prev.arm_positions.rotation.left_unlocked !== frame.arm_positions.rotation.left_unlocked ||
-              prev.arm_positions.rotation.right_unlocked !== frame.arm_positions.rotation.right_unlocked ||
               prev.weight_enabled !== frame.weight_enabled ||
               prev.target_weight_lb !== frame.target_weight_lb ||
               prev.applied_resistance_lb !== frame.applied_resistance_lb ||
@@ -1765,8 +1749,6 @@ export function useSwonalState() {
               Math.abs(prev.right_cable.velocity - frame.right_cable.velocity) >= 0.2;
 
             const now = Date.now();
-            lastArmFrame = now;
-            setArmsLive(!frame.snapshot && !frame.link_lost && !frame.weight_enabled && now >= armHoldUntil.current);
             liveTelemetryListenersRef.current.forEach((cb) => cb(frame));
             if (discreteChanged || (cableChanged && now - lastTelemetryCommitMsRef.current >= 250)) {
               telemetryRef.current = frame;
@@ -1999,8 +1981,6 @@ export function useSwonalState() {
 
       ws.onclose = () => {
         if (wsRef.current !== ws) return;
-        window.clearInterval(armWatch);
-        setArmsLive(false);
         reconnecting = true;
         setRestSnapshotReady(false);
         setWsConnected(false);
@@ -2286,7 +2266,7 @@ export function useSwonalState() {
   );
 
   const updateUserPreferences = useCallback(
-    async (userId: string, updates: Partial<Pick<UserProfile, 'themeMode' | 'accentColor' | 'avatarColor' | 'weightUnit' | 'preferredMusicProvider' | 'name'>>, saved?: (profile: UserProfile) => void) => {
+    async (userId: string, updates: Partial<Pick<UserProfile, 'themeMode' | 'accentColor' | 'avatarColor' | 'weightUnit' | 'preferredMusicProvider' | 'name'>>) => {
       const resp = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -2295,14 +2275,13 @@ export function useSwonalState() {
       if (resp.ok) {
         const updated = (await resp.json()) as UserProfile;
         setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
-        saved?.(updated);
       }
     },
     []
   );
 
   const createUser = useCallback(
-    async (name: string, accentColor: string, weightUnit: WeightUnit = 'LB', saved?: (profile: UserProfile) => void) => {
+    async (name: string, accentColor: string, weightUnit: WeightUnit = 'LB') => {
       const resp = await fetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2317,7 +2296,7 @@ export function useSwonalState() {
       if (resp.ok) {
         const created = (await resp.json()) as UserProfile;
         setUsers((prev) => [...prev, created]);
-        if (saved) saved(created); else await switchUser(created.id);
+        await switchUser(created.id);
       }
     },
     [activeUser?.themeMode, switchUser]
@@ -2796,7 +2775,6 @@ export function useSwonalState() {
           workoutStartSeqRef.current += 1;
           setCurrentStepIdx(nextIdx);
           const nextStep = routineSteps[nextIdx];
-          setPreviewStep(currentStep?.restSeconds === 0 && !result.partnerRotation ? nextStep : null);
           setSelectedExerciseId(nextStep.exerciseId);
           // The next step's load is asked for even with the weight on: a kiosk owes it until the weight is off,
           // server-app refuses it and this client owes it until then. On a partner rotation nothing is asked for,
@@ -2857,18 +2835,12 @@ export function useSwonalState() {
   // the first log reset the count, a request for the next set logs that set, even while the first
   // log is still finishing.
   const completeSetInFlightRef = useRef<InFlightSlot<LogSetResult>['current']>(null);
-  // The rest broadcast may beat the log response that selects the upcoming movement.
-  const [pendingSetLogs, setPendingSetLogs] = useState(0);
   const logSetOnce = useCallback(
     (log: () => Promise<LogSetResult>) =>
       singleFlight(
         completeSetInFlightRef,
         setLogKey(setKey, setRepTrackerRef.current.generation, workoutStartSeqRef.current),
-        async () => {
-          setPendingSetLogs(n => n + 1);
-          try { return await log(); }
-          finally { setPendingSetLogs(n => n - 1); }
-        }
+        log
       ),
     [setKey]
   );
@@ -3089,7 +3061,6 @@ export function useSwonalState() {
         }
         workoutStartSeqRef.current += 1;
         setCurrentStepIdx(nextIdx);
-        setPreviewStep(null);
         setSelectedExerciseId(step.exerciseId);
         // Asked for even with the weight on: a kiosk owes it until the weight is off, server-app refuses it (this
         // client then owes it until the weight is off, and the lifter is told). For the lifter shown, so
@@ -3335,7 +3306,6 @@ export function useSwonalState() {
     sessions,
     sessionState,
     telemetry,
-    liveArms: armsLive && daemonConnected && wsConnected ? telemetry.arm_positions : undefined,
     heartRate:
       heartRate && (!heartRate.userId || !activeUser?.id || heartRate.userId === activeUser.id)
         ? heartRate
@@ -3362,8 +3332,6 @@ export function useSwonalState() {
     currentStep,
     currentStepIdx,
     restSecondsRemaining: pausedRest || restSecondsRemaining,
-    setLogInProgress: pendingSetLogs > 0,
-    previewAfterLog: !!currentStep && previewStep === currentStep,
     pausedRest,
     toggleRestPause: () => {
       if (pausedRest) {
@@ -3411,15 +3379,6 @@ export function useSwonalState() {
     logCompletedSet,
     completeSet,
     setRepCount,
-    completeEditedSet: (reps: number) => logSetOnce(() => logCompletedSet(reps)),
-    beginRepEdit() {
-      const tracker = setRepTrackerRef.current;
-      const current = setLogGuard(tracker, workoutStartSeqRef);
-      const session = sharedSessionIdRef.current;
-      const original = tracker.setReps;
-      return () => current() && session === sharedSessionIdRef.current && setKey === setKeyRef.current &&
-        original === tracker.setReps && !telemetryRef.current.weight_enabled && !completeSetInFlightRef.current;
-    },
     setGeneration,
     resetReps,
     repConfirm,

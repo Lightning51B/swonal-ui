@@ -18,22 +18,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TrainingProgramsTest {
-    @Test fun previewCannotStartAnotherOccurrenceOfTheSameTemplate() = runBlocking {
-        val db = SwonalDatabase(":memory:")
-        try {
-            val user = db.createUser("Alex")
-            val template = db.createTemplate(user.id, "Row", null, emptyList())
-            val plan = TrainingProgram(user.id,"Plan",listOf(listOf(template.id,template.id)),
-                id = java.util.UUID.randomUUID().toString(), createdAtMs = 10)
-            db.applyPulledSync(SyncPullResponse(programs = listOf(plan)))
-            val fresh = db.listPrograms(user.id).single()
-            assertEquals(template.id,db.currentProgramTemplate(user.id,plan.id,template.id,fresh)?.id)
-            assertEquals(null,db.currentProgramTemplate(user.id,plan.id,template.id,fresh.copy(completed = 1)))
-            val changed = fresh.copy(run = fresh.state.copy(revision = fresh.state.revision + 1))
-            assertEquals(null,db.currentProgramTemplate(user.id,plan.id,template.id,changed))
-        } finally { db.close() }
-    }
-
     @Test
     fun nativeTemplatesAreInertForLegacyDatabaseReadersAndSurviveRoundTrips() = runBlocking {
         val root = java.nio.file.Files.createTempDirectory("native-template").toFile()

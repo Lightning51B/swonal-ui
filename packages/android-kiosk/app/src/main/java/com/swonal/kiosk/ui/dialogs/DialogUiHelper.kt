@@ -1,6 +1,5 @@
 package com.swonal.kiosk.ui.dialogs
 
-import com.swonal.kiosk.ui.views.consoleBack
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
@@ -74,7 +73,6 @@ abstract class BaseSwonalDialog : DialogFragment() {
 
     protected open val maxDialogWidthDp: Int = 460
     protected open val cancelableOnOutside: Boolean = true
-    protected open val preparingPage: Boolean get() = false
     protected open val isFullScreen: Boolean = false
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -89,7 +87,6 @@ abstract class BaseSwonalDialog : DialogFragment() {
 
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                 IdleActivityTracker.noteActivity()
-                if (preparingPage) return true
                 if (dismissKeyboardOnOutsideTap && ev.actionMasked == MotionEvent.ACTION_UP) {
                     val editor = currentFocus as? EditText
                     if (editor != null) {
@@ -152,9 +149,6 @@ abstract class BaseSwonalDialog : DialogFragment() {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             window.setBackgroundDrawable(ColorDrawable(palette.bgCanvas))
             window.setDimAmount(0f)
-            if (this is WorkoutLibraryDialog || this is TrainingHomeDialog || this is SessionPageDialog || this is AppSettingsDialog) {
-                window.setWindowAnimations(0)
-            }
             applyImmersiveFlags(window)
         } else {
             val dm = resources.displayMetrics
@@ -202,6 +196,7 @@ abstract class BaseSwonalDialog : DialogFragment() {
         rightContent: View? = null
     ): LinearLayout {
         val p = palette
+        val d = resources.displayMetrics.density
         return LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(p.bgDialog)
@@ -215,9 +210,23 @@ abstract class BaseSwonalDialog : DialogFragment() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(24), dp(18), dp(24), dp(18))
 
-                addView(makeBackButton("Kiosk") { dismiss() }, LinearLayout.LayoutParams(-2, dp(54)).apply {
-                    marginEnd = dp(18)
-                })
+                val backBtn = TextView(requireContext()).apply {
+                    text = "← Kiosk"
+                    textSize = 14f
+                    typeface = SwonalFonts.sansBold(requireContext())
+                    setTextColor(p.textPrimary)
+                    gravity = Gravity.CENTER
+                    background = p.elevatedPillDrawable(d, 12f)
+                    setPadding(dp(18), dp(10), dp(18), dp(10))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { dismiss() }
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        dp(44)
+                    ).apply { marginEnd = dp(18) }
+                }.also { PressFeedback.attachSingle(it) }
+                addView(backBtn)
 
                 val titleCol = LinearLayout(requireContext()).apply {
                     orientation = LinearLayout.VERTICAL
@@ -391,9 +400,6 @@ abstract class BaseSwonalDialog : DialogFragment() {
             setOnClickListener { onClick() }
         }.also { PressFeedback.attachSingle(it) }
     }
-
-    protected fun makeBackButton(destination: String, action: () -> Unit) =
-        consoleBack(requireContext(), palette, destination, action = action)
 
     protected fun makePillButton(
         label: String,

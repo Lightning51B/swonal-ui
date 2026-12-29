@@ -352,7 +352,6 @@ export interface MusicDevice {
 }
 
 export interface RoutineStep {
-  itemIndex?: number;
   note?: string | null;
   targetSeconds?: number | null;
   sourceSet?: string | null;

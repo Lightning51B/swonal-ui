@@ -8,14 +8,13 @@ interface Props {
   onSelect: (id: string) => void;
   weightEnabled: boolean;
   compact?: boolean;
-  singleTrigger?: boolean;
 }
 
-export function ProfileSwitcher({ users, activeUserId, onSelect, weightEnabled, compact = false, singleTrigger = false }: Props) {
+export function ProfileSwitcher({ users, activeUserId, onSelect, weightEnabled, compact = false }: Props) {
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const dropdown = users.length > 2 || (singleTrigger && users.length > 0);
+  const dropdown = users.length > 2;
   const expanded = dropdown && open && !weightEnabled;
 
   useEffect(() => {

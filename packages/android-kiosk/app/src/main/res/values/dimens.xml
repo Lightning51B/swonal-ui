@@ -5,20 +5,18 @@
     <dimen name="kiosk_card_radius">18dp</dimen>
     <dimen name="kiosk_pill_radius">12dp</dimen>
     <!-- Form demo slot in the exercise card: fixed, so showing or closing the demo moves nothing -->
-    <dimen name="kiosk_form_demo_height">534dp</dimen>
+    <dimen name="kiosk_form_demo_width">330dp</dimen>
+    <dimen name="kiosk_form_demo_height">200dp</dimen>
     <!-- Setup card body: two headings and three rows of 48dp mode buttons -->
     <dimen name="kiosk_setup_height">198dp</dimen>
-    <dimen name="kiosk_dial_size">414dp</dimen>
+    <dimen name="kiosk_dial_size">450dp</dimen>
     <!-- Below this, optional rows fold to make room (WorkoutColumnLayout) -->
     <dimen name="kiosk_dial_min_size">220dp</dimen>
     <!-- The rest timer's one row of 48dp targets; the telemetry slot is never shorter while it shows -->
     <dimen name="kiosk_rest_timer_height">56dp</dimen>
-    <dimen name="kiosk_cable_width">120dp</dimen>
-    <dimen name="kiosk_cable_height">352dp</dimen>
+    <dimen name="kiosk_cable_width">100dp</dimen>
+    <dimen name="kiosk_cable_height">410dp</dimen>
     <dimen name="kiosk_weight_btn_height">54dp</dimen>
     <dimen name="kiosk_weight_btn_lg_width">72dp</dimen>
     <dimen name="kiosk_weight_btn_sm_width">66dp</dimen>
-    <dimen name="kiosk_hidden_demo_height">172dp</dimen>
-    <dimen name="kiosk_tall_cable_height">590dp</dimen>
-    <dimen name="kiosk_dial_margin">48dp</dimen>
 </resources>

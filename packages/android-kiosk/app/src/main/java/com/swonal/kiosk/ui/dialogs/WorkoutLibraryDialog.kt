@@ -1,15 +1,7 @@
 package com.swonal.kiosk.ui.dialogs
 
-import com.swonal.kiosk.ui.PageLoading
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import com.swonal.kiosk.ui.views.LoadingIndicator
-import com.swonal.kiosk.ui.views.ExerciseBrowser
-import com.swonal.kiosk.ui.views.FormDemoImage
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
-import com.swonal.kiosk.ui.MainActivity
-import com.swonal.kiosk.ui.views.ArmGuidePair
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -19,7 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
-import android.widget.GridView
+import android.widget.ListView
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.Space
@@ -31,8 +23,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.swonal.kiosk.R
 import com.swonal.kiosk.ui.ProgramWeekView
-import com.swonal.kiosk.ui.ProgramWeek
-import com.swonal.kiosk.ui.programWorkoutName
 import com.swonal.kiosk.db.ProgramRun
 import com.swonal.kiosk.db.ShelfEdit
 import com.swonal.kiosk.db.ProgramShelf
@@ -41,11 +31,6 @@ import com.swonal.kiosk.db.shelfFilterKey
 import com.swonal.kiosk.db.DAY_MS
 import com.swonal.kiosk.db.calendarDays
 import com.swonal.kiosk.db.localDay
-import com.swonal.kiosk.db.LibraryWorkout
-import com.swonal.kiosk.ui.views.MovementPreview
-import com.swonal.kiosk.ui.views.PreviewMove
-import com.swonal.kiosk.ui.views.WorkoutBrowser
-import com.swonal.kiosk.ui.views.WorkoutCard
 import com.swonal.kiosk.db.LibraryDay
 import com.swonal.kiosk.db.LibraryProgram
 import com.swonal.kiosk.db.standaloneWorkout
@@ -76,11 +61,8 @@ import com.swonal.kiosk.model.Units
 import com.swonal.kiosk.model.UnknownExerciseException
 import com.swonal.kiosk.model.WorkoutBlock
 import com.swonal.kiosk.model.WorkoutTemplate
-import com.swonal.kiosk.model.RoutineStep
-import com.swonal.kiosk.net.KioskUiState
 import com.swonal.kiosk.theme.SwonalFonts
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -100,21 +82,7 @@ import kotlinx.coroutines.withContext
  */
 class WorkoutLibraryDialog : BaseSwonalDialog() {
 
-    private val fromLift get() = arguments?.getBoolean("fromLift") == true
-    private val homeOwner get() = arguments?.getString("homeOwner")
-    override val isFullScreen get() = homeOwner != null
-    private var initialEntry: String? = null
-    private var catalogParent = CatalogParent.MY_PROGRAMS
-
-    private fun returnToLift() {
-        if (homeOwner != null) {
-            (parentFragmentManager.findFragmentByTag(TrainingHomeDialog.TAG) as? TrainingHomeDialog)
-                ?.dismissAllowingStateLoss()
-        }
-        dismiss()
-    }
-
-    override val maxDialogWidthDp: Int = 680
+    override val isFullScreen = true
     override val dismissKeyboardOnOutsideTap = true
 
     private fun searchInput(hint: String, initial: String = "") = makeInput(hint, initial).apply {
@@ -136,7 +104,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private var recoveryAction: Pair<String, View>? = null
     private var highLoad = emptyList<String>()
     private var scores = emptyList<com.swonal.kiosk.strength.StrengthPoint>()
-    private var shelfMode="Recommended"
+    private var shelfMode="All"
     private var shelfUser=""
     private var libraryStars=emptySet<String>()
     private var recentPrograms=emptyList<String>()
@@ -183,25 +151,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     private var programQuery = ""
     private var programInitial: String? = null
-    private var listMode = false
-    private var sortMode = ""
+    private var expandedGoal: String? = null
+    private val goalPositions = GoalPositions()
     private var resultPosition = 0
     private var resultOffset = 0
     private var searchIndex: ProgramSearch? = null
-    private var workoutBack: (() -> Unit)? = null
-    private var libraryHeading: TextView? = null
-    private var libraryBack: TextView? = null
-    private lateinit var transition: PageLoading
-    override val preparingPage get() = isFullScreen && ::transition.isInitialized && transition.waiting
-
-    private fun beginPage(status: String) {
-        if (isFullScreen && repo.workoutScreenMayChange()) transition.begin(status)
-    }
-
-    private fun pageReady() {
-        if (preparingPage) transition.ready { isAdded && canBrowse(repo.uiStateFlow.value) }
-    }
-
     private lateinit var libraryFrame: FrameLayout
     private var catalogJob: kotlinx.coroutines.Job? = null
 
@@ -209,17 +163,12 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         (dialog?.currentFocus as? android.widget.EditText)?.let { dismissKeyboard(it) }
         catalogJob?.cancel()
         if (libraryFrame.childCount < 2) return
-        restorePreview = null
-        previewOrigin = 0
-        libraryFrame.removeViews(1,libraryFrame.childCount-1)
+        libraryFrame.removeViewAt(1)
         libraryFrame.getChildAt(0).visibility = View.VISIBLE
-        if (isFullScreen) return
-        val metrics = resources.displayMetrics
-        dialog?.window?.setLayout(dp(maxDialogWidthDp).coerceAtMost((metrics.widthPixels * .92f).toInt()), -2)
     }
 
     private val programFilters = Array(8) { "" }
-    private var selectedTab = 0 // 0 = Routines, 1 = Exercises, 2 = Programs
+    private var selectedTab = 0 // -1 = Home, 0 = Routines, 1 = Exercises, 2 = Programs
     private var selectedLifterFilter: String = "ACTIVE" // "ACTIVE", "ALL", or specific userId
     private var showArchived = false
     private var searchQuery = ""
@@ -231,117 +180,90 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     /** A copy is being written: further copy taps are ignored until it finishes. */
     private var copyInFlight = false
 
-    private lateinit var tabPrograms: TextView
-    private lateinit var tabRoutines: TextView
-    private lateinit var tabExercises: TextView
+    private lateinit var header: LinearLayout
     private lateinit var contentContainer: LinearLayout
+    private var fromHome = false
+    private var openWorkouts = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        val ui = repo.uiStateFlow.value
-        initialEntry = arguments?.getString("entry")
-        selectedTab = when (initialEntry) {
-            HomeLibrary.EXERCISES.name -> 1
-            HomeLibrary.WORKOUTS.name, HomeLibrary.PROGRAMS.name -> 2
-            else -> if (arguments?.getBoolean("calendar") == true) 2 else 0
+        fromHome = savedInstanceState?.getBoolean("fromHome") ?: (arguments?.getBoolean("home") == true)
+        selectedTab = savedInstanceState?.getInt("page") ?: when {
+            fromHome -> -1
+            arguments?.getBoolean("calendar") == true -> 2
+            else -> 0
         }
-        showingDay = arguments?.containsKey("date") == true
-        val root = createCardRoot(18)
-        if (!isFullScreen) root.addView(createDialogHeader("Workout Library"))
-
-        val tabRow = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
-        }
-        tabRoutines = makePillButton(routinesTabLabel(), active = true) {
-            selectedTab = 0
-            copySourceId = null
-            renderContent()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) }
-        }
-        tabExercises = makePillButton("Free Lift Catalog (${ui.exercises.size})", active = false) {
-            selectedTab = 1
-            copySourceId = null
-            renderContent()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
-        }
-        tabRow.addView(tabRoutines)
-        tabRow.addView(tabExercises)
-        tabPrograms = makePillButton("Programs") {
-            selectedTab = 2
-            renderContent()
-        }
-        tabRow.addView(tabPrograms, LinearLayout.LayoutParams(0, dp(48), 0.75f).apply { marginStart = dp(8) })
-        if (isFullScreen) {
-            libraryBack = makeBackButton(if (fromLift) "Free Lift" else "Home") {
-                workoutBack?.invoke() ?: dismiss()
-            }
-            root.addView(libraryBack, -2, dp(64))
-            if (arguments?.getString("planId") == null) {
-                libraryHeading = pageTitle(when(initialEntry) {
-                    HomeLibrary.EXERCISES.name -> "Exercise library"
-                    HomeLibrary.WORKOUTS.name -> "Choose a workout"
-                    HomeLibrary.PROGRAMS.name -> "Explore programs"
-                    else -> "Your routines"
-                },40)
-                root.addView(libraryHeading)
-            }
-        } else root.addView(tabRow)
-
-        contentContainer = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-        if (isFullScreen) {
-            root.addView(android.widget.ScrollView(requireContext()).apply { addView(contentContainer) },
-                LinearLayout.LayoutParams(-1, 0, 1f))
-        } else root.addView(wrapScrollable(contentContainer, 720))
-
-        libraryFrame = FrameLayout(requireContext()).apply { addView(root, -1, if (isFullScreen) -1 else -2) }
-        if (isFullScreen) {
-            transition = PageLoading(libraryFrame, palette)
-            transition.begin(when (initialEntry) {
-                HomeLibrary.EXERCISES.name -> "Loading exercises…"
-                HomeLibrary.PROGRAMS.name -> "Loading programs…"
-                HomeLibrary.WORKOUTS.name -> "Loading workouts…"
-                else -> "Loading routines…"
-            })
-        }
+        showingDay = savedInstanceState?.getBoolean("day") ?: (arguments?.containsKey("date") == true)
+        openWorkouts = savedInstanceState?.getBoolean("workouts") == true
+        val root = createFullScreenRoot().apply { setPadding(dp(18), dp(18), dp(18), dp(18)) }
+        header = LinearLayout(requireContext()).apply { gravity = Gravity.CENTER_VERTICAL }
+        root.addView(header, -1, -2)
+        contentContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(android.widget.ScrollView(requireContext()).apply { addView(contentContainer) },
+            LinearLayout.LayoutParams(-1, 0, 1f))
+        libraryFrame = FrameLayout(requireContext()).apply { addView(root, -1, -1) }
         renderContent()
-        if (selectedTab != 2) pageReady()
-        return if (isFullScreen) transition.surface else libraryFrame
+        return libraryFrame
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("fromHome", fromHome)
+        outState.putInt("page", selectedTab)
+        outState.putBoolean("day", showingDay)
+        outState.putBoolean("workouts", openWorkouts)
+    }
+
+    private fun navigate(page: Int, workouts: Boolean = false) {
+        val state = repo.uiStateFlow.value
+        if (!isResumed || state.authRequired || state.authChecking || state.safetyEvent != null ||
+            repo.isWeightCurrentlyEngaged()) return
+        fromHome = true
+        selectedTab = page
+        openWorkouts = workouts
+        showingDay = false
+        copySourceId = null
+        renderContent()
+    }
+
+    private fun renderHome() {
+        val ui = repo.uiStateFlow.value
+        val ongoing = ui.sessionState.activeSessionId != null || ui.routineSteps.isNotEmpty() ||
+            ui.sessionState.partnerModeEnabled || ui.sessionState.queuedWorkout != null
+        contentContainer.programRow(makePillButton(if (ongoing) "Return to training" else "Free Lift") { dismiss() })
+        contentContainer.programRow(makePillButton(routinesTabLabel()) { navigate(0) })
+        contentContainer.programRow(makePillButton("Exercises (${ui.exercises.size})") { navigate(1) })
+        contentContainer.programRow(makePillButton("Programs") { navigate(2) })
+        contentContainer.programRow(makePillButton("Workouts") { navigate(2, workouts = true) })
+        contentContainer.programRow(makePillButton("Progress") {
+            com.swonal.kiosk.ui.history.HistoryEntry.show(parentFragmentManager, app)
+        })
     }
 
     private fun renderContent() {
-        clearWorkoutNavigation()
-        browser?.stopDemo()
-        browser = null
         recoveryAction = null
+        shelfWatch?.cancel()
         closeCatalog()
         searchIndex = null
-        val p = palette
-        val d = resources.displayMetrics.density
-        tabRoutines.text = routinesTabLabel()
-        tabRoutines.background = if (selectedTab == 0) p.accentPillDrawable(d, 10f) else p.elevatedPillDrawable(d, 10f)
-        tabRoutines.setTextColor(if (selectedTab == 0) p.accentTextColor else p.textPrimary)
-        tabExercises.background = if (selectedTab == 1) p.accentPillDrawable(d, 10f) else p.elevatedPillDrawable(d, 10f)
-        tabExercises.setTextColor(if (selectedTab == 1) p.accentTextColor else p.textPrimary)
-
+        header.removeAllViews()
+        if (selectedTab != -1) {
+            header.addView(makePillButton("← Home") { navigate(-1) },
+                LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(12) })
+        }
+        val title = when (selectedTab) {
+            -1 -> "Home"
+            0 -> routinesTabLabel()
+            1 -> "Free Lift Catalog"
+            else -> if (openWorkouts) "Workouts" else "Programs"
+        }
+        header.addView(createDialogHeader(title), LinearLayout.LayoutParams(0, -2, 1f))
+        (contentContainer.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
         contentContainer.removeAllViews()
-        tabPrograms.background = if (selectedTab == 2) p.accentPillDrawable(d, 10f) else p.elevatedPillDrawable(d, 10f)
-        tabPrograms.setTextColor(if (selectedTab == 2) p.accentTextColor else p.textPrimary)
         when (selectedTab) {
+            -1 -> renderHome()
             0 -> renderRoutinesTab()
             1 -> renderExercisesTab()
             else -> renderPrograms()
@@ -350,31 +272,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        dialog?.setOnKeyListener { _,key,event ->
-            val inCatalog = libraryFrame.childCount == 2 && previewOrigin == 0 && selectedTab == 2 && workoutBack == null
-            if (key != android.view.KeyEvent.KEYCODE_BACK || (!isFullScreen && !inCatalog)) false
-            else if (inCatalog) {
-                // Calendar hosts the same catalog in a regular dialog.
-                if (event.action == android.view.KeyEvent.ACTION_UP) backFromCatalog()
-                true
-            } else if (preparingPage) {
-                if (event.action == android.view.KeyEvent.ACTION_UP) dismiss()
-                true
-            } else if (libraryFrame.childCount == 1) {
-                if (workoutBack != null) {
-                    if (event.action == android.view.KeyEvent.ACTION_UP) workoutBack?.invoke()
-                    true
-                } else if (browser?.inGroup != true) {
-                    if (event.action == android.view.KeyEvent.ACTION_UP) dismiss()
-                    true
-                } else {
-                    if (event.action == android.view.KeyEvent.ACTION_UP) browser?.allGroups()
-                    true
-                }
-            } else {
-                if (event.action == android.view.KeyEvent.ACTION_UP) closePage()
-                true
+        val owner = repo.uiStateFlow.value.activeUser?.id
+        dialog?.setOnKeyListener { _, key, event ->
+            if (key != android.view.KeyEvent.KEYCODE_BACK || selectedTab == -1 ||
+                (!fromHome && libraryFrame.childCount == 1)) return@setOnKeyListener false
+            if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) {
+                if (libraryFrame.childCount > 1) renderContent() else navigate(-1)
             }
+            true
         }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -385,8 +290,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (it.weightEnabled) dismissAllowingStateLoss() else refreshRecoveryAction()
                 } }
                 launch { repo.uiStateFlow.collect {
-                    if (isFullScreen && (!canBrowse(it) || it.safetyEvent != null)) {
-                        transition.clear()
+                    if (it.authRequired || it.safetyEvent != null || it.sessionState.queuedWorkout != null ||
+                        (fromHome && it.activeUser?.id != owner)) {
                         dismissAllowingStateLoss()
                         return@collect
                     }
@@ -406,25 +311,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
-    private fun clearWorkoutNavigation() {
-        workoutBack = null
-        libraryHeading?.visibility = View.VISIBLE
-        libraryBack?.text = if (fromLift) "Free Lift" else "Home"
-        libraryBack?.setPadding(0,0,0,0)
-    }
-
     override fun onDestroyView() {
-        if (::transition.isInitialized) transition.clear()
-        restorePreview = null
-        libraryBack = null
-        libraryHeading = null
-        clearWorkoutNavigation()
-        browser?.stopDemo()
-        browser = null
         recoveryAction = null
-        if (isFullScreen) {
-            (parentFragmentManager.findFragmentByTag(TrainingHomeDialog.TAG) as? TrainingHomeDialog)?.refreshPrograms()
-        }
         super.onDestroyView()
     }
 
@@ -458,7 +346,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     private fun LinearLayout.programRow(child: View) {
-        child.minimumHeight = maxOf(child.minimumHeight,dp(if (isFullScreen) 64 else 48))
+        child.minimumHeight = dp(48)
         addView(child, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
 
@@ -466,7 +354,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         plan: TrainingProgram,
         templates: Map<String, WorkoutTemplate>,
         initialDay: Long? = null,
-        resumeId: String? = null,
         bindPicker: (ProgramWeekView) -> Unit = {}
     ): LinearLayout {
         val panel = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
@@ -479,10 +366,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             exercises.mapValues { it.value.muscleGroup }, initialDay,
             onSelection = { preview.removeAllViews() }
         ) { day ->
-            val next = templates[plan.nextActiveTemplateId()]
-            if (isFullScreen && initialDay == null && next != null && dates.getOrNull(plan.completed) == day) {
-                preview(next, plan, resumeId)
-            } else if (preview.childCount > 0) {
+            if (preview.childCount > 0) {
                 preview.removeAllViews()
             } else {
                 fun show(id: String?, history: List<String>?) {
@@ -511,7 +395,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
-    private fun LinearLayout.weekdays(selected: MutableSet<Int>, large: Boolean = false, changed: () -> Unit = {}) {
+    private fun LinearLayout.weekdays(selected: MutableSet<Int>, changed: () -> Unit = {}) {
         val row = LinearLayout(requireContext())
         fun draw() {
             row.removeAllViews()
@@ -520,13 +404,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (!selected.add(i)) selected.remove(i)
                     draw()
                     changed()
-                }.apply { if (large) textSize = 20f }, LinearLayout.LayoutParams(0,dp(52),1f).apply {
-                    if (large && i > 0) marginStart = dp(6)
-                })
+                },LinearLayout.LayoutParams(0,dp(52),1f))
             }
         }
-        if (large) addView(pageTitle("Training days  ·  Leave blank for the suggested schedule", 21))
-        else addView(makeSectionLabel("Training days · Leave empty for recommended cadence"))
+        addView(makeSectionLabel("Training days · Leave empty for recommended cadence"))
         draw()
         programRow(row)
     }
@@ -621,7 +502,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     val current = r.uiStateFlow.value.templates.firstOrNull { it.id == tpl.id && it.userId == plan.userId }
                     if (current == null) renderContent()
                     else {
-                        preview(current)
+                        r.startWorkoutTemplate(current)
+                        dismiss()
                     }
                 }
             })
@@ -680,9 +562,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     private fun renderPrograms() {
-        val entry = initialEntry
-        catalogParent = CatalogParent.forEntry(entry, arguments?.getString("planId"))
-        initialEntry = null
         val r = repo
         val state = r.uiStateFlow.value
         renderedProgramUserId = state.activeUser?.id
@@ -707,7 +586,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 if (current()) {
                     host.removeAllViews()
                     host.addView(makeSectionLabel("Could not load programs"))
-                    pageReady()
                 }
                 return@launch
             }
@@ -731,11 +609,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (current() && isFullScreen && arguments?.getString("planId") == activePlan?.id) {
-                    host.programRow(makePillButton("Could not check saved progress. Retry") { renderContent() })
-                    pageReady()
-                    return@launch
-                }
                 null
             }
             if (!current()) return@launch
@@ -746,18 +619,15 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (current()) {
-                    host.programRow(makePillButton("Could not load program preferences · Retry") { renderContent() })
-                    pageReady()
-                }
+                if (current()) host.addView(makeSectionLabel("Could not load program preferences"))
                 return@launch
             }
             if (!current()) return@launch
             if (shelfUser != user.id) {
                 programQuery = ""
                 programInitial = null
-                shelfMode = "Recommended"
-                sortMode = ""
+                shelfMode = "All"
+                expandedGoal = null
                 resultPosition = 0
                 resultOffset = 0
             }
@@ -766,44 +636,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             scores = loadedScores
             applyShelf(shelf)
             enrollmentHistory=plans
-            if (entry == HomeLibrary.WORKOUTS.name) {
-                showWorkouts(host, fromHome = true)
-                return@launch
-            }
-            if (catalogParent == CatalogParent.HOME) {
-                host.post { if (current()) loadLibrary(host) }
+            if (openWorkouts) {
+                showWorkouts(host)
                 return@launch
             }
             val focus = plans.find { it.id == arguments?.getString("planId") }
             if (showingDay && focus != null) {
                 val templates = r.uiStateFlow.value.templates.filter { it.userId == user.id }.associateBy { it.id }
-                val date = requireArguments().getLong("date")
-                val next = templates[focus.nextActiveTemplateId()]
-                val interrupted = resumeId.takeIf { focus.id == activePlan?.id }
-                if (isFullScreen && next != null &&
-                    focus.calendarDays(localDay(System.currentTimeMillis())).getOrNull(focus.completed) == date) {
-                    showingDay = false
-                    host.addView(pageTitle(focus.name,38))
-                    host.addView(programCard(focus, plans, templates, true, interrupted))
-                    host.post {
-                        if (current() && host.isShown) {
-                            preview(next,focus,interrupted)
-                            pageReady()
-                        }
-                    }
-                    return@launch
-                }
-                renderProgramDay(host, focus, date, templates,
-                    resumeId.takeIf { focus.id == activePlan?.id })
-                pageReady()
-                return@launch
-            }
-            if (isFullScreen && focus != null) {
-                val templates = r.uiStateFlow.value.templates.filter { it.userId == user.id }.associateBy { it.id }
-                host.addView(pageTitle(focus.name,38))
-                host.addView(programCard(focus,plans,templates,true,resumeId.takeIf { focus.id == activePlan?.id }))
-                host.programRow(makePillButton("Explore programs") { loadLibrary(host) })
-                pageReady()
+                renderProgramDay(host, focus, requireArguments().getLong("date"), templates)
                 return@launch
             }
             if (plans.isNotEmpty()) host.addView(makeSectionLabel("${user.name} · Training calendar"))
@@ -831,11 +671,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 cards.add(plan to card)
                 host.addView(card)
             }
-            pageReady()
         }
     }
 
-    private fun renderProgramDay(host: LinearLayout, focus: TrainingProgram, date: Long, templates: Map<String, WorkoutTemplate>, resumeId: String?) {
+    private fun renderProgramDay(host: LinearLayout, focus: TrainingProgram, date: Long, templates: Map<String, WorkoutTemplate>) {
         val r = repo
         val label = java.text.SimpleDateFormat("EEEE, MMM d", java.util.Locale.getDefault()).apply {
             timeZone = java.util.TimeZone.getTimeZone("UTC")
@@ -850,7 +689,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     val current = r.uiStateFlow.value.templates.firstOrNull { it.id == tpl.id && it.userId == focus.userId }
                     if (current == null) renderContent()
                     else {
-                        preview(current)
+                        r.startWorkoutTemplate(current)
+                        dismiss()
                     }
                 }
             })
@@ -863,12 +703,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 val steps = done?.exercises ?: Units.flattenTemplateBlocks(template?.blocks.orEmpty()).map { item ->
                     val exercise = exercises[item.exerciseId]
                     listOfNotNull(item.sourceSet, item.note, exercise?.name ?: "Unavailable", item.targetLabel(),
-                        exercise?.let { r.uiStateFlow.value.accessoryFor(it, item) } ?: item.accessory, item.mode).joinToString(" · ")
+                        item.accessory ?: exercise?.accessory, item.mode).joinToString(" · ")
                 }
                 host.addView(makeCardHeading(if (done == null) "Workout ${index + 1}" else if(done.skipped) "Skipped" else "✓ Completed", template?.name))
-                if (isFullScreen && index == focus.completed && template != null && focus.nextActiveTemplateId() == template.id) {
-                    host.programStartActions(focus, template, resumeId)
-                }
                 steps.forEachIndexed { i, step -> host.addView(makeSectionLabel("${i + 1}. $step")) }
             }
         }
@@ -882,36 +719,32 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        if (isFullScreen && expanded) {
-            card.addView(pageTitle("${plan.level} · ${plan.weeks.size} weeks · ${plan.completed}/${days.size} complete",22))
-        } else card.programRow(makePillButton("${plan.name}\n${plan.level} · ${plan.weeks.size} wk · ${plan.history.count { !it.skipped }}/${days.size} complete · ${if(plan.completed==days.size) "Finished" else plan.state.status}") {
+        card.programRow(makePillButton("${plan.name}\n${plan.level} · ${plan.weeks.size} wk · ${plan.history.count { !it.skipped }}/${days.size} complete · ${if(plan.completed==days.size) "Finished" else plan.state.status}") {
             details.visibility = if (details.visibility == View.GONE) View.VISIBLE else View.GONE
         })
         card.addView(details)
         if (expanded) {
             details.visibility = View.VISIBLE
         }
-        details.programRow(programCalendar(plan, templates, resumeId = resumeId))
-        val compact = isFullScreen && expanded
-        val management = if (compact) LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        } else details
-        management.runControls(plan,plans,templates)
+        details.programRow(programCalendar(plan, templates))
+        details.runControls(plan,plans,templates)
         val next = templates[days.getOrNull(plan.completed)]
         if (next != null && plan.state.status=="active") {
-            details.programStartActions(plan, next, resumeId)
-            if (compact && resumeId != null) {
-                management.programRow(makePillButton("Start from the beginning") { preview(next, plan) })
+            if (resumeId != null) {
+                val button = makeAccentButton("Resume interrupted workout") {
+                    if (canRecover(plan.userId)) startCurrentProgramWorkout(plan, next.id, resumeId)
+                }.apply {
+                    isEnabled = canRecover(plan.userId)
+                    alpha = if (isEnabled) 1f else 0.5f
+                }
+                recoveryAction = plan.userId to button
+                details.programRow(button)
             }
+            details.programRow(makeAccentButton("Start next · ${next.name}") {
+                startCurrentProgramWorkout(plan, next.id)
+            })
         } else details.addView(makeSectionLabel(if (plan.completed == days.size) "Program complete" else plan.state.status))
-        if (compact) {
-            details.programRow(makePillButton("Manage program and schedule") {
-                management.visibility = if (management.visibility == View.GONE) View.VISIBLE else View.GONE
-            }.apply { minimumHeight = dp(64); textSize = 20f })
-            details.addView(management)
-        }
-        if (plan.description.isNotEmpty()) management.addView(makeCardHeading("About", plan.description))
+        if (plan.description.isNotEmpty()) details.addView(makeCardHeading("About", plan.description))
         var day = 0
         plan.weeks.forEachIndexed { i, week ->
             val lines = week.mapIndexed { j, id ->
@@ -924,45 +757,19 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 day++
                 "D${j + 1}   ${templates[id]?.name ?: "Unavailable"}$status"
             }
-            management.addView(makeCardHeading("Week ${i + 1}", lines.joinToString("\n")))
+            details.addView(makeCardHeading("Week ${i + 1}", lines.joinToString("\n")))
         }
         return card
     }
 
-    private fun LinearLayout.programStartActions(plan: TrainingProgram, next: WorkoutTemplate, resumeId: String?) {
-        if (isFullScreen) {
-            programRow(makeAccentButton("Continue workout") { preview(next, plan, resumeId) }.apply {
-                minimumHeight = dp(76)
-                textSize = 26f
-            })
-            return
-        }
-        if (resumeId != null) {
-            val button = makeAccentButton("Resume interrupted workout") {
-                if (canRecover(plan.userId)) startCurrentProgramWorkout(plan, next.id, resumeId)
-            }.apply {
-                isEnabled = canRecover(plan.userId)
-                alpha = if (isEnabled) 1f else 0.5f
-            }
-            recoveryAction = plan.userId to button
-            programRow(button)
-        }
-        programRow(makeAccentButton("Start next · ${next.name}") { startCurrentProgramWorkout(plan, next.id) })
-    }
-
     private fun startCurrentProgramWorkout(plan: TrainingProgram, expectedId: String, resumeId: String? = null) {
         val r = repo
-        fun ready(): Boolean {
-            if (!isAdded || !r.canEditProgramForActiveLifter(plan.userId)) return false
-            return if (isFullScreen || resumeId != null) canRecover(plan.userId) else true
-        }
-        if (!ready()) {
-            if (isFullScreen && isAdded) {
-                Toast.makeText(context, "Wait for the trainer to confirm weight off", Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
         val origin = contentContainer.getChildAt(0) ?: return
+        fun ready(): Boolean {
+            return isAdded && origin.parent == contentContainer && r.canEditProgramForActiveLifter(plan.userId) &&
+                (resumeId == null || canRecover(plan.userId))
+        }
+        if (!ready()) return
         val generation = r.exerciseSelectionGeneration()
         viewLifecycleOwner.lifecycleScope.launch {
             val template = try {
@@ -972,10 +779,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             } catch (_: Exception) {
                 null
             }
-            if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
-                origin !== contentContainer.getChildAt(0) || !origin.isShown) return@launch
+            if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
             if (template == null) renderContent()
-            else if (r.startWorkoutTemplateIfCurrent(template, generation, resumeId)) returnToLift()
+            else if (r.startWorkoutTemplateIfCurrent(template, generation, resumeId)) dismiss()
         }
     }
 
@@ -984,15 +790,55 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = position.toLong()
-        var open: (LibraryProgram) -> Unit = {}
-        var favorite: (LibraryProgram) -> Unit = {}
-        override fun getViewTypeCount() = 2
-        override fun getItemViewType(position: Int) = if (listMode) 1 else 0
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val tile = convertView as? CatalogTile ?: CatalogTile(parent.context, palette, listMode)
-            val plan = items[position]
-            tile.bind(plan, plan.id in libraryStars, { open(plan) }, { favorite(plan) })
-            return tile
+            val row = convertView as? ProgramRow ?: ProgramRow()
+            row.bind(items[position])
+            return row
+        }
+    }
+
+    private inner class ProgramRow : LinearLayout(requireContext()) {
+        private val colors = palette
+        private fun line(size: Float, bold: Boolean) = TextView(context).apply {
+            textSize = size
+            typeface = if (bold) SwonalFonts.sansExtraBold(context) else SwonalFonts.sansRegular(context)
+            setTextColor(if (bold) colors.textPrimary else colors.textMuted)
+            if (!bold) setPadding(0, dp(4), 0, 0)
+        }
+        private val title = line(19f, true)
+        private val schedule = line(15f, false)
+        private val time = line(16f, true)
+        private val level = line(15f, false)
+        init {
+            gravity = Gravity.CENTER_VERTICAL
+            background = colors.elevatedPillDrawable(resources.displayMetrics.density, 12f)
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+            addView(LinearLayout(context).apply {
+                orientation = VERTICAL
+                setPadding(0, 0, dp(12), 0)
+                addView(title)
+                addView(schedule)
+            }, LayoutParams(0, -2, 1f))
+            addView(LinearLayout(context).apply {
+                orientation = VERTICAL
+                gravity = Gravity.END
+                addView(time)
+                addView(level)
+            }, LayoutParams(-2, -2))
+            addView(line(28f, true).apply {
+                text = "›"
+                setPadding(dp(20), 0, 0, 0)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            })
+        }
+        fun bind(plan: LibraryProgram) {
+            title.text = plan.name
+            val weeks = if (plan.weeks == 1) "1 week" else "${plan.weeks} weeks"
+            val count = if (plan.workouts == 1) "1 workout" else "${plan.workouts} workouts"
+            schedule.text = listOfNotNull(weeks, "${plan.workoutsPerWeek}/wk", count, plan.goals).joinToString("   ·   ")
+            time.text = plan.maxSeconds?.takeIf { it > 0 }?.let { "Up to ${(it + 59) / 60} min" }.orEmpty()
+            time.visibility = if (time.text.isEmpty()) GONE else VISIBLE
+            level.text = plan.level
         }
     }
 
@@ -1012,24 +858,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         host.programRow(row)
     }
 
-    private fun showWorkouts(host: LinearLayout, fromHome: Boolean = false) {
+    private fun showWorkouts(host: LinearLayout) {
         host.removeAllViews()
         val userId = shelfUser
-        if (!isFullScreen) host.programRow(makeBackButton("Program library") { loadLibrary(host) })
-        val search = searchInput("Search workout, program, area or level").apply {
-            if (isFullScreen) { textSize = 23f; minimumHeight = dp(68) }
-        }
-        if (isFullScreen) {
-            libraryBack?.apply {
-                text = if (fromHome) "Home" else "Program library"
-                setPadding(dp(28),0,0,0)
-            }
-            libraryHeading?.visibility = View.GONE
-            workoutBack = { if (fromHome) dismiss() else loadLibrary(host) }
-        } else {
-            host.programRow(search)
-            host.addView(makeSectionLabel("Only your next scheduled workout counts toward progress"))
-        }
+        if (!openWorkouts) host.programRow(makePillButton("Back to programs") { loadLibrary(host) })
+        val search = searchInput("Search workout, program, area or level")
+        host.programRow(search)
+        host.addView(makeSectionLabel("Only your next scheduled workout counts toward progress"))
         val results = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         host.addView(results)
         fun ready() = isAdded && results.isAttachedToWindow && repo.uiStateFlow.value.activeUser?.id == userId &&
@@ -1050,68 +885,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             if (!ready()) return@launch
             if (workouts == null) {
                 results.addView(makeSectionLabel("Could not load workouts"))
-                results.programRow(makePillButton("Retry catalog") { if (ready()) showWorkouts(host,fromHome) })
-                pageReady()
+                results.programRow(makePillButton("Retry catalog") { if (ready()) showWorkouts(host) })
                 return@launch
             }
             var starting = false
-            fun select(workout: LibraryWorkout) {
-                if (starting || !ready() || !isResumed || parentFragmentManager.isStateSaved) return
-                dismissKeyboard(search)
-                starting = true
-                val generation = repo.exerciseSelectionGeneration()
-                viewLifecycleOwner.lifecycleScope.launch {
-                    try {
-                        val r = repo
-                        val tpl = withContext(NonCancellable) {
-                            check(ready())
-                            val saved = r.localEngine.db.standaloneWorkout(userId, workout.id) {
-                                r.canEditProgramForActiveLifter(userId)
-                            }
-                            r.notifyDirtySync()
-                            r.refreshAppState()
-                            r.emitLocalBroadcast("templates_updated")
-                            saved
-                        }
-                        if (ready() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                            generation == r.exerciseSelectionGeneration()) {
-                            if (isFullScreen) preview(tpl)
-                            else if (r.startWorkoutTemplateIfCurrent(tpl, generation)) returnToLift()
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        if (isAdded) Toast.makeText(requireContext(), "Workout unavailable. Check its movements.", Toast.LENGTH_LONG).show()
-                    } finally {
-                        starting = false
-                    }
-                }
-            }
-            if (isFullScreen) {
-                val cards = withContext(kotlinx.coroutines.Dispatchers.Default) { workouts.map(::WorkoutCard) }
-                repo.uiStateFlow.first { !it.authChecking || it.authRequired || it.activeUser?.id != userId }
-                if (!ready()) return@launch
-                val saved = repo.uiStateFlow.value.templates.filter { it.userId == userId && it.archivedAt == null }
-                val origin = if (fromHome) "Home" else "Program library"
-                val page = WorkoutBrowser(requireContext(),palette,search,cards,saved,
-                    navigate = { detail -> libraryBack?.text = if (detail) "Workouts" else origin },
-                    choose = ::select,
-                    preview = { if (ready() && !starting) { dismissKeyboard(search); preview(it) } })
-                workoutBack = {
-                    dismissKeyboard(search)
-                    when {
-                        page.inResults -> page.reset()
-                        fromHome -> dismiss()
-                        else -> loadLibrary(host)
-                    }
-                }
-                results.addView(page,-1,-2)
-                pageReady()
-                if (cards.isEmpty()) results.programRow(makePillButton("Retry catalog") {
-                    if (ready()) showWorkouts(host,fromHome)
-                })
-                return@launch
-            }
             fun render() {
                 val query = search.text.toString().trim()
                 val matches = workouts.filter {
@@ -1129,8 +906,36 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         val row = LinearLayout(requireContext()).apply { gravity = Gravity.CENTER_VERTICAL }
                         val meta = listOfNotNull(workout.area, workout.level,
                             workout.seconds?.let { "${(it + 59) / 60} min" }).joinToString(" · ")
-                        row.addView(makeCardHeading(workout.programs, "${workout.title}\n$meta"), LinearLayout.LayoutParams(0,-2,1f))
-                        row.addView(makePillButton("Start workout") { select(workout) }, LinearLayout.LayoutParams(dp(144),dp(52)))
+                        row.addView(makeCardHeading(workout.programs, "${workout.title}\n$meta"),
+                            LinearLayout.LayoutParams(0, -2, 1f))
+                        row.addView(makePillButton("Start workout") {
+                            if (starting || !ready()) return@makePillButton
+                            starting = true
+                            val generation = repo.exerciseSelectionGeneration()
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                try {
+                                    val r = repo
+                                    val tpl = withContext(NonCancellable) {
+                                        check(ready())
+                                        val saved = r.localEngine.db.standaloneWorkout(userId, workout.id) {
+                                            r.canEditProgramForActiveLifter(userId)
+                                        }
+                                        r.notifyDirtySync()
+                                        r.refreshAppState()
+                                        r.emitLocalBroadcast("templates_updated")
+                                        saved
+                                    }
+                                    if (ready() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                                        r.startWorkoutTemplateIfCurrent(tpl, generation)) dismiss()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    if (isAdded) Toast.makeText(requireContext(), "Workout unavailable. Check its movements.", Toast.LENGTH_LONG).show()
+                                } finally {
+                                    starting = false
+                                }
+                            }
+                        }, LinearLayout.LayoutParams(dp(144), dp(52)))
                         results.programRow(row)
                         shown++
                     }
@@ -1146,24 +951,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
-    private fun backFromCatalog() {
-        if (catalogParent == CatalogParent.HOME) {
-            dismiss()
-        } else {
-            beginPage("Loading programs…")
-            renderContent()
-        }
-    }
-
     private fun loadLibrary(host: LinearLayout) {
         val userId = shelfUser
         fun ready() = isAdded && host.isAttachedToWindow && repo.canEditProgramForActiveLifter(userId)
         if (!ready()) return
-        beginPage("Loading programs…")
-        clearWorkoutNavigation()
         host.removeAllViews()
-        host.programRow(makePillButton(catalogParent.label) {
-            if (isAdded && host.isAttachedToWindow && !repo.isWeightCurrentlyEngaged()) backFromCatalog()
+        host.programRow(makePillButton("My Programs") {
+            if (isAdded && host.isAttachedToWindow && !repo.isWeightCurrentlyEngaged()) renderContent()
         })
         val loading = makeSectionLabel("Loading program catalog…")
         host.addView(loading)
@@ -1191,25 +985,15 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         (contentContainer.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
         host.removeAllViews()
         if (plans.isEmpty()) {
-            programChoices(host, makePillButton(catalogParent.label) { backFromCatalog() })
+            programChoices(host, makePillButton("My Programs") { renderContent() })
             host.addView(makeCardHeading("Program catalog unavailable",
                 "Retry after importing a catalog, or create a program from saved routines."))
             host.programRow(makePillButton("Retry catalog") { loadLibrary(host) })
-            pageReady()
             return
         }
         val user = shelfUser
-        fun cornerGlow(x: Float, y: Float) = GradientDrawable().apply {
-            setGradientType(GradientDrawable.RADIAL_GRADIENT)
-            setGradientRadius(dp(213).toFloat())
-            setGradientCenter(x,y)
-            setColors(intArrayOf(ColorMath.withAlpha(palette.accentPrimary,.38f), android.graphics.Color.TRANSPARENT))
-        }
         val catalog = createFullScreenRoot().apply {
-            setPadding(dp(25), dp(35), dp(25), dp(68))
-            background = android.graphics.drawable.LayerDrawable(arrayOf(
-                android.graphics.drawable.ColorDrawable(palette.bgCanvas),
-                cornerGlow(1f,0f), cornerGlow(0f,1f)))
+            setPadding(dp(22), dp(20), dp(22), dp(14))
             isFocusableInTouchMode = true
         }
         libraryFrame.getChildAt(0).visibility = View.GONE
@@ -1218,124 +1002,89 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         catalog.requestFocus()
         fun ready() = isAdded && catalog.isAttachedToWindow && repo.uiStateFlow.value.activeUser?.id == user &&
             !repo.uiStateFlow.value.authRequired && !repo.uiStateFlow.value.authChecking && !repo.isWeightCurrentlyEngaged()
-        fun LinearLayout.slot(view: View, weight: Float, gap: Int = 10) {
-            addView(view, LinearLayout.LayoutParams(0,-1,weight).apply { if (childCount>0) marginStart = dp(gap) })
-            if (view is TextView) {
-                view.setPadding(dp(3),0,dp(3),0)
-                view.maxLines = 1
-                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
-                    view,11,view.textSize.div(resources.displayMetrics.scaledDensity).toInt().coerceAtLeast(14),1,
-                    android.util.TypedValue.COMPLEX_UNIT_SP)
-            }
-        }
-        fun LinearLayout.band(child: View, height: Int, gap: Int) {
-            addView(child, LinearLayout.LayoutParams(-1,dp(height)).apply { bottomMargin = dp(gap) })
-        }
-        fun button(title: String, active: Boolean = false, click: () -> Unit) =
-            makePillButton(title,active,onClick=click).apply { textSize = 20f }
-        val header = LinearLayout(requireContext())
-        header.slot(makeBackButton(catalogParent.label) {
-            if (ready()) backFromCatalog()
-        },196f)
-        header.slot(TextView(requireContext()).apply {
+        val header = LinearLayout(requireContext()).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(makePillButton("← My programs") { if (ready()) renderContent() }, LinearLayout.LayoutParams(-2, dp(50)))
+        header.addView(TextView(requireContext()).apply {
             text = "Program library"
             gravity = Gravity.CENTER
-            textSize = 33f
+            textSize = 26f
             setTextColor(palette.textPrimary)
-            typeface = SwonalFonts.interBlack(context)
-        },352f)
-        header.slot(button("Workouts") {
+            typeface = SwonalFonts.sansExtraBold(context)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(makePillButton("Workouts") {
             if (ready()) {
-                beginPage("Loading workouts…")
                 closeCatalog()
                 showWorkouts(host)
             }
-        },116f)
-        header.slot(createProgramButton().apply {
-            text = "+ Create"
-            textSize = 20f
-            background = palette.accentPillDrawable(resources.displayMetrics.density,10f)
-            setTextColor(palette.accentTextColor)
-        },118f)
-        header.slot(button("×") { dismiss() }.apply { textSize=34f; contentDescription="Close" },54f)
-        catalog.band(header,52,24)
-        val search = searchInput("Search programs, exercises or goals", programQuery).apply {
-            textSize = 23f
-            setPadding(dp(24),0,dp(12),0)
-            compoundDrawablePadding = dp(18)
-            setCompoundDrawablesWithIntrinsicBounds(CatalogIcon("search",palette.textPrimary,dp(32)),null,null,null)
+        }, LinearLayout.LayoutParams(-2, dp(50)))
+        header.addView(createProgramButton(), LinearLayout.LayoutParams(-2, dp(50)).apply { marginStart = dp(8) })
+        header.addView(makePillButton("Close") { dismiss() }, LinearLayout.LayoutParams(-2, dp(50)).apply { marginStart = dp(8) })
+        for (i in 0 until header.childCount) {
+            if (i != 1) (header.getChildAt(i) as TextView).textSize = 14f
+        }
+        catalog.programRow(header)
+        val search = searchInput("Search by program, exercise or goal", programQuery).apply {
+            textSize = 19f
         }
         val searchRow = LinearLayout(requireContext())
-        searchRow.addView(search, LinearLayout.LayoutParams(0,-1,1f))
-        val done = button("Done") { dismissKeyboard(search) }.apply { visibility = View.GONE }
-        searchRow.addView(done, LinearLayout.LayoutParams(dp(92),-1).apply { marginStart = dp(8) })
+        searchRow.addView(search, LinearLayout.LayoutParams(0, dp(60), 1f))
+        val done = makePillButton("Done") { dismissKeyboard(search) }.apply {
+            visibility = View.GONE
+            textSize = 15f
+        }
+        searchRow.addView(done, LinearLayout.LayoutParams(dp(92), dp(60)).apply { marginStart = dp(8) })
         search.setOnFocusChangeListener { _, focused -> done.visibility = if (focused) View.VISIBLE else View.GONE }
-        val index = button("A–Z") {}
-        val clear = button("Reset") {}
-        catalog.band(searchRow,66,22)
+        val index = makePillButton("A–Z") {}
+        searchRow.addView(index, LinearLayout.LayoutParams(dp(96), dp(60)).apply { marginStart = dp(8) })
+        val clear = makePillButton("Reset") {}
+        searchRow.addView(clear, LinearLayout.LayoutParams(dp(92), dp(60)).apply { marginStart = dp(8) })
+        index.textSize = 15f
+        clear.textSize = 15f
+        catalog.programRow(searchRow)
         val controls = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         catalog.addView(controls)
         val chooser = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         catalog.addView(wrapScrollable(chooser, 260))
         val summary = LinearLayout(requireContext()).apply { gravity = Gravity.CENTER_VERTICAL }
-        val count = TextView(requireContext()).apply {
-            textSize = 34f
-            typeface = SwonalFonts.interBlack(context)
+        val heading = TextView(requireContext()).apply {
+            typeface = SwonalFonts.sansBlack(context)
+            textSize = 30f
             setTextColor(palette.textPrimary)
             gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
-        val sort = button("Name A–Z ▾") {}
-        val jump = button("Jump to ▾") {}
-        summary.slot(count,284f)
-        summary.slot(sort,170f)
-        fun separator() {
-            summary.addView(View(requireContext()).apply { setBackgroundColor(palette.textMuted) },
-                LinearLayout.LayoutParams(1,dp(39)).apply { marginStart=dp(24);marginEnd=dp(14) })
+        summary.addView(heading, LinearLayout.LayoutParams(0, dp(80), 1f))
+        val count = TextView(requireContext()).apply {
+            textSize = 19f
+            typeface = SwonalFonts.sansBold(context)
+            setTextColor(palette.textMuted)
+            gravity = Gravity.CENTER_VERTICAL
         }
-        separator()
-        summary.slot(jump,150f)
-        separator()
-        val list = button("☰") {}.apply { contentDescription="List view"; textSize=26f }
-        val tiles = button("⊞") {}.apply { contentDescription="Grid view"; textSize=33f }
-        summary.slot(list,63f,2)
-        summary.slot(tiles,63f,2)
-        catalog.band(summary,49,31)
+        summary.addView(count, LinearLayout.LayoutParams(-2, dp(52)))
+        val jump = makePillButton("Jump to result ▾") {}
+        summary.addView(jump, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(12) })
+        catalog.programRow(summary)
         val rows = ProgramRows()
-        val results = GridView(requireContext()).apply {
-            horizontalSpacing = dp(18)
-            verticalSpacing = dp(18)
+        fun openPlan(plan: LibraryProgram) {
+            if (!ready()) return
+            closeCatalog()
+            showLibraryDetail(host, plan)
+        }
+        val results = ListView(requireContext()).apply {
+            divider = android.graphics.drawable.ColorDrawable(palette.bgCanvas)
+            dividerHeight = dp(8)
             adapter = rows
             isVerticalScrollBarEnabled = true
-        }
-        fun remember() {
-            resultPosition = results.firstVisiblePosition
-            resultOffset = results.getChildAt(0)?.top ?: 0
-        }
-        rows.open = { plan ->
-            if (ready() && plan in rows.items) {
-                remember()
-                beginPage("Loading program…")
-                closeCatalog()
-                showLibraryDetail(host,plan)
+            setOnItemClickListener { _, _, position, _ ->
+                if (ready() && position in rows.items.indices) {
+                    resultPosition = firstVisiblePosition
+                    resultOffset = getChildAt(0)?.top ?: 0
+                    openPlan(rows.getItem(position))
+                }
             }
         }
-        fun layoutResults(single: Boolean) {
-            listMode = single
-            results.numColumns = if (single) 1 else 2
-            for (control in listOf(list,tiles)) {
-                val selected = (control === list) == single
-                control.isSelected = selected
-                control.background = if (selected) palette.accentPillDrawable(resources.displayMetrics.density,10f)
-                    else palette.elevatedPillDrawable(resources.displayMetrics.density,10f)
-                control.setTextColor(if (selected) palette.accentTextColor else palette.textPrimary)
-            }
-            results.adapter = rows
-            results.setSelection(resultPosition)
-        }
-        layoutResults(listMode)
-        list.setOnClickListener { remember(); layoutResults(true) }
-        tiles.setOnClickListener { remember(); layoutResults(false) }
-        catalog.addView(results, LinearLayout.LayoutParams(-1,0,1f))
+        catalog.addView(results, LinearLayout.LayoutParams(-1, 0, 1f))
         val options = listOf(
             listOf("Beginner", "Intermediate", "Advanced", "All levels"),
             plans.map { it.weeks }.distinct().sorted().map { "$it wk" },
@@ -1372,11 +1121,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 (chooser.parent as android.widget.ScrollView).scrollTo(0, 0)
             }
         }
-
+        lateinit var browseGoals: ProgramGoalRows
         fun filter(query: String, restore: Boolean = false) {
             chooser.removeAllViews()
             panel = ""
-            if (!restore) { resultPosition=0; resultOffset=0 }
+            if (!restore) expandedGoal = null
             programQuery = query
             index.text = programInitial?.let { "Starts: $it" } ?: "A–Z"
             queryJob?.cancel()
@@ -1393,9 +1142,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                             (mode != "Recent" || plan.id in recent) &&
                             criteria.matches(plan)
                     }
-                }
-                if (isAdded && catalog.isAttachedToWindow) {
-                    repo.uiStateFlow.first { !it.authChecking || it.authRequired || it.activeUser?.id != user }
                 }
                 if (!ready()) return@launch
                 index.setOnClickListener {
@@ -1427,41 +1173,47 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     else -> filtered
                 }
                 val matches = ranked.filter { programInitial == null || programInitialOf(it.name) == programInitial }
-                val visible = when (sortMode) {
-                    "Name A–Z" -> matches.sortedBy { it.name.lowercase() }
-                    "Name Z–A" -> matches.sortedByDescending { it.name.lowercase() }
-                    "Length" -> matches.sortedBy { it.weeks }
-                    else -> matches
+                val browse = matches.isNotEmpty() && query.isBlank() && programInitial == null &&
+                    mode == "All" && programFilters[4].isEmpty()
+                val groups = if (browse) programsByGoal(matches) else emptyMap()
+                val goal = expandedGoal
+                val overview = browse && goal == null
+                val visible = groups[goal] ?: matches
+                heading.text = when {
+                    overview -> "Browse by goal"
+                    goal != null -> "‹  $goal"
+                    else -> "Results"
                 }
+                heading.setOnClickListener {
+                    if (goal != null) {
+                        expandedGoal = null
+                        filter(query, restore = true)
+                    }
+                }
+                heading.isClickable = goal != null
                 count.text = when (visible.size) {
-                    0 -> "No matches"
+                    0 -> "No matches · Try Reset"
                     1 -> "1 program"
                     else -> "${visible.size} programs"
                 }
-                val defaultOrder = when {
-                    query.isNotBlank() -> "Best match"
-                    mode == "Recommended" -> "Best match"
-                    mode == "Recent" -> "Recent"
-                    else -> "Default"
-                }
-                sort.text = sortMode.ifEmpty { defaultOrder } + " ▾"
-                sort.setOnClickListener {
-                    toggle("sort") {
-                        val choices = LinearLayout(requireContext())
-                        for (label in listOf(defaultOrder,"Name A–Z","Name Z–A","Length")) {
-                            choices.slot(button(label,label == sortMode.ifEmpty { defaultOrder }) {
-                                sortMode = if (label==defaultOrder) "" else label
-                                filter(search.text.toString())
-                            },1f)
-                        }
-                        chooser.band(choices,54,12)
+                count.setOnClickListener {
+                    if (overview) {
+                        expandedGoal = "All programs"
+                        resultPosition = 0
+                        resultOffset = 0
+                        filter(query, restore = true)
                     }
                 }
-                jump.visibility = View.VISIBLE
-                jump.isEnabled = visible.isNotEmpty()
+                count.isClickable = overview
+                browseGoals.visibility = if (overview) View.VISIBLE else View.GONE
+                results.visibility = if (overview) View.GONE else View.VISIBLE
+                jump.visibility = if (!overview && visible.size > 10) View.VISIBLE else View.GONE
+                if (overview) {
+                    browseGoals.show(groups, restore)
+                    return@launch
+                }
                 rows.items = visible
                 rows.notifyDataSetChanged()
-                pageReady()
                 if (restore) results.setSelectionFromTop(resultPosition, resultOffset) else results.setSelection(0)
                 jump.setOnClickListener {
                     toggle("jump") {
@@ -1475,75 +1227,34 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 }
             }
         }
-        rows.favorite = { plan ->
-            if (ready() && plan in rows.items) {
-                remember()
-                val enabled = plan.id !in libraryStars
-                libraryStars = if (enabled) libraryStars+plan.id else libraryStars-plan.id
-                saveShelf(ShelfEdit("favorite",plan.id,enabled))
-                filter(search.text.toString(),restore=true)
-            }
+        browseGoals = ProgramGoalRows(requireContext(), palette, goalPositions, ::openPlan) { goal ->
+            expandedGoal = goal
+            resultPosition = 0
+            resultOffset = 0
+            filter(search.text.toString(), restore = true)
         }
-        val strengthType = "Strength" !in options[4] && "Strength" in options[3]
-        val goals = (programsByGoal(plans).keys.filter { it in options[4] } + listOfNotNull("Strength".takeIf { strengthType }))
-            .sortedBy { when (it) { "Build Muscle" -> 0; "Get Lean" -> 1; "Strength" -> 2; else -> 3 } }
+        catalog.addView(browseGoals, LinearLayout.LayoutParams(-1, 0, 1f).apply { marginEnd = -dp(22) })
         var showAll = false
         fun drawControls() {
             controls.removeAllViews()
             fun LinearLayout.cell(view: TextView) {
-                view.textSize = 20f
-                slot(view,1f)
+                view.textSize = 16f
+                addView(view, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+                    if (childCount > 0) marginStart = dp(10)
+                })
             }
             val shelves = LinearLayout(requireContext())
             for (mode in listOf("All", "Recommended", "Favorites", "Recent")) {
                 shelves.cell(makePillButton(mode, shelfMode == mode) {
                     programInitial = null
-                    sortMode = ""
                     shelfMode = mode
                     drawControls()
                     filter(search.text.toString())
                 })
             }
-            controls.band(shelves,59,19)
-            controls.band(TextView(requireContext()).apply {
-                text = "GOAL"
-                typeface = SwonalFonts.sansExtraBold(context)
-                textSize = 16f
-                letterSpacing = .1f
-                setTextColor(palette.textMuted)
-            },24,5)
-            val goalRow = LinearLayout(requireContext())
-            val scroll = HorizontalScrollView(requireContext()).apply {
-                isHorizontalScrollBarEnabled=false
-                addView(goalRow,-2,-1)
-            }
-            for (goal in listOf("") + goals) {
-                val isStrength = strengthType && goal == "Strength"
-                val selected = if (isStrength) programFilters[3] == goal else goal.isNotEmpty() && goal == programFilters[4]
-                val choice = button(goal.ifBlank { "All goals" },selected) {
-                    if (!ready()) return@button
-                    programFilters[4] = if (isStrength) "" else goal
-                    val changes = mutableMapOf(shelfFilterKey(4) to programFilters[4])
-                    if (isStrength || (strengthType && programFilters[3] == "Strength")) {
-                        programFilters[3] = if (isStrength) "Strength" else ""
-                        changes[shelfFilterKey(3)] = programFilters[3]
-                    }
-                    saveShelf(ShelfEdit("filter",filters=changes))
-                    drawControls()
-                    filter(search.text.toString())
-                }
-                if (goal.isNotEmpty()) {
-                    choice.compoundDrawablePadding = dp(12)
-                    choice.setCompoundDrawablesRelativeWithIntrinsicBounds(
-                        catalogGoalIcon(choice.context,goal,if (selected) palette.accentTextColor else palette.textPrimary,dp(29)),null,null,null)
-                }
-                goalRow.addView(choice,LinearLayout.LayoutParams(-2,-1).apply {
-                    choice.minimumWidth = dp(when(goal) { "" -> 172; "Build Muscle" -> 217; "Get Lean" -> 184; else -> 192 })
-                    marginEnd=dp(15)
-                })
-                if (selected) scroll.post { scroll.scrollTo((choice.right-scroll.width).coerceAtLeast(0),0) }
-            }
-            controls.band(scroll,56,28)
+            controls.programRow(shelves)
+            if (shelfMode == "Recommended") controls.addView(makeSectionLabel(
+                "Based on level, past programs, recent training and strength trend."))
             fun LinearLayout.filterButton(i: Int) {
                 cell(makePillButton(programFilters[i].ifEmpty { labels[i] } + " ▾", programFilters[i].isNotEmpty()) {
                         toggle(labels[i]) {
@@ -1558,14 +1269,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                                         filter(search.text.toString())
                                     })
                                 }
-                                chooser.band(line,55,6)
+                                chooser.programRow(line)
                             }
                         }
                     })
             }
             val quick = LinearLayout(requireContext())
             for (i in 0..2) quick.filterButton(i)
-            val extra = listOf(3,5,6,7).count { programFilters[it].isNotEmpty() }
+            val extra = programFilters.drop(3).count { it.isNotEmpty() }
             val active = showAll || extra > 0
             val caption = if (extra == 0) "All filters" else "All filters ($extra)"
             quick.cell(makePillButton(caption, active) {
@@ -1580,19 +1291,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         setTint(if (active) palette.accentTextColor else palette.textPrimary)
                     }, null, null, null)
             })
-            controls.band(quick,58,32)
+            controls.programRow(quick)
             if (showAll) {
-                for (group in listOf(3,5,6,7).chunked(4)) {
+                for (group in (3..7).chunked(3)) {
                     val row = LinearLayout(requireContext())
                     for (i in group) row.filterButton(i)
-                    controls.band(row,54,8)
+                    controls.programRow(row)
                 }
-                (clear.parent as? ViewGroup)?.removeView(clear)
-                (index.parent as? ViewGroup)?.removeView(index)
-                val actions = LinearLayout(requireContext())
-                actions.cell(index)
-                actions.cell(clear)
-                controls.band(actions,54,14)
             }
         }
         clear.setOnClickListener {
@@ -1600,7 +1305,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             showAll = false
             programFilters.fill("")
             shelfMode = "All"
-            sortMode = ""
             search.setText("")
             saveShelf(ShelfEdit("reset"))
             drawControls()
@@ -1647,11 +1351,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val library = repo.localEngine.db.programLibrary
         val userId = shelfUser
         host.removeAllViews()
-        if (isFullScreen) {
-            libraryHeading?.visibility = View.GONE
-            libraryBack?.text = "Program library"
-            workoutBack = { loadLibrary(host) }
-        } else host.programRow(makeBackButton("Program library") { loadLibrary(host) })
+        host.programRow(makePillButton("Back to library") { loadLibrary(host) })
         val body = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         host.addView(body)
         fun current() = isAdded && body.isAttachedToWindow &&
@@ -1666,21 +1366,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             star.text=if(plan.id in libraryStars) "★ Favorite" else "☆ Favorite"
             saveShelf(ShelfEdit("favorite", plan.id, plan.id in libraryStars))
         }
-        fun text(value: String, size: Int = 22, muted: Boolean = false) = pageTitle(value, size).apply {
-            setPadding(dp(8), dp(7), dp(8), dp(7))
-            if (muted) setTextColor(palette.textMuted)
-            setLineSpacing(dp(3).toFloat(), 1f)
-        }
-        val heading = LinearLayout(requireContext()).apply { gravity = Gravity.CENTER_VERTICAL }
-        heading.addView(text(plan.name, 40).apply { typeface = SwonalFonts.interBlack(context) },
-            LinearLayout.LayoutParams(0,-2,1f))
-        heading.addView(star.apply { textSize = 20f },dp(168),dp(60))
-        body.addView(heading, -1, -2)
+        body.programRow(star)
         watchShelf(star) { star.text = if (plan.id in libraryStars) "★ Favorite" else "☆ Favorite" }
-        val tags = listOfNotNull(plan.goals, plan.trainingType, plan.level).filter { it.isNotBlank() }.distinct()
-        body.addView(text(tags.joinToString("  ·  "), 20).apply { setTextColor(palette.accentInk) })
-        body.addView(text("${plan.weeks} weeks   ·   ${plan.workoutsPerWeek} days/week   ·   ${plan.workouts} workouts", 23))
-        if (plan.description.isNotBlank()) body.addView(text(plan.description, 21, true))
+        body.addView(makeCardHeading(plan.name, listOfNotNull(plan.goals, plan.trainingType, plan.description).joinToString("\n\n")))
+        body.addView(makeSectionLabel("Schedule · ${plan.level} · ${plan.weeks} weeks"))
         viewLifecycleOwner.lifecycleScope.launch {
             val days = try {
                 library.days(plan.id)
@@ -1696,19 +1385,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (body.isAttachedToWindow && repo.canEditProgramForActiveLifter(userId)) loadLibrary(host)
                 })
             }
-            val previous = try {
-                repo.localEngine.db.listPrograms(userId).firstOrNull { it.state.root == libraryPlanId(userId, plan.id) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                if (current()) {
-                    body.programRow(makePillButton("Could not check enrollment · Retry") {
-                        if (current()) showLibraryDetail(host, plan)
-                    })
-                    pageReady()
-                }
-                return@launch
-            }
+            val previous = repo.localEngine.db.listPrograms(userId).firstOrNull { it.state.root == libraryPlanId(userId, plan.id) }
             if (!current()) return@launch
             if (days.isNotEmpty()) {
                 val completed = previous?.completed ?: 0
@@ -1717,13 +1394,12 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     previous == null -> "Start program · Week 1"
                     else -> "Resume · Workout ${completed + 1} of ${days.size}"
                 }
-                body.addView(text("Personalized weights and V1 modes. New exercises start at 5 lb. Check the load before lifting.", 19, true))
+                body.addView(makeSectionLabel("V1 modes · Personal weights · 5 lb without history · Check before lifting"))
                 val preferred = mutableSetOf<Int>()
-                if (previous == null) body.weekdays(preferred, large = true)
-                val start = makeAccentButton(if(previous?.state?.status=="left") "Restart from history" else label) {}.apply { textSize = 24f; minimumHeight = dp(76) }
+                if(previous==null) body.weekdays(preferred)
+                val start = makeAccentButton(if(previous?.state?.status=="left") "Restart from history" else label) {}
                 start.isEnabled = completed < days.size && previous?.state?.status!="left"
                 body.programRow(start)
-                var confirming = false
                 start.setOnClickListener {
                     val r = repo
                     fun ready(): Boolean {
@@ -1732,11 +1408,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                             ui.activeUser?.id == userId && !r.isWeightCurrentlyEngaged()
                     }
                     if (!ready()) return@setOnClickListener
-                    if (isFullScreen && previous == null && !confirming) {
-                        confirming = true
-                        start.text = "Confirm enrollment · Your current program may pause"
-                        return@setOnClickListener
-                    }
                     start.isEnabled = false
                     start.text = "Preparing workouts…"
                     val generation = r.exerciseSelectionGeneration()
@@ -1760,9 +1431,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                             val next = r.localEngine.db.currentProgramTemplate(userId, enrolled.id, nextId)
                             if (!ready() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
                             if (next == null) return@launch renderContent()
-                            if (generation != r.exerciseSelectionGeneration()) return@launch
-                            if (isFullScreen) preview(next,enrolled)
-                            else if (r.startWorkoutTemplateIfCurrent(next, generation)) returnToLift()
+                            if (r.startWorkoutTemplateIfCurrent(next, generation)) dismiss()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -1777,34 +1446,24 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             }
             if (days.isNotEmpty()) body.programRow(makePillButton("Use my saved routines") {
                 if (current() && !repo.uiStateFlow.value.authChecking) adaptLibraryProgram(plan, days)
-            }.apply { textSize = 21f })
+            })
             for ((week, entries) in days.groupBy { it.week }) {
-                body.addView(pageTitle("Week $week", 28))
+                body.addView(makeSectionLabel("Week $week"))
                 for (entry in entries) {
                     val time = entry.seconds?.let { seconds -> " · ${(seconds + 30) / 60} min" }.orEmpty()
                     val info = LinearLayout(requireContext()).apply {
                         orientation = LinearLayout.VERTICAL
                         visibility = View.GONE
                     }
-                    val day = "Day ${entry.day}"
-                    val title = entry.title.takeUnless { it.equals("Week $week - $day", true) || it.equals(day, true) }
-                    val name = listOfNotNull(day, title).joinToString("   ·   ") + time
-                    val result = makePillButton(name) {}
-                    result.textSize = 21f
-                    result.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                    result.setPadding(dp(20),dp(10),dp(20),dp(10))
-                    result.text = "＋   $name"
-                    result.setOnClickListener dayClick@{
-                        if (!current() || repo.uiStateFlow.value.authChecking) return@dayClick
+                    body.programRow(makePillButton("D${entry.day}   ${entry.title}$time") {
+                        if (!current() || repo.uiStateFlow.value.authChecking) return@makePillButton
                         if (info.visibility == View.VISIBLE) {
                             info.visibility = View.GONE
-                            result.text = "＋   $name"
-                            return@dayClick
+                            return@makePillButton
                         }
                         info.visibility = View.VISIBLE
-                        result.text = "−   $name"
-                        if (info.childCount != 0) return@dayClick
-                        info.addView(LoadingIndicator(requireContext(), palette, "Loading sets…", inline = true))
+                        if (info.childCount != 0) return@makePillButton
+                        info.addView(makeSectionLabel("Loading sets…"))
                         viewLifecycleOwner.lifecycleScope.launch {
                             val sets = try {
                                 library.sets(entry.workoutId, repo.localEngine.listExercises())
@@ -1817,8 +1476,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                                 info.removeAllViews()
                                 if (sets.isEmpty()) info.addView(makeSectionLabel("Sets unavailable"))
                                 for ((block, steps) in sets.groupBy { it.block }) {
-                                    info.addView(text(block?.let { "Block $it" } ?: "Sets", 23))
-                                    info.addView(text(steps.joinToString("\n\n") { step ->
+                                    info.addView(makeCardHeading(block?.let { "Block $it" } ?: "Sets", steps.joinToString("\n") { step ->
                                         listOfNotNull("${step.position}. ${step.movement}", step.side,
                                             when {
                                                 step.matchMethod == "rest" -> null
@@ -1830,16 +1488,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                                             if (step.warmUp == 1) "Warm-up" else null, step.modes, step.note,
                                             step.repetition?.let { "Set $it of ${step.repetitionTotal ?: it}" },
                                             step.weightPercentage?.let { "${it.toFloat()}%" }).joinToString(" · ")
-                                    }, 19, true))
+                                    }))
                                 }
                             }
                         }
-                    }
-                    body.programRow(result)
+                    })
                     body.addView(info)
                 }
             }
-            pageReady()
         }
     }
 
@@ -1851,7 +1507,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val chosen = mutableMapOf<String, String>()
         val host = contentContainer
         host.removeAllViews()
-        host.programRow(makeBackButton("Programs") { renderContent() })
+        host.programRow(makePillButton("Back to programs") { renderContent() })
         host.addView(makeCardHeading(plan.name, "Choose a saved routine for each workout. Repeated workouts use the same routine."))
         if (routines.isEmpty()) {
             host.addView(makeSectionLabel("Save a routine for this lifter first"))
@@ -1894,7 +1550,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val r = repo
         val host = contentContainer
         host.removeAllViews()
-        host.programRow(makeBackButton("Programs") { renderContent() })
+        host.programRow(makePillButton("Back to programs") { renderContent() })
         if (routines.isEmpty()) {
             host.addView(makeSectionLabel("Save a routine for this lifter first"))
             return
@@ -2019,13 +1675,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         row.addView(View(requireContext()).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         })
-        fun toggleArchive() {
+        row.addView(makePillButton(if (showArchived) "Back to Saved" else "Archived ($archivedCount)", active = showArchived) {
             showArchived = !showArchived
             renderContent()
-        }
-        val archive = if (showArchived) makeBackButton("Saved routines", ::toggleArchive)
-            else makePillButton("Archived ($archivedCount)") { toggleArchive() }.apply { textSize = 11.5f }
-        row.addView(archive, -2, dp(48))
+        }.apply {
+            textSize = 11.5f
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
+        })
         return row
     }
 
@@ -2505,8 +2161,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 ).apply { marginEnd = dp(8) }
             })
             // "Start Today" (not "Start Today's Routine") so the label fits beside Edit and Archive.
-            actionRow.addView(makeAccentButton(if (isFullScreen) "Preview routine" else if (isScheduledToday) "Start Today" else "Start Routine") {
-                preview(tpl.copy(blocks = blocks))
+            actionRow.addView(makeAccentButton(if (isScheduledToday) "Start Today" else "Start Routine") {
+                repo.startWorkoutTemplate(tpl)
+                dismiss()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
             })
@@ -2514,25 +2171,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
-    private var browser: ExerciseBrowser? = null
-
     private fun renderExercisesTab() {
         val ui = repo.uiStateFlow.value
-        if (isFullScreen) {
-            val search = searchInput("Search movements...")
-            val library = ExerciseBrowser(requireActivity() as MainActivity, viewLifecycleOwner, palette, ui, search) { ex ->
-                val state = repo.uiStateFlow.value
-                if (isResumed && !parentFragmentManager.isStateSaved && canBrowse(state) &&
-                    repo.workoutScreenMayChange() && ex in state.exercises) {
-                    dismissKeyboard(search)
-                    browser?.stopDemo()
-                    chooseMovement(ex)
-                }
-            }
-            browser = library
-            contentContainer.addView(library,-1,-2)
-            return
-        }
         val d = resources.displayMetrics.density
         val allMuscles = listOf("ALL") + ui.exercises.map { it.muscleGroup }.distinct().sorted()
         val accessories = listOf("ALL") + AccessoryCatalog.ALL
@@ -2572,7 +2212,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 val currentId = currentUi.activeExercise?.id
                 val candidates = pool.filter { it.id != currentId }.ifEmpty { pool }
                 val picked = candidates.random()
-                chooseMovement(picked)
+                repo.selectFreeExercise(picked)
+                dismiss()
             }
         }.apply {
             textSize = 18f
@@ -2597,10 +2238,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 selectedAccessory = acc
                 renderContent()
             }.apply {
-                textSize = if (isFullScreen) 18f else 10.5f
+                textSize = 10.5f
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(if (isFullScreen) 54 else 32)
+                    dp(32)
                 ).apply { marginEnd = dp(6) }
             })
         }
@@ -2620,10 +2261,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 selectedMuscle = m
                 renderContent()
             }.apply {
-                textSize = if (isFullScreen) 18f else 11f
+                textSize = 11f
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(if (isFullScreen) 54 else 32)
+                    dp(32)
                 ).apply { marginEnd = dp(6) }
             })
         }
@@ -2729,257 +2370,6 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
-    private var preparing = false
-    private var previewOrigin = 0
-    private var restorePreview: (() -> Unit)? = null
-
-    private fun closePage() {
-        if (preparing) return
-        val last = libraryFrame.childCount - 1
-        if (last <= 0) return
-        catalogJob?.cancel()
-        libraryFrame.removeViewAt(last)
-        libraryFrame.getChildAt(last - 1).visibility = View.VISIBLE
-        pageReady()
-        if (last == 1) browser?.render()
-        if (last <= previewOrigin) {
-            restorePreview = null
-            previewOrigin = 0
-        } else if (previewOrigin > 0) restorePreview?.invoke()
-    }
-
-    private fun pushPage(page: View) {
-        libraryFrame.getChildAt(libraryFrame.childCount - 1).visibility = View.GONE
-        libraryFrame.addView(page, -1, -1)
-        pageReady()
-    }
-
-    private fun pageTitle(text: String, size: Int = 30) = TextView(requireContext()).apply {
-        this.text = text
-        textSize = size.toFloat()
-        typeface = SwonalFonts.sansBold(context)
-        setTextColor(palette.textPrimary)
-        setPadding(dp(8),dp(12),dp(8),dp(12))
-    }
-
-    private fun canBrowse(ui: com.swonal.kiosk.net.KioskUiState): Boolean {
-        val mode = TrainingHome.forLifter(ui, homeOwner, repo.isWeightCurrentlyEngaged())
-        return mode.canBrowse || (fromLift && mode == TrainingHome.RESUME &&
-            ui.routineSteps.isEmpty() && ui.sessionState.activeSessionId == arguments?.getString("session"))
-    }
-
-    private fun preview(template: WorkoutTemplate, plan: TrainingProgram? = null, resumeId: String? = null) {
-        if (!isFullScreen) {
-            repo.startWorkoutTemplate(template)
-            returnToLift()
-            return
-        }
-        if (!isResumed || !canBrowse(repo.uiStateFlow.value) || previewOrigin > 0) return
-        val steps = Units.flattenTemplateBlocks(template.blocks)
-        val shown = repo.uiStateFlow.value
-        val exercises = shown.exercises.associateBy { it.id }
-        val attachments = steps.associateWith { step ->
-            exercises[step.exerciseId]?.let { PreviewAttachment(shown, it, step, template.userId) }
-        }
-        val page = createCardRoot(30)
-        page.addView(LinearLayout(requireContext()).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            val destination = when {
-                plan != null -> "Programs"
-                selectedTab == 2 -> "Workouts"
-                else -> "Routines"
-            }
-            addView(makeBackButton(destination) { closePage() }, dp(205), dp(64))
-            addView(pageTitle("Workout preview", 25).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0,-2,1f))
-            addView(Space(context), dp(205), dp(64))
-        })
-        val title = plan?.let { programWorkoutName(it, template, exercises.mapValues { entry -> entry.value.muscleGroup }) }
-        page.addView(pageTitle(title ?: template.name,40).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
-        // Imported rounds can each be a separate item. Only group the preview, never execution.
-        val moves = steps.groupBy { it.exerciseId to attachments[it]?.label }.values.toList()
-        val count = "${moves.size} ${if (moves.size == 1) "movement" else "movements"}  ·  ${steps.size} ${if (steps.size == 1) "set" else "sets"}"
-        page.addView(pageTitle(count,23))
-        if (plan != null) {
-            val week = ProgramWeek(plan, plan.calendarDays(localDay(System.currentTimeMillis())))
-            val day = (week.initial - week.start) % 7 + 1
-            page.addView(pageTitle("${plan.name}  ·  Week ${week.page(week.initial)+1}, Day $day",20).apply {
-                setTextColor(palette.textMuted)
-            })
-        }
-        val first = steps.firstOrNull()
-        val movement = exercises[first?.exerciseId]
-        val preview = MovementPreview(requireActivity() as MainActivity,viewLifecycleOwner,palette,repo.uiStateFlow.value.serverUrl)
-        val action = if (resumeId != null && plan != null) {
-            makeAccentButton("Resume workout") {
-                if (page.isShown && canRecover(plan.userId)) startVerified(template, plan, attachments.values, resumeId)
-            }.also { recoveryAction = plan.userId to it }
-        } else if (first != null && movement != null) {
-            makeAccentButton("Start workout") {
-                val live = repo.uiStateFlow.value
-                if (!page.isShown || !isResumed || parentFragmentManager.isStateSaved || !canBrowse(live)) return@makeAccentButton
-                if (movement !in live.exercises) {
-                    Toast.makeText(context, "Exercise changed. Reopen the workout.", Toast.LENGTH_LONG).show()
-                    return@makeAccentButton
-                }
-                startVerified(template, plan, attachments.values)
-            }
-        } else pageTitle("Workout unavailable. Refresh the library.",24)
-        action.textSize = 28f
-        val entries = moves.map { group ->
-            val step = group.first()
-            val ex = exercises[step.exerciseId]
-            val sets = if (group.size==1) "1 set" else "${group.size} sets"
-            PreviewMove(ex,attachments[step]?.label.orEmpty(),step.note ?: ex?.notes,
-                "$sets  ·  " + group.map { it.targetLabel() }.distinct().joinToString(" / "),
-                ex?.let { "${ArmPositionSets.targetCoords(it)}   ·   ${loadLabel(it, step)}" })
-        }
-        fun show(index:Int, firstRow:Int) {
-            if (resumeId == null && movement != null) {
-                action.text = if (index == 0) "Start workout" else "Start workout · ${movement.name}"
-            }
-            preview.resetContent()
-            restorePreview = { show(index,firstRow) }
-            preview.showMovement(entries,index,firstRow,action,inspect = { position ->
-                val step = moves[position].first()
-                val attachment = attachments[step] ?: return@showMovement
-                val live = repo.uiStateFlow.value
-                if (page.isShown && canBrowse(live)) {
-                    if (!attachment.matches(live)) {
-                        Toast.makeText(context, "Setup changed. Reopen the workout.", Toast.LENGTH_LONG).show()
-                        return@showMovement
-                    }
-                    preview.stopDemo()
-                    chooseMovement(attachment.exercise, attachment)
-                }
-            },pick = ::show)
-        }
-        if (entries.isEmpty()) page.addView(action) else {
-            page.addView(android.widget.ScrollView(requireContext()).apply { addView(preview,-1,-2) },
-                LinearLayout.LayoutParams(-1,0,1f))
-            show(0,0)
-        }
-        previewOrigin = libraryFrame.childCount
-        pushPage(page)
-    }
-
-    private fun startVerified(
-        template: WorkoutTemplate, plan: TrainingProgram?, attachments: Collection<PreviewAttachment?>, resumeId: String? = null
-    ) {
-        val r = repo
-        if (preparing || !canBrowse(r.uiStateFlow.value)) return
-        if (!r.workoutScreenMayChange()) {
-            Toast.makeText(context,"Wait for the trainer to confirm weight off",Toast.LENGTH_SHORT).show()
-            return
-        }
-        val generation = r.exerciseSelectionGeneration()
-        val page = libraryFrame.getChildAt(libraryFrame.childCount - 1)
-        preparing = true
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val current = if (plan != null) r.localEngine.db.currentProgramTemplate(plan.userId,plan.id,template.id,plan)
-                    else r.localEngine.db.getTemplateById(template.id)
-                // Execution reloads this default before the first send. A stale household
-                // cache must not let the workout start with a different attachment.
-                val lifter = template.userId.ifBlank { r.uiStateFlow.value.activeUser?.id ?: return@launch }
-                val savedDefault = r.localEngine.getPreferredAccessory(lifter)
-                val stillInterrupted = resumeId == null || (plan != null && r.localEngine.db.interruptedSession(plan) == resumeId)
-                if (!isResumed || parentFragmentManager.isStateSaved || !page.isShown ||
-                    !canBrowse(r.uiStateFlow.value) || !r.workoutScreenMayChange() || generation != r.exerciseSelectionGeneration()) return@launch
-                val live = r.uiStateFlow.value
-                if (attachments.any { it == null || !it.matchesStart(live, lifter, savedDefault) } || !stillInterrupted || current == null ||
-                    current.userId != template.userId || current.blocks != template.blocks ||
-                    current.archivedAt != template.archivedAt) {
-                    Toast.makeText(context,"Workout changed. Return to the library to refresh.",Toast.LENGTH_LONG).show()
-                } else if ((resumeId == null || canRecover(current.userId)) &&
-                    r.startWorkoutTemplateIfCurrent(current, generation, resumeId)) returnToLift()
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
-                if (isResumed) Toast.makeText(context,"Could not verify workout. Try again.",Toast.LENGTH_LONG).show()
-            } finally { preparing = false }
-        }
-    }
-
-    private fun loadLabel(ex: Exercise, step: com.swonal.kiosk.model.RoutineStep): String {
-        if (step.autoWeight || step.programLoadPct != null) return "Personalized at start"
-        val unit = repo.uiStateFlow.value.activeUnit
-        val bar = BarWeight.isBarMove(ex)
-        return BarWeight.compact(step.targetWeightLb,unit,bar) + " " + BarWeight.unitLabel(unit,bar)
-    }
-
-    private fun chooseMovement(ex: Exercise, inspection: PreviewAttachment? = null) {
-        if (!isFullScreen) {
-            repo.selectFreeExercise(ex)
-            returnToLift()
-            return
-        }
-        val step = inspection?.step
-        if (inspection == null && libraryFrame.childCount != 1) return
-        val generation = repo.exerciseSelectionGeneration()
-        val shownAttachment = inspection ?: PreviewAttachment(repo.uiStateFlow.value, ex)
-        val diagram = ArmGuidePair(requireContext()).apply { applyPalette(palette) }
-        val page = createCardRoot(24)
-        page.addView(makeBackButton(if (step == null) "Exercise library" else "Workout preview") { closePage() })
-        page.addView(makeSectionLabel("Exercise setup"))
-        page.addView(pageTitle(ex.name,39))
-        if (step != null) page.addView(pageTitle("Set ${step.setNumber} of ${step.totalSetsInItem}  ·  ${step.targetLabel()}",22))
-        val host = requireActivity() as MainActivity
-        val url = host.resolveMediaUrl(repo.uiStateFlow.value.serverUrl, ex.mediaUrl)
-        val video = url?.substringBefore('?')?.substringAfterLast('.')?.lowercase() in listOf("mp4", "webm")
-        val playerView = if (video) PlayerView(requireContext()).apply { useController = false } else null
-        if (url != null) {
-            val media = playerView ?: FormDemoImage(requireContext()).apply {
-                showDemo(url, viewLifecycleOwner.lifecycleScope)
-                setOnClickListener { togglePlayback() }
-            }
-            page.addView(media, LinearLayout.LayoutParams(-1, 0, 1.3f))
-        }
-        page.addView(makeSectionLabel(shownAttachment.label + "  ·  " + ArmPositionSets.targetCoords(ex)).apply { textSize = 24f })
-        if (!com.swonal.kiosk.model.OffTonal.isOffTonal(ex)) page.addView(diagram, LinearLayout.LayoutParams(-1, 0, 1f))
-        (step?.note ?: ex.notes)?.takeIf { it.isNotBlank() }?.let { cue ->
-            page.addView(makeSectionLabel(cue).apply { setAllCaps(false); textSize = 21f; maxLines = 3; ellipsize = TextUtils.TruncateAt.END })
-        }
-        if (step != null) {
-            page.addView(pageTitle("Target load   ·   ${loadLabel(ex, step)}",24))
-        }
-        if (inspection == null) page.addView(makeAccentButton("Ready to lift") {
-            val ui = repo.uiStateFlow.value
-            if (!isResumed || parentFragmentManager.isStateSaved || page.parent !== libraryFrame ||
-                !canBrowse(ui)) return@makeAccentButton
-            if (generation != repo.exerciseSelectionGeneration() || !shownAttachment.matches(ui)) {
-                Toast.makeText(context, "Setup changed. Check the attachment again.", Toast.LENGTH_LONG).show()
-                closeCatalog()
-                renderContent()
-                return@makeAccentButton
-            }
-            repo.selectFreeExercise(ex)
-            returnToLift()
-        }.apply { minimumHeight = dp(76); textSize = 24f })
-        pushPage(page)
-        catalogJob = viewLifecycleOwner.lifecycleScope.launch {
-            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                val player = if (playerView != null && url != null) ExoPlayer.Builder(host).build() else null
-                try {
-                    if (player != null && url != null && playerView != null) {
-                        playerView.player = player
-                        player.volume = 0f
-                        player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
-                        host.prepareFormVideo(player, url)
-                        player.playWhenReady = true
-                        playerView.setOnClickListener { player.playWhenReady = !player.playWhenReady }
-                    }
-                    combine(repo.telemetryFlow, repo.motorUnreachableFlow) { frame, unreachable ->
-                        frame to !unreachable
-                    }.collect { (frame, connected) ->
-                        diagram.bind(frame, ex, connected && repo.workoutScreenMayChange())
-                    }
-                } finally {
-                    playerView?.player = null
-                    player?.release()
-                }
-            }
-        }
-    }
-
     private fun buildExerciseTile(ex: Exercise, oneRmLb: Double?, unit: String, d: Float): LinearLayout {
         val p = palette
         return LinearLayout(requireContext()).apply {
@@ -2989,7 +2379,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                chooseMovement(ex)
+                repo.selectFreeExercise(ex)
+                dismiss()
             }
 
             addView(TextView(requireContext()).apply {
@@ -3000,7 +2391,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             })
 
             val metaText = buildString {
-                append("${repo.uiStateFlow.value.accessoryFor(ex)} • ${ArmPositionSets.targetCoords(ex)}")
+                append("${ex.accessory} • ${ArmPositionSets.targetCoords(ex)}")
                 if (oneRmLb != null && oneRmLb > 0) {
                     // A Smart Bar move's 1RM as the bar total ([BarWeight]), like its dial.
                     val bar = BarWeight.isBarMove(ex)
@@ -3020,23 +2411,4 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             })
         }
     }
-}
-
-/** The setup displayed to the lifter must still match the selection at Ready or Start. */
-internal class PreviewAttachment(
-    ui: KioskUiState,
-    val exercise: Exercise,
-    val step: RoutineStep? = null,
-    templateOwner: String? = null
-) {
-    private val viewer = ui.activeUser?.id
-    private val lifter = templateOwner?.takeIf { it.isNotBlank() } ?: viewer
-    val label = ui.accessoryFor(exercise, step, lifter)
-
-    fun matches(live: KioskUiState) = viewer != null && viewer == live.activeUser?.id &&
-        live.users.any { it.id == lifter } && exercise in live.exercises &&
-        label == live.accessoryFor(exercise, step, lifter)
-
-    fun matchesStart(live: KioskUiState, owner: String, savedDefault: String?) =
-        owner == lifter && live.preferredAccessories[owner] == savedDefault && matches(live)
 }

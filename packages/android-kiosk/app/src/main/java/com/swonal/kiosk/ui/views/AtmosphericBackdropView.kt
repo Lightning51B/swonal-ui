@@ -159,7 +159,7 @@ class AtmosphericBackdropView @JvmOverloads constructor(
                 wf - topR * 0.15f,
                 topR * 0.12f,
                 topR,
-                intArrayOf(ColorMath.withAlpha(palette.accentMuted, 0.15f), Color.TRANSPARENT),
+                intArrayOf(ColorMath.withAlpha(palette.accentMuted, 0.80f), Color.TRANSPARENT),
                 floatArrayOf(0f, 1f),
                 Shader.TileMode.CLAMP
             )
@@ -172,7 +172,7 @@ class AtmosphericBackdropView @JvmOverloads constructor(
                 botR * 0.10f,
                 hf - botR * 0.10f,
                 botR,
-                intArrayOf(ColorMath.withAlpha(palette.accentMuted, 0.12f), Color.TRANSPARENT),
+                intArrayOf(ColorMath.withAlpha(palette.accentMuted, 0.45f), Color.TRANSPARENT),
                 floatArrayOf(0f, 1f),
                 Shader.TileMode.CLAMP
             )

@@ -122,7 +122,7 @@ class LoadDialView @JvmOverloads constructor(
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.BUTT
+        strokeCap = Paint.Cap.ROUND
     }
     private val majorTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -144,25 +144,6 @@ class LoadDialView @JvmOverloads constructor(
         typeface = SwonalFonts.monoExtraBold(context)
         fontFeatureSettings = "tnum"
     }
-    private var balance = ""
-    private var balanceAngle = 0f
-    private val balanceTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val balancePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        typeface = SwonalFonts.interExtraBold(context)
-    }
-
-    fun showBalance(value: String, puckPercent: Float = 50f) {
-        val angle = (puckPercent - 50f) * (32f / 44f)
-        if (balance == value && balanceAngle == angle) return
-        balance = value
-        balanceAngle = angle
-        invalidate()
-    }
-
     private val unitLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = SwonalFonts.interExtraBold(context)
@@ -321,7 +302,7 @@ class LoadDialView @JvmOverloads constructor(
         } else {
             MeasureSpec.getSize(heightMeasureSpec)
         }
-        val side = min(availW, availH).coerceAtLeast((180f * resources.displayMetrics.density).toInt())
+        val side = min(maxDialPx, min(availW, availH)).coerceAtLeast((180f * resources.displayMetrics.density).toInt())
         setMeasuredDimension(side, side)
     }
 
@@ -373,7 +354,7 @@ class LoadDialView @JvmOverloads constructor(
         if (cachedScale <= 0f) return
         weightTextPaint.textSize = (if (cachedWeightStr.length >= 4) 114f else 140f) * cachedScale
         cachedNumHalfW = (weightTextPaint.measureText(cachedWeightStr) * 0.52f).coerceAtLeast(52f * cachedScale)
-        pillTextPaint.textSize = 28f * cachedScale
+        pillTextPaint.textSize = 18f * cachedScale
         // A longer label (UNKNOWN_STATUS_PILL) shrinks to fit inside the pill.
         val maxPillTextW = PILL_TEXT_MAX_W * cachedScale
         val pillTextW = pillTextPaint.measureText(cachedPillLabel)
@@ -479,9 +460,9 @@ class LoadDialView @JvmOverloads constructor(
         canvas.restore()
 
         // 2. Background track ring
-        val ringStroke = 26f * scale
+        val ringStroke = 36f * scale
         trackPaint.strokeWidth = ringStroke
-        trackPaint.color = ColorMath.withAlpha(palette.textMuted, 0.24f)
+        trackPaint.color = palette.bgElevated
         canvas.drawCircle(cx, cy, r, trackPaint)
 
         // 3. 60-Tick concentric compass ring (2 batched drawLines calls)
@@ -495,8 +476,12 @@ class LoadDialView @JvmOverloads constructor(
         canvas.drawLines(minorTickPts, minorTickPaint)
 
         // 4. Progress arc
-        progressPaint.strokeWidth = 21f * scale
-        progressPaint.color = if (statusUnknown) palette.textMuted else palette.accentPrimary
+        progressPaint.strokeWidth = ringStroke
+        progressPaint.color = if (engaged) {
+            palette.accentPrimary
+        } else {
+            ColorMath.withAlpha(palette.textMuted, 0.38f)
+        }
         canvas.drawArc(arcRect, -90f, animatedProgress * 360f, false, progressPaint)
 
         // 5. Center interactive disk
@@ -522,28 +507,9 @@ class LoadDialView @JvmOverloads constructor(
         diskBorderPaint.color = if (engaged) palette.accentPrimary else palette.borderSubtle
         canvas.drawCircle(cx, cy, cachedDiskRadius, diskBorderPaint)
 
-        if (balance.isNotEmpty() && !offTonalLook && !statusUnknown) {
-            // Use the same damped cable difference as the expanded symmetry meter.
-            canvas.save()
-            canvas.translate(cx, cy - 70f * scale)
-            canvas.scale(scale, scale)
-            balanceTrack.strokeWidth = 5f
-            balanceTrack.color = ColorMath.withAlpha(palette.textMuted, 0.45f)
-            canvas.drawArc(-111f, -111f, 111f, 111f, -135f, 90f, false, balanceTrack)
-            canvas.rotate(balanceAngle)
-            balanceTrack.color = palette.accentInk
-            canvas.drawArc(-111f, -111f, 111f, 111f, -103f, 26f, false, balanceTrack)
-            balancePaint.color = palette.accentInk
-            canvas.drawCircle(0f, -111f, 7f, balancePaint)
-            canvas.restore()
-            balancePaint.textSize = 25f * scale
-            balancePaint.color = palette.accentInk
-            canvas.drawText(balance, cx, cy - 119f * scale, balancePaint)
-        }
-
         // 6. Center weight number
         weightTextPaint.color = palette.textPrimary
-        val weightBaseline = cy + 20f * scale
+        val weightBaseline = cy + 12f * scale
         canvas.drawText(cachedWeightStr, cx, weightBaseline, weightTextPaint)
 
         // Tight hitbox scaled to screen coordinates (only active when weight is OFF)
@@ -555,15 +521,15 @@ class LoadDialView @JvmOverloads constructor(
         )
 
         // 7. Unit label
-        unitLabelPaint.textSize = 24f * scale
+        unitLabelPaint.textSize = 20f * scale
         unitLabelPaint.color = ColorMath.withAlpha(palette.textPrimary, DialLook.UNIT_LABEL_ALPHA)
-        val unitBaseline = weightBaseline + 42f * scale
+        val unitBaseline = weightBaseline + 38f * scale
         canvas.drawText(cachedUnitLabel, cx, unitBaseline, unitLabelPaint)
 
         // 8. Status pill ("WEIGHT ON" pulses gently while engaged)
         val pillW = PILL_W * scale
-        val pillH = 65f * scale
-        val pillTop = unitBaseline + 17f * scale
+        val pillH = 54f * scale
+        val pillTop = unitBaseline + 24f * scale
         pillRect.set(cx - pillW * 0.5f, pillTop, cx + pillW * 0.5f, pillTop + pillH)
 
         val pillPulseAlpha = if (engaged) {
@@ -670,8 +636,8 @@ class LoadDialView @JvmOverloads constructor(
         const val UNKNOWN_STATUS_LABEL = "STATUS UNKNOWN"
         const val UNKNOWN_STATUS_PILL = "TAP: WEIGHT OFF"
         /** The status pill's width, and the widest its label may be, in dial units (scaled by cachedScale). */
-        const val PILL_W = 274f
-        const val PILL_TEXT_MAX_W = 246f
+        const val PILL_W = 214f
+        const val PILL_TEXT_MAX_W = 186f
         /** The widest the off-Tonal motor line may be, in dial units: inside the disk's lower edge. */
         const val MOTOR_LINE_MAX_W = 250f
     }

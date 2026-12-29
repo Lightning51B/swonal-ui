@@ -121,8 +121,6 @@ data class KioskUiState(
     val activeTemplateName: String? = null,
     val routineSteps: List<RoutineStep> = emptyList(),
     val currentStepIdx: Int = 0,
-    /** Only changes when a committed zero-rest set advances, never on manual Next/Previous. */
-    val previewLogId: String? = null,
     val prs: List<PersonalRecord> = emptyList(),
     /** The lifter [prs] belong to: a lifter switch publishes the new lifter before their records are read. */
     val prsUserId: String? = null,
@@ -1276,7 +1274,7 @@ class SwonalRepository(
         return info
     }
 
-    private val _telemetryFlow = MutableStateFlow(TelemetryFrame(placeholder = true))
+    private val _telemetryFlow = MutableStateFlow(TelemetryFrame())
     val telemetryFlow: StateFlow<TelemetryFrame> = _telemetryFlow.asStateFlow()
 
     private val _vbtFlow = MutableStateFlow(VbtMetrics())
@@ -1790,8 +1788,6 @@ class SwonalRepository(
      * [LOG_SET_WAIT_MS]); the automatic logs (release, Auto-Complete timer) skip when it is held.
      */
     private val logSetMutex = Mutex()
-    // The engine can publish a timer before the log advances the routine or finishes it.
-    internal val setLogInProgress get() = logSetMutex.isLocked
     /** The awards a logged set earned, checked and celebrated after [logSetMutex] is released. */
     internal val awardCelebrations = AwardCelebrations.of(localDb, scope, uiStateFlow) {
         // An older card's award sound still waiting must not follow this card on screen.
@@ -2004,14 +2000,6 @@ class SwonalRepository(
      * daemon engages on it by itself, before any frame here shows it ([lastEngageRequestAtMs]).
      */
     private val lastHandleEngageMs = AtomicLong(0L)
-
-    private val _engageRequestFlow = MutableStateFlow(0L)
-
-    /**
-     * When the latest engage request from any source was made (a dial tap, a Companion or other remote enable, a Smart
-     * Handle press), so the screen can react before the next frame. Whether it still stands: [loadBlockedNow].
-     */
-    val engageRequestFlow: StateFlow<Long> = _engageRequestFlow
 
     /**
      * elapsedRealtime until which engaging is refused because Quick Preferences → Restart /
@@ -4755,7 +4743,6 @@ class SwonalRepository(
         // Monotonic, like the telemetry timestamps the accessory gate compares this with: a wall-clock
         // step back can't make the debounce or the gate's "frame after the engage" check stick.
         lastEnableTapMs.set(now)
-        _engageRequestFlow.value = now
         // An engage is on its way: the "No reps counted" prompt (it covers WEIGHT OFF) closes now.
         synchronized(telemetryLock) { dismissRepPromptLocked() }
 
@@ -4953,9 +4940,7 @@ class SwonalRepository(
      */
     private fun noteHandleToggle() {
         if (isWeightCurrentlyEngaged()) return
-        val now = monotonicNowMs()
-        lastHandleEngageMs.set(now)
-        _engageRequestFlow.value = now
+        lastHandleEngageMs.set(monotonicNowMs())
         synchronized(telemetryLock) { dismissRepPromptLocked() }
     }
 
@@ -10853,32 +10838,6 @@ class SwonalRepository(
         emitLocalBroadcast("themes_updated") { put("revision", revision) }
     }
 
-    /** Save household metadata independently of navigation. Only a still-visible selector may switch. */
-    internal fun saveConsoleUser(owner: String?, original: User?, name: String, color: String, done: (User?) -> Unit) {
-        val trimmed = name.trim()
-        scope.launch {
-            val ui = _uiStateFlow.value
-            val eligible = owner != null && ui.activeUser?.id == owner && !ui.authChecking && !ui.authRequired &&
-                ui.sessionState.activeSessionId == null && !ui.sessionState.partnerModeEnabled &&
-                ui.routineSteps.isEmpty() && ui.sessionState.queuedWorkout == null && !isWeightCurrentlyEngaged() &&
-                trimmed.length in 1..40 && (original == null || original in ui.users)
-            val saved = if (!eligible) null else try {
-                if (original == null) localEngine.createUser(trimmed, avatarColor = color, accentColor = color)
-                else localEngine.updateUser(original.id, name = trimmed, avatarColor = color, accentColor = color)
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { null }
-            if (saved != null) {
-                if (original != null) updateUserInState(saved)
-                else _uiStateFlow.update { state ->
-                    if (state.users.any { it.id == saved.id }) state else state.copy(users = state.users + saved)
-                }
-                emitLocalBroadcast("users_updated")
-                notifyDirtySync()
-            }
-            withContext(Dispatchers.Main.immediate) { done(saved) }
-        }
-    }
-
     fun createHouseholdUser(name: String, accentHex: String) {
         if (_uiStateFlow.value.authRequired) return
         val trimmed = name.trim()
@@ -12996,14 +12955,7 @@ class SwonalRepository(
                             if (!refused && !nextStepUnknown) {
                                 _uiStateFlow.update {
                                     advanced = stillOnLoggedStep(it)
-                                    if (advanced) it.copy(
-                                        currentStepIdx = nextIdx,
-                                        activeExerciseId = nextStep.exerciseId,
-                                        previewLogId = resp.setLog.id.takeIf { _ ->
-                                            restSec == 0 && it.restTimerPrefs.enabled && rotation == null &&
-                                                it.activeUser?.id == user.id && it.sessionState.activeSessionId == sessionId
-                                        }
-                                    ) else it
+                                    if (advanced) it.copy(currentStepIdx = nextIdx, activeExerciseId = nextStep.exerciseId) else it
                                 }
                                 if (advanced) {
                                     loggedAwaitingAdvance = null

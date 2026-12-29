@@ -1,10 +1,18 @@
-import { ConsoleWorkouts, type CatalogWorkout } from './ConsoleWorkouts';
 import { readCurrentTemplate } from '../utils/workoutStart';
 import { useEffect, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import type { WorkoutTemplate } from '../types';
 
 const button = 'elevated-pill min-h-12 rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50';
+type Workout = {
+  id: string;
+  title: string;
+  programs: string;
+  level?: string;
+  area?: string;
+  seconds?: number;
+};
+
 export function CatalogImport({ disabled, server, onImported }: {
   disabled: boolean;
   server: boolean;
@@ -69,19 +77,14 @@ export function CatalogImport({ disabled, server, onImported }: {
   );
 }
 
-export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onStart, preview, saved, navigation }: {
-  navigation?: {origin:string;back:()=>void};
-  saved?: WorkoutTemplate[];
-  preview?: boolean;
+export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onStart }: {
   userId: string;
   disabled: boolean;
   queue: boolean;
   beginSelection: () => () => boolean;
   onStart: (template: WorkoutTemplate) => void;
 }) {
-  const [workouts, setWorkouts] = useState<CatalogWorkout[]>();
-  const [attempt,retry] = useState(0);
-  const [filter,pick] = useState('All');
+  const [workouts, setWorkouts] = useState<Workout[]>();
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(20);
   const [starting, setStarting] = useState('');
@@ -98,7 +101,7 @@ export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onSta
       })
       .catch(() => { if (!controller.signal.aborted) setError('Could not load catalog workouts.'); });
     return () => controller.abort();
-  }, [attempt]);
+  }, []);
 
   async function start(workoutId: string) {
     const current = beginSelection();
@@ -123,33 +126,17 @@ export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onSta
     }
   }
 
-  if (navigation) return <ConsoleWorkouts {...navigation} catalog={workouts} saved={saved ?? []}
-    busy={disabled || !!starting} choose={start} preview={onStart} error={error}
-    retry={()=>{setError('');setWorkouts(undefined);retry(n=>n+1);}}/>;
-
   const search = query.trim().toLowerCase();
   const matches = workouts?.filter((w) =>
-    (filter==='All' || (filter!=='My routines' && w.area?.toLowerCase().includes(filter.toLowerCase()))) &&
     [w.programs, w.title, w.area, w.level].join(' ').toLowerCase().includes(search));
   return (
     <div className="space-y-3">
       <p className="text-sm">Start without enrolling. Only your next scheduled workout counts toward program progress.</p>
       <input className={button + ' w-full'} value={query} aria-label="Search catalog workouts"
         placeholder="Search workout, program, area or level" onChange={(e) => { setQuery(e.target.value); setLimit(20); }} />
-      {saved && <>
-        <div className="console-filters">{['All','My routines','Upper','Lower'].map(value=>
-          <button key={value} aria-pressed={value===filter} onClick={()=>pick(value)}>{value}</button>)}</div>
-        {(filter==='All' || filter==='My routines') && <>
-          <h2>Saved routines</h2>
-          {saved.filter(t=>!t.archivedAt && t.name.toLowerCase().includes(search)).map(t=>
-            <button className="console-row" key={t.id} disabled={disabled || !!starting} onClick={()=>onStart(t)}>
-              <span>{t.name}<small>{t.blocks.reduce((n,b)=>n+b.items.length,0)} {t.blocks.length===1 && t.blocks[0].items.length===1?'movement':'movements'}</small></span>›</button>)}
-        </>}
-        {filter!=='My routines' && <h2>Browse workouts</h2>}
-      </>}
       {error && <p role="alert">{error}</p>}
       {!matches && !error && <p>Loading workouts…</p>}
-      {matches && filter!=='My routines' && <p className="text-sm">{matches.length} {matches.length===1?'workout':'workouts'}</p>}
+      {matches && <p className="text-sm">{matches.length} workouts</p>}
       {matches?.slice(0, limit).map((w) => (
         <article key={w.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-current/20 p-3">
           <div className="min-w-0 flex-1 basis-44 break-words">
@@ -158,7 +145,7 @@ export function CatalogWorkouts({ userId, disabled, queue, beginSelection, onSta
             <p className="text-xs">{[w.level, w.area, w.seconds && Math.ceil(w.seconds / 60) + ' min'].filter(Boolean).join(' · ')}</p>
           </div>
           <button type="button" className={button} disabled={disabled || !!starting} onClick={() => start(w.id)}>
-            {starting === w.id ? 'Preparing…' : queue ? 'Queue workout' : preview ? 'Preview workout' : 'Start workout'}
+            {starting === w.id ? 'Preparing…' : queue ? 'Queue workout' : 'Start workout'}
           </button>
         </article>
       ))}

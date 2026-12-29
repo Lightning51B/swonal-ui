@@ -434,11 +434,7 @@ describe('Smart Bar wiring in the web views', () => {
       expect(view).toContain('const activeBar = isBarMove(activeExercise);');
       expect(view).not.toMatch(/isBarMove\([^)]*ccessory/);
       expect(view).not.toContain('stepDisplayWeight');
-      if (view === kiosk) {
-        expect(view).toContain('[-stepLarge, stepLarge, -stepSmall, stepSmall].map');
-        expect(view).toContain('setDraftWeight(value => stepPerArm(value, delta, activeUnit, activeBar))');
-        expect(view).toContain('activeUnit, activeBar, telemetry.profile_mode');
-      } else expect(view.match(/setWeight\(stepPerArm\(telemetry\.target_weight_lb, -?step(Small|Large), activeUnit, activeBar\)\)/g)).toHaveLength(4);
+      expect(view.match(/setWeight\(stepPerArm\(telemetry\.target_weight_lb, -?step(Small|Large), activeUnit, activeBar\)\)/g)).toHaveLength(4);
     }
   });
 
@@ -456,8 +452,7 @@ describe('Smart Bar wiring in the web views', () => {
     expect(kiosk).toContain('setWeight(perArmFromShown(val, activeUnit, weightKeypadBar));');
     expect(kiosk).toContain('setWeight(perArmFromShown(preset, activeUnit, weightKeypadBar));');
     expect(kiosk.split('if (!keypadMoveUnchanged()) return;').length - 1).toBe(2);
-    expect(kiosk).toContain('keypadOrigin.current = entryKey;');
-    expect(kiosk).toMatch(/const keypadMoveUnchanged[^;]+keypadStillCurrent[^;]+activeBar === weightKeypadBar/);
+    expect(kiosk).toMatch(/const keypadMoveUnchanged = \(\): boolean => \{\s*if \(activeBar === weightKeypadBar\) return true;/);
     expect(kiosk).not.toContain('KG_TO_LB');
   });
 
