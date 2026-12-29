@@ -977,7 +977,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         else r.localEngine.db.currentProgramTemplate(owner,plan.id,template.id)
                     if (!ready() || generation != r.exerciseSelectionGeneration()) return@launch
                     if (latest == null || latest.userId != owner || latest.blocks != template.blocks ||
-                        latest.archivedAt != null || moves.any { it.exercise !in r.uiStateFlow.value.exercises }) {
+                        latest.archivedAt != template.archivedAt || moves.any { it.exercise !in r.uiStateFlow.value.exercises }) {
                         Toast.makeText(context,"Workout changed. Reopen the preview.",Toast.LENGTH_LONG).show()
                     } else if (r.startWorkoutTemplateIfCurrent(latest,generation)) dismiss()
                 } catch (e: CancellationException) {

@@ -3545,6 +3545,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     internal fun prepareFormVideo(player: ExoPlayer, fullUrl: String) {
         val item = MediaItem.fromUri(fullUrl)
         val calls = app.repository.cloudSyncManager.catalogClipCalls(fullUrl)
@@ -3593,7 +3594,6 @@ class MainActivity : AppCompatActivity() {
         return "${serverUrl.trimEnd('/')}/$rel"
     }
 
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun loadFormDemoMedia(fullUrl: String, epoch: Long) {
         val generation = app.prefs.syncGeneration
         if (fullUrl == lastMediaUrl && generation == lastMediaGeneration && epoch == lastMediaEpoch) return
