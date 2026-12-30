@@ -2151,8 +2151,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                 open={openHomeDestination}/> :
                 <button type="button" className="elevated-pill px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
                   onClick={() => selectTab('home')}>{destination ? '‹ Home' : 'Home'}</button>}
-              {!isSyncHub && (tab === 'home' || destination) && <button type="button"
-                className="w-full py-3.5 rounded-2xl font-black text-sm tracking-wider uppercase bg-rose-500 text-white shadow-lg" onClick={() => setWeightEnabled(false)}>WEIGHT OFF</button>}
+
             </div>
           )}
 
@@ -3797,6 +3796,15 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
         )}
         </main>
       </div>
+
+      {!showInitialBootstrapState && activeUser && !isSyncHub && (tab === 'home' || destination) && (
+        <footer className="relative shrink-0 z-10 px-4 py-2 border-t border-[var(--border-subtle)]">
+          <div className="max-w-lg lg:max-w-6xl mx-auto flex justify-end">
+            <button type="button" className="min-h-12 px-6 rounded-xl border border-rose-500 bg-rose-600/15 text-[var(--text-primary)] font-bold"
+              onClick={() => setWeightEnabled(false)}>WEIGHT OFF</button>
+          </div>
+        </footer>
+      )}
 
       {/* Bottom Mobile Navigation Bar (hidden on desktop >= 1024px where top header nav is used) */}
       <nav
