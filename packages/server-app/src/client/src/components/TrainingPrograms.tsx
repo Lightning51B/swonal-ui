@@ -457,7 +457,7 @@ export function useWorkoutSelection(userId?: string, tab?: string) {
   };
 }
 
-async function readPlans(userId: string, signal: AbortSignal): Promise<Plan[]> {
+export async function readPlans(userId: string, signal: AbortSignal): Promise<Plan[]> {
   const response = await fetch(`/api/programs?userId=${encodeURIComponent(userId)}`, { signal, cache: 'no-store' });
   if (!response.ok) throw new Error();
   const data = await response.json();
@@ -467,6 +467,7 @@ async function readPlans(userId: string, signal: AbortSignal): Promise<Plan[]> {
 
 export function TrainingPrograms({
   initialWorkouts = false,
+  calendar = false,
   home,
   beginSelection,
   sessions,
@@ -488,6 +489,7 @@ export function TrainingPrograms({
   beginSelection: () => () => boolean;
   sessions: readonly unknown[];
   initialWorkouts?: boolean;
+  calendar?: boolean;
   home?: () => void;
   companion?: 'available' | 'locked';
   server?: boolean;
@@ -495,7 +497,7 @@ export function TrainingPrograms({
   onStart: (template: WorkoutTemplate) => void;
 }) {
   const [plans, setPlans] = useState<Plan[]>([]);
-  const [browsing, setBrowsing] = useState(!!home && !initialWorkouts);
+  const [browsing, setBrowsing] = useState(!!home && !initialWorkouts && !calendar);
   const [preview, showPreview] = useState<{template: WorkoutTemplate; plan?: Plan; extra?: string}>();
 
   useEffect(() => {

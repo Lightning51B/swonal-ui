@@ -1712,7 +1712,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
           )}
 
           {activeUser && swonal.programsAvailable && <button type="button" aria-label="Training calendar" title="Training calendar"
-            className="elevated-pill shrink-0 rounded-full p-2" onClick={() => selectTab('builder')}>
+            className="elevated-pill shrink-0 rounded-full p-2" onClick={() => openHomeDestination('calendar')}>
             <CalendarDays size={16}/>
           </button>}
           {/* Desktop Navigation Tabs (replaces bottom bar on >= 1024px screens) */}
@@ -2154,7 +2154,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
           {!showInitialBootstrapState && activeUser && (isSyncHub || (!telemetry.weight_enabled && !swonal.safetyEvent)) && (
             <div className="space-y-3">
-              {swonal.programsAvailable && (destination === 'programs' || destination === 'workouts') ? null :
+              {swonal.programsAvailable && (destination === 'programs' || destination === 'workouts' || destination === 'calendar') ? null :
                 tab === 'profiles' ? <TrainingProfiles users={users} active={activeUser.id} connected={wsConnected}
                   choose={id => { if (!engaged.current && !training) void switchUser(id); }} home={() => selectTab('home')}/> :
                 tab === 'home' ? <CompanionHome name={activeUser.name} syncHub={isSyncHub} programs={swonal.programsAvailable}
@@ -2826,7 +2826,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
         {!showInitialBootstrapState && tab === 'builder' && (
           <div className="space-y-4">
-            {activeUser && destination !== 'routines' && swonal.programsAvailable && <TrainingPrograms action={isSyncHub ? 'Queue next' : 'Start next'} home={destination === 'programs' || destination === 'workouts' ? ()=>selectTab('home') : undefined} initialWorkouts={destination === 'workouts'} beginSelection={beginSelection} sessions={swonal.sessions} companion={!isSyncHub && telemetry.weight_enabled ? 'locked' : 'available'} server={isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id+(destination ?? '')} userId={activeUser.id} templates={templates}
+            {activeUser && destination !== 'routines' && swonal.programsAvailable && <TrainingPrograms calendar={destination === 'calendar'} action={isSyncHub ? 'Queue next' : 'Start next'} home={destination === 'programs' || destination === 'workouts' || destination === 'calendar' ? ()=>selectTab('home') : undefined} initialWorkouts={destination === 'workouts'} beginSelection={beginSelection} sessions={swonal.sessions} companion={!isSyncHub && telemetry.weight_enabled ? 'locked' : 'available'} server={isSyncHub} userName={activeUser.name} exercises={exercises} key={activeUser.id+(destination ?? '')} userId={activeUser.id} templates={templates}
               busy={swonal.busy !== null} onStart={tpl => {
                 const current = beginSelection();
                 void startWorkoutTemplate(tpl, isSyncHub).then(result => {

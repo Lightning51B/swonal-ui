@@ -1,7 +1,7 @@
 import React from 'react';
 import { Activity, CalendarDays, Dumbbell, Play, Star } from 'lucide-react';
 
-export type HomeDestination = 'remote' | 'programs' | 'workouts' | 'routines' | 'history';
+export type HomeDestination = 'remote' | 'calendar' | 'programs' | 'workouts' | 'routines' | 'history';
 
 interface Props {
   name: string;
