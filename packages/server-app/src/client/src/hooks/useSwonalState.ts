@@ -354,8 +354,9 @@ export function useSwonalState() {
   const bootstrapTimeoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
   const [history, setHistory] = useState(emptyHistory);
-  const [historyReader] = useState(() => createLifterHistory(setHistory));
-  const refreshUserHistory = historyReader.refresh;
+  const historyReader = useRef<ReturnType<typeof createLifterHistory> | null>(null);
+  if (!historyReader.current) historyReader.current = createLifterHistory(setHistory);
+  const refreshUserHistory = historyReader.current.refresh;
 
   const [sessionState, setSessionState] = useState<SharedSessionState>({
     activeUserId: '',
@@ -885,14 +886,14 @@ export function useSwonalState() {
       if (next === '' || chosenLifterRef.current === next) return;
       chosenLifterRef.current = next;
       lifterChangeSeqRef.current += 1;
-      historyReader.choose(next);
       // The owed step weight was the previous lifter's: dropped here, in the same call, before anything is awaited or
       // rendered, so a weight-off reading already on its way can't send it for this lifter (the server checks only
       // that the weight is off, not whose load it is). The owed attachment stays; a switch's own suggested weight
       // for this lifter goes out after this.
       owedLoadEmptied(owedStepLoad.lifterChanged());
+      historyReader.current?.choose(next);
     },
-    [owedStepLoad, owedLoadEmptied, historyReader]
+    [owedStepLoad, owedLoadEmptied]
   );
   const sessionLifter = sessionState.activeUserId;
   useEffect(() => {
