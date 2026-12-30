@@ -2435,7 +2435,7 @@ class MainActivity : AppCompatActivity() {
             if (ui.sessionState.activeSessionId == null && ui.routineSteps.isEmpty() &&
                 !ui.sessionState.partnerModeEnabled && ui.sessionState.queuedWorkout == null &&
                 supportFragmentManager.fragments.none { it is androidx.fragment.app.DialogFragment }) {
-                showHome()
+                showHome(wake = true)
             }
         }
 
@@ -3087,13 +3087,13 @@ class MainActivity : AppCompatActivity() {
         binding.btnCalendar.setTextColor(currentPalette.textPrimary)
     }
 
-    private fun showHome() {
+    private fun showHome(wake: Boolean = false) {
         val repo = app.repository
         val ui = repo.uiStateFlow.value
         if (ui.activeUser == null || ui.authRequired || ui.authChecking || ui.safetyEvent != null ||
             repo.isWeightCurrentlyEngaged() || !app.prefs.hasAcceptedSafetyDisclaimer) return
         showDialogOnce("library") { WorkoutLibraryDialog().apply {
-            arguments = Bundle().apply { putBoolean("home", true) }
+            arguments = Bundle().apply { putBoolean("home", true); putBoolean("wake", wake) }
         } }
     }
 
@@ -3109,7 +3109,7 @@ class MainActivity : AppCompatActivity() {
         } }
     }
 
-    private fun profilePill(user: User, isActive: Boolean, isTrigger: Boolean = false, onClick: (View) -> Unit): View {
+    internal fun profilePill(user: User, isActive: Boolean, isTrigger: Boolean = false, onClick: (View) -> Unit): View {
         val p = currentPalette
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()

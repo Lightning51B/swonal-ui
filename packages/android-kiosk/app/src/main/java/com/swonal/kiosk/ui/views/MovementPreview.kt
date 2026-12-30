@@ -36,26 +36,26 @@ internal data class PreviewMove(
     val setup: String? = null
 )
 
-internal class MovementPreview(
-    private val host: MainActivity, private val owner: LifecycleOwner, private val p: SwonalPalette,
+internal open class MovementPreview(
+    protected val host: MainActivity, private val owner: LifecycleOwner, protected val p: SwonalPalette,
     private val server: String
 ) : LinearLayout(host) {
-    private val density = resources.displayMetrics.density
-    private val body = LinearLayout(host).apply { orientation = VERTICAL }
+    protected val density = resources.displayMetrics.density
+    protected val body = LinearLayout(host).apply { orientation = VERTICAL }
     private var video: Job? = null
     init {
         orientation = VERTICAL
         addView(body,-1,-2)
     }
 
-    private fun dp(n: Int) = (n * density).toInt()
-    private fun row() = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
-    private fun tile() = GradientDrawable().apply {
+    protected fun dp(n: Int) = (n * density).toInt()
+    protected fun row() = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
+    protected fun tile() = GradientDrawable().apply {
         setColor(p.bgElevated)
         setStroke(dp(1), 0x888092ab.toInt())
         cornerRadius = dp(14).toFloat()
     }
-    private fun label(value: String, size: Int, muted: Boolean = false) = TextView(host).apply {
+    protected fun label(value: String, size: Int, muted: Boolean = false) = TextView(host).apply {
         text = value
         textSize = size.toFloat()
         typeface = if (muted) SwonalFonts.sansBold(context) else SwonalFonts.sansExtraBold(context)
@@ -64,10 +64,10 @@ internal class MovementPreview(
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
     }
-    private fun LinearLayout.flex(view: View, gap: Int = 0) =
+    protected fun LinearLayout.flex(view: View, gap: Int = 0) =
         addView(view, LayoutParams(0, -1, 1f).apply { marginStart = dp(gap) })
 
-    private fun rule() = body.addView(View(host).apply { setBackgroundColor(0x888092ab.toInt()) },
+    protected fun rule() = body.addView(View(host).apply { setBackgroundColor(0x888092ab.toInt()) },
         LayoutParams(-1,dp(2)).apply { topMargin = dp(14); bottomMargin = dp(14) })
 
     fun stopDemo() {
@@ -109,7 +109,7 @@ internal class MovementPreview(
         body.removeAllViews()
     }
 
-    private fun movements(items: List<PreviewMove>, selected: Int?, firstRow: Int?, pick: (Int,Int) -> Unit) {
+    protected fun movements(items: List<PreviewMove>, selected: Int?, firstRow: Int?, pick: (Int,Int) -> Unit) {
         val h = dp(if (selected == null || items.firstOrNull()?.target != null) 76 else 56)
         val list = ListView(host).apply {
             background = tile()
@@ -177,7 +177,7 @@ internal class MovementPreview(
         body.addView(media,-1,dp(342))
     }
 
-    private fun symbol(kind:String) = object : View(host) {
+    protected fun symbol(kind:String) = object : View(host) {
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = p.textMuted
             style = Paint.Style.STROKE

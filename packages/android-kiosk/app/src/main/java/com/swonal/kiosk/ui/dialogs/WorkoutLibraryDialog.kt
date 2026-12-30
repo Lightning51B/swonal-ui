@@ -2,17 +2,18 @@ package com.swonal.kiosk.ui.dialogs
 
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.text.Editable
 import android.text.TextUtils
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.GridView
 import com.swonal.kiosk.db.LibraryWorkout
+import com.swonal.kiosk.ui.views.ExerciseBrowser
+import com.swonal.kiosk.ui.views.AtmosphericBackdropView
 import com.swonal.kiosk.ui.views.WorkoutBrowser
 import com.swonal.kiosk.ui.views.WorkoutCard
 import com.swonal.kiosk.ui.views.MovementPreview
@@ -54,11 +55,8 @@ import com.swonal.kiosk.db.deleteProgram
 import com.swonal.kiosk.db.state
 import com.swonal.kiosk.db.compatibleWith
 import com.swonal.kiosk.db.listPrograms
-import com.swonal.kiosk.model.AccessoryCatalog
 import com.swonal.kiosk.model.ArmPositionSets
-import com.swonal.kiosk.model.BarWeight
 import com.swonal.kiosk.model.ColorMath
-import com.swonal.kiosk.model.Exercise
 import com.swonal.kiosk.model.RoutineCopy
 import com.swonal.kiosk.model.RoutineListOrder
 import com.swonal.kiosk.model.RoutineSort
@@ -104,6 +102,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
 
+    private var homeDay: Long? = null
+    private var homePlan: String? = null
     private var showingDay = false
     private var renderedProgramUserId: String? = null
     private var renderedProgramLocked = false
@@ -176,13 +176,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     private val programFilters = Array(8) { "" }
-    private var selectedTab = 0 // -1 = Home, 0 = Routines, 1 = Exercises, 2 = Programs
+    private var selectedTab = 0 // -3 = Switch profile, -2 = Wake, -1 = Home, 0 = Routines, 1 = Exercises, 2 = Programs
     private var selectedLifterFilter: String = "ACTIVE" // "ACTIVE", "ALL", or specific userId
     private var showArchived = false
-    private var searchQuery = ""
-    private var selectedMuscle = "ALL"
-    private var selectedAccessory = "ALL"
-    private val expandedGroups = mutableSetOf<String>()
     /** The routine whose copy panel shows in the Routines tab; null = the routine list. */
     private var copySourceId: String? = null
     /** A copy is being written: further copy taps are ignored until it finishes. */
@@ -190,6 +186,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     private lateinit var header: LinearLayout
     private lateinit var contentContainer: LinearLayout
+    private var requestedProfile: String? = null
+    private lateinit var backdrop: AtmosphericBackdropView
     private var fromHome = false
     private var openWorkouts = false
 
@@ -200,10 +198,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     ): View {
         fromHome = savedInstanceState?.getBoolean("fromHome") ?: (arguments?.getBoolean("home") == true)
         selectedTab = savedInstanceState?.getInt("page") ?: when {
+            arguments?.getBoolean("wake") == true -> -2
             fromHome -> -1
             arguments?.getBoolean("calendar") == true -> 2
             else -> 0
         }
+        homePlan = savedInstanceState?.getString("homePlan")
+        homeDay = savedInstanceState?.takeIf { it.containsKey("homeDay") }?.getLong("homeDay")
         showingDay = savedInstanceState?.getBoolean("day") ?: (arguments?.containsKey("date") == true)
         directLibrary = savedInstanceState?.getBoolean("catalog") == true
         openWorkouts = savedInstanceState?.getBoolean("workouts") == true
@@ -213,9 +214,16 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         contentContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         root.addView(android.widget.ScrollView(requireContext()).apply { addView(contentContainer) },
             LinearLayout.LayoutParams(-1, 0, 1f))
-        libraryFrame = FrameLayout(requireContext()).apply { addView(root, -1, -1) }
+        root.background = null
+        libraryFrame = FrameLayout(requireContext()).apply {
+            addView(root, -1, -1)
+        }
         renderContent()
-        return libraryFrame
+        return FrameLayout(requireContext()).apply {
+            backdrop = AtmosphericBackdropView(context).apply { applyPalette(palette) }
+            addView(backdrop, -1, -1)
+            addView(libraryFrame, -1, -1)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -223,40 +231,239 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         outState.putBoolean("fromHome", fromHome)
         outState.putInt("page", selectedTab)
         outState.putBoolean("day", showingDay)
+        homeDay?.let { outState.putLong("homeDay", it) }
+        outState.putString("homePlan",homePlan)
         outState.putBoolean("catalog", directLibrary)
         outState.putBoolean("workouts", openWorkouts)
     }
 
-    private fun navigate(page: Int, workouts: Boolean = false) {
+    private fun navigate(page: Int, workouts: Boolean = false, calendar: Boolean = false, day: Long? = null, planId: String? = null) {
         val state = repo.uiStateFlow.value
         if (!isResumed || state.authRequired || state.authChecking || state.safetyEvent != null ||
             repo.isWeightCurrentlyEngaged()) return
         fromHome = true
         selectedTab = page
-        directLibrary = page == 2 && !workouts
+        directLibrary = page == 2 && !workouts && !calendar
         openWorkouts = workouts
-        showingDay = false
+        showingDay = day != null
+        homeDay = day
+        homePlan = planId
         copySourceId = null
         renderContent()
     }
 
+    private val scale get() = resources.displayMetrics.density
+    private fun label(value: String, size: Int, color: Int = palette.textPrimary) = TextView(requireContext()).apply {
+        text = value
+        textSize = size.toFloat()
+        typeface = SwonalFonts.sansBold(context)
+        setTextColor(color)
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    private fun primary(title: String, action: () -> Unit) = makeAccentButton(title, action).apply {
+        minimumHeight = dp(66)
+        textSize = 21f
+    }
+
+    private fun row() = LinearLayout(requireContext()).apply { gravity = Gravity.CENTER_VERTICAL }
+    private fun column() = row().apply { orientation = LinearLayout.VERTICAL }
+    private fun LinearLayout.block(child: View, gap: Int = 16) {
+        addView(child, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(gap) })
+    }
+
+    private fun avatar(user: com.swonal.kiosk.model.User, side: Int): View {
+        val accent = ColorMath.parseHexColor(user.accentColor)
+        val frame = FrameLayout(requireContext()).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accent) }
+            clipToOutline = true
+        }
+        frame.addView(label(user.name.trim().take(1).uppercase().ifEmpty { "+" }, side / 2,
+            ColorMath.getContrastTextColor(accent)).apply { gravity = Gravity.CENTER }, -1, -1)
+        return frame
+    }
+
+    private fun tile(title: String, subtitle: String, icon: Int, action: () -> Unit) = row().apply {
+        background = palette.elevatedPillDrawable(scale, 18f)
+        minimumHeight = dp(132)
+        setPadding(dp(18), dp(18), dp(18), dp(18))
+        addView(ImageView(context).apply {
+            setImageResource(icon)
+            setColorFilter(palette.accentInk)
+            background = palette.accentMutedDrawable(scale, 14f)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }, dp(58), dp(58))
+        addView(column().apply {
+            setPadding(dp(16), 0, 0, 0)
+            addView(label(title, 23))
+            block(label(subtitle, 16, palette.textMuted), 5)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        isFocusable = true
+        setOnClickListener { if (isResumed && isShown) action() }
+    }
+
+    private fun renderProfiles() {
+        val ui = repo.uiStateFlow.value
+        val body = contentContainer
+        val users = ui.users
+        val wake = selectedTab == -2
+        if (!wake) header.addView(makePillButton("‹ Home") { navigate(-1) })
+        if (wake) {
+            body.block(label("Swonal", 34).apply { gravity = Gravity.CENTER }, 0)
+            fun clock(pattern: String, size: Int) = android.widget.TextClock(requireContext()).apply {
+                format12Hour = pattern
+                format24Hour = if (pattern == "h:mm") "HH:mm" else pattern
+                textSize = size.toFloat()
+                gravity = Gravity.CENTER
+                typeface = SwonalFonts.sansBlack(context)
+                setTextColor(palette.textPrimary)
+            }
+            body.block(clock("h:mm", 96), if (users.size <= 2) 62 else 25)
+            body.block(clock("EEEE   MMMM  d", 23), 0)
+        }
+        val columns = if (users.size > 4) 3 else 2
+        val side = if (columns == 3) 208 else if (users.size <= 2) 296 else 242
+        body.block(label(if (wake) "Who’s training?" else "Switch profile", 49).apply {
+            gravity = if (wake) Gravity.CENTER else Gravity.START
+        }, if (users.size <= 2) 84 else 38)
+        users.chunked(columns).forEach { group ->
+            val line = row().apply { gravity = Gravity.CENTER }
+            group.forEach { user ->
+                line.addView(column().apply {
+                    gravity = Gravity.CENTER
+                    addView(avatar(user,side),dp(side),dp(side))
+                    block(label(user.name,28).apply { gravity = Gravity.CENTER })
+                    isFocusable = true
+                    setOnClickListener {
+                        val live = repo.uiStateFlow.value
+                        if (!isResumed || !isShown || live.authRequired || live.authChecking || live.safetyEvent != null ||
+                            live.sessionState.activeSessionId != null || live.sessionState.partnerModeEnabled ||
+                            live.sessionState.queuedWorkout != null || live.routineSteps.isNotEmpty() ||
+                            repo.isWeightCurrentlyEngaged() || user !in live.users) return@setOnClickListener
+                        if (live.activeUser?.id == user.id && requestedProfile == null) navigate(-1)
+                        else {
+                            requestedProfile = user.id
+                            repo.switchUser(user.id)
+                        }
+                    }
+                },dp(side + 48),-2)
+            }
+            body.block(line,36)
+        }
+    }
+
     private fun renderHome() {
         val ui = repo.uiStateFlow.value
+        val user = ui.activeUser ?: return
+        val host = requireActivity() as MainActivity
         val ongoing = ui.sessionState.activeSessionId != null || ui.routineSteps.isNotEmpty() ||
             ui.sessionState.partnerModeEnabled || ui.sessionState.queuedWorkout != null
-        contentContainer.programRow(makePillButton(if (ongoing) "Return to training" else "Free Lift") { dismiss() })
-        contentContainer.programRow(makePillButton(routinesTabLabel()) { navigate(0) })
-        contentContainer.programRow(makePillButton("Exercises (${ui.exercises.size})") { navigate(1) })
-        contentContainer.programRow(makePillButton("Programs") { navigate(2) })
-        contentContainer.programRow(makePillButton("Workouts") { navigate(2, workouts = true) })
-        contentContainer.programRow(makePillButton("Progress") {
+        fun tool(id: Int) {
+            if (!isResumed || !repo.workoutScreenMayChange()) {
+                Toast.makeText(context,"Wait for the trainer to confirm weight off",Toast.LENGTH_SHORT).show()
+                return
+            }
+            val target = host.findViewById<View>(id) ?: return
+            dismiss()
+            target.performClick()
+        }
+        header.setPadding(dp(10),dp(8),dp(10),dp(8))
+        header.background = palette.surfaceCardDrawable(scale)
+        header.addView(host.profilePill(user,true,true) { if (!ongoing) navigate(-3) }.apply { isEnabled = !ongoing })
+        header.addView(makePillButton("Calendar") { navigate(2, calendar = true) })
+        if (ui.users.size > 1) header.addView(makePillButton("Work In") { tool(R.id.btnPartnerMode) })
+        header.addView(label("Home",24).apply { gravity = Gravity.CENTER },LinearLayout.LayoutParams(0,-2,1f))
+        fun icon(title:String, image:Int, id:Int) {
+            header.addView(ImageView(host).apply {
+                contentDescription = title
+                setImageResource(image)
+                setColorFilter(palette.accentInk)
+                background = palette.elevatedPillDrawable(scale,12f)
+                setPadding(dp(11),dp(11),dp(11),dp(11))
+                isFocusable = true
+                setOnClickListener { tool(id) }
+            },LinearLayout.LayoutParams(dp(46),dp(46)).apply { marginStart=dp(6) })
+        }
+        if (host.findViewById<View>(R.id.btnAudioControls).visibility == View.VISIBLE)
+            icon("Audio",R.drawable.ic_music,R.id.btnAudioControls)
+        icon("Phone",R.drawable.ic_qr_code,R.id.btnCompanionQr)
+        icon("Swocial",R.drawable.ic_users,R.id.btnSwocial)
+        icon("History",R.drawable.ic_trophy,R.id.btnHistory)
+        icon("Settings",R.drawable.ic_settings,R.id.btnQuickPrefs)
+        icon("Hardware diagnostics",R.drawable.ic_activity,R.id.btnHardwareStatus)
+        val body = contentContainer
+        body.block(label("Welcome back, ${user.name}",40),30)
+        if (!ongoing) {
+            val hero = column().apply {
+                background = palette.surfaceCardDrawable(scale,22f)
+                setPadding(dp(20),dp(20),dp(20),dp(20))
+            }
+            body.block(hero,24)
+            loadHomeProgram(hero,user.id)
+        }
+        body.block(label("Train your way",28),26)
+        fun rowOf(vararg cards: View) {
+            val line = row()
+            cards.forEachIndexed { i, card ->
+                line.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = dp(14) })
+            }
+            body.block(line, 14)
+        }
+        rowOf(tile(if (ongoing) "Return to training" else "Free Lift", "Open session · Full control", R.drawable.ic_dumbbell) { dismiss() },
+            tile("Saved routines","Your custom sessions",R.drawable.ic_star) { navigate(0) })
+        rowOf(tile("Programs","Browse training plans",R.drawable.ic_apps) { navigate(2) },
+            tile("Workouts","Choose a session",R.drawable.ic_play) { navigate(2,workouts=true) })
+        rowOf(tile("Exercises","Choose an individual movement",R.drawable.ic_program_dumbbell) { navigate(1) })
+        val progress = tile("Progress","Strength and activity",R.drawable.ic_activity) {
             com.swonal.kiosk.ui.history.HistoryEntry.show(parentFragmentManager, app)
-        })
+        }
+        if (ui.users.size > 1) rowOf(progress,tile("Work In","Train with a partner",R.drawable.ic_users) {
+            tool(R.id.btnPartnerMode)
+        }) else rowOf(progress)
+    }
+
+    private fun loadHomeProgram(hero: LinearLayout, owner: String) {
+        val r = repo
+        hero.removeAllViews()
+        hero.addView(label("Loading program…",20))
+        viewLifecycleOwner.lifecycleScope.launch {
+            fun current() = isAdded && selectedTab == -1 && hero.parent == contentContainer &&
+                r.uiStateFlow.value.activeUser?.id == owner && !r.uiStateFlow.value.authRequired
+            val plan = try {
+                r.localEngine.db.listPrograms(owner).firstOrNull { it.userId == owner && it.nextActiveTemplateId() != null }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                if (current()) {
+                    hero.removeAllViews()
+                    hero.addView(primary("Could not load program · Retry") { loadHomeProgram(hero,owner) })
+                }
+                return@launch
+            }
+            if (!current()) return@launch
+            hero.removeAllViews()
+            if (plan == null) {
+                hero.addView(label("Find your next program",30))
+                hero.block(label("Choose a training plan or start a session below.",19,palette.textMuted))
+                hero.block(primary("Browse programs") { navigate(2) })
+            } else {
+                val today = localDay(System.currentTimeMillis())
+                val live = r.uiStateFlow.value
+                hero.addView(label("YOUR CURRENT PROGRAM",15,palette.accentInk))
+                hero.block(ProgramWeekView(requireContext(),palette,plan,plan.calendarDays(today),today,
+                    live.templates.filter { it.userId == owner }.associateBy { it.id },
+                    live.exercises.associate { it.id to it.muscleGroup },
+                    openProgram = { navigate(2,calendar=true) }
+                ) { day -> navigate(2,calendar=true,day=day,planId=plan.id) })
+                hero.block(primary("Continue program") {
+                    navigate(2,calendar=true,day=plan.calendarDays(today).getOrNull(plan.completed),planId=plan.id)
+                })
+            }
+        }
     }
 
     private fun back() {
         val nested = nestedBack
         when {
+            selectedTab == 1 -> navigate(-1)
             nested != null -> nested()
             libraryFrame.childCount > 1 && !directLibrary -> renderContent()
             else -> navigate(-1)
@@ -270,20 +477,23 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         closeCatalog()
         searchIndex = null
         header.removeAllViews()
-        if (selectedTab != -1) {
+        header.background = null
+        header.setPadding(0,0,0,0)
+        if (selectedTab >= 0) {
             header.addView(makePillButton("← Home") { back() },
                 LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(12) })
         }
         val title = when (selectedTab) {
             -1 -> "Home"
             0 -> routinesTabLabel()
-            1 -> "Free Lift Catalog"
+            1 -> "Exercise library"
             else -> if (openWorkouts) "Workouts" else "Programs"
         }
-        header.addView(createDialogHeader(title), LinearLayout.LayoutParams(0, -2, 1f))
+        if (selectedTab >= 0 && selectedTab != 1) header.addView(createDialogHeader(title), LinearLayout.LayoutParams(0, -2, 1f))
         (contentContainer.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
         contentContainer.removeAllViews()
         when (selectedTab) {
+            -2, -3 -> renderProfiles()
             -1 -> renderHome()
             0 -> renderRoutinesTab()
             1 -> renderExercisesTab()
@@ -293,12 +503,12 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        val owner = repo.uiStateFlow.value.activeUser?.id
+        var owner = repo.uiStateFlow.value.activeUser?.id
         dialog?.setOnKeyListener { _, key, event ->
-            if (key != android.view.KeyEvent.KEYCODE_BACK || selectedTab == -1 ||
+            if (key != android.view.KeyEvent.KEYCODE_BACK || selectedTab == -1 || selectedTab == -2 ||
                 (!fromHome && libraryFrame.childCount == 1)) return@setOnKeyListener false
             if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) {
-                back()
+                if (selectedTab == 1) nestedBack?.invoke() else back()
             }
             true
         }
@@ -311,6 +521,20 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (it.weightEnabled) dismissAllowingStateLoss() else refreshRecoveryAction()
                 } }
                 launch { repo.uiStateFlow.collect {
+                    if (selectedTab <= -2 && !it.authChecking && !it.authRequired && !repo.isWeightCurrentlyEngaged() &&
+                        it.safetyEvent == null && it.sessionState.queuedWorkout == null) {
+                        if (it.sessionState.activeSessionId != null || it.sessionState.partnerModeEnabled || it.routineSteps.isNotEmpty()) {
+                            dismissAllowingStateLoss()
+                            return@collect
+                        }
+                        if (requestedProfile != null && requestedProfile == it.activeUser?.id) {
+                            owner = requestedProfile
+                            requestedProfile = null
+                            backdrop.applyPalette(palette)
+                            selectedTab = -1
+                            renderContent()
+                        }
+                    }
                     if (it.authRequired || it.safetyEvent != null || it.sessionState.queuedWorkout != null ||
                         (fromHome && it.activeUser?.id != owner)) {
                         dismissAllowingStateLoss()
@@ -669,10 +893,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 showWorkouts(host)
                 return@launch
             }
-            val focus = plans.find { it.id == arguments?.getString("planId") }
+            val focus = plans.find { it.id == (homePlan ?: arguments?.getString("planId")) }
             if (showingDay && focus != null) {
                 val templates = r.uiStateFlow.value.templates.filter { it.userId == user.id }.associateBy { it.id }
-                renderProgramDay(host, focus, requireArguments().getLong("date"), templates)
+                renderProgramDay(host, focus, homeDay ?: requireArguments().getLong("date"), templates)
                 return@launch
             }
             if (plans.isNotEmpty()) host.addView(makeSectionLabel("${user.name} · Training calendar"))
@@ -954,7 +1178,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 "${group.size} sets · $label", ex?.let { ArmPositionSets.targetCoords(it) })
         }
         val previous = nestedBack
-        val page = createFullScreenRoot().apply { setPadding(dp(30),dp(18),dp(30),dp(18)) }
+        val page = createFullScreenRoot().apply { background = null; setPadding(dp(30),dp(18),dp(30),dp(18)) }
         val scroll = android.widget.ScrollView(requireContext()).apply { addView(page) }
         nestedBack = { closeCatalog(); nestedBack = previous }
         page.programRow(makePillButton(if (plan == null) "← Workouts" else "← Programs") { back() })
@@ -1049,17 +1273,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             return
         }
         val user = shelfUser
-        fun cornerGlow(x: Float, y: Float) = GradientDrawable().apply {
-            setGradientType(GradientDrawable.RADIAL_GRADIENT)
-            setGradientRadius(dp(213).toFloat())
-            setGradientCenter(x,y)
-            setColors(intArrayOf(ColorMath.withAlpha(palette.accentPrimary,.38f), android.graphics.Color.TRANSPARENT))
-        }
         val catalog = createFullScreenRoot().apply {
             setPadding(dp(25), dp(35), dp(25), dp(68))
-            background = android.graphics.drawable.LayerDrawable(arrayOf(
-                android.graphics.drawable.ColorDrawable(palette.bgCanvas),
-                cornerGlow(1f,0f), cornerGlow(0f,1f)))
+            background = null
             isFocusableInTouchMode = true
         }
         libraryFrame.getChildAt(0).visibility = View.GONE
@@ -2367,242 +2583,19 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     private fun renderExercisesTab() {
         val ui = repo.uiStateFlow.value
-        val d = resources.displayMetrics.density
-        val allMuscles = listOf("ALL") + ui.exercises.map { it.muscleGroup }.distinct().sorted()
-        val accessories = listOf("ALL") + AccessoryCatalog.ALL
-
-        val searchRow = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-        }
-        val searchBox = searchInput("Search movements...", searchQuery).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                0,
-                dp(42),
-                1f
-            ).apply { marginEnd = dp(8) }
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: Editable?) {
-                    searchQuery = s?.toString().orEmpty()
-                    renderExerciseListOnly()
-                }
-            })
-        }
-        val diceBtn = makePillButton("🎲", active = true) {
-            val currentUi = repo.uiStateFlow.value
-            val q = searchQuery.trim().lowercase()
-            val pool = currentUi.exercises.filter { ex ->
-                (selectedMuscle == "ALL" || ex.muscleGroup == selectedMuscle) &&
-                    (selectedAccessory == "ALL" || ex.accessory == selectedAccessory) &&
-                    (q.isEmpty() || ex.name.lowercase().contains(q) || ex.muscleGroup.lowercase().contains(q))
-            }.ifEmpty { currentUi.exercises }
-            if (pool.isNotEmpty()) {
-                val currentId = currentUi.activeExercise?.id
-                val candidates = pool.filter { it.id != currentId }.ifEmpty { pool }
-                val picked = candidates.random()
-                repo.selectFreeExercise(picked)
+        val browser = ExerciseBrowser(requireActivity() as MainActivity, viewLifecycleOwner, palette, ui,
+            searchInput("Search movements...")) { exercise ->
+            val live = repo.uiStateFlow.value
+            if (isResumed && !live.authRequired && !live.authChecking && live.activeUser?.id == ui.activeUser?.id &&
+                live.safetyEvent == null && !repo.isWeightCurrentlyEngaged() && exercise in live.exercises) {
+                repo.selectFreeExercise(exercise)
                 dismiss()
             }
-        }.apply {
-            textSize = 18f
-            contentDescription = "Random workout"
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(42))
         }
-        searchRow.addView(searchBox)
-        searchRow.addView(diceBtn)
-        contentContainer.addView(searchRow)
-
-        // Scrolls like the muscle row so the accessory chips never clip on a narrow dialog.
-        val accScroll = HorizontalScrollView(requireContext()).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
+        nestedBack = {
+            if (browser.inGroup) browser.allGroups() else navigate(-1)
         }
-        val accRow = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
-        accessories.forEach { acc ->
-            accRow.addView(makePillButton(AccessoryCatalog.label(acc), active = selectedAccessory == acc, mono = true) {
-                selectedAccessory = acc
-                renderContent()
-            }.apply {
-                textSize = 10.5f
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(32)
-                ).apply { marginEnd = dp(6) }
-            })
-        }
-        accScroll.addView(accRow)
-        contentContainer.addView(accScroll)
-
-        val muscleScroll = HorizontalScrollView(requireContext()).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-        }
-        val muscleRow = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
-        allMuscles.forEach { m ->
-            muscleRow.addView(makePillButton(m, active = selectedMuscle == m) {
-                selectedMuscle = m
-                renderContent()
-            }.apply {
-                textSize = 11f
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(32)
-                ).apply { marginEnd = dp(6) }
-            })
-        }
-        muscleScroll.addView(muscleRow)
-        contentContainer.addView(muscleScroll)
-
-        val listHost = LinearLayout(requireContext()).apply {
-            tag = "exercise_list_host"
-            orientation = LinearLayout.VERTICAL
-        }
-        contentContainer.addView(listHost)
-        populateExerciseGroups(listHost, d)
-    }
-
-    private fun renderExerciseListOnly() {
-        val host = contentContainer.findViewWithTag<LinearLayout>("exercise_list_host") ?: return
-        host.removeAllViews()
-        populateExerciseGroups(host, resources.displayMetrics.density)
-    }
-
-    private fun populateExerciseGroups(host: LinearLayout, d: Float) {
-        val ui = repo.uiStateFlow.value
-        val p = palette
-        val q = searchQuery.trim().lowercase()
-        val prByEx = ui.prs.associateBy { it.exerciseId }
-
-        val filtered = ui.exercises.filter { ex ->
-            (selectedMuscle == "ALL" || ex.muscleGroup.equals(selectedMuscle, ignoreCase = true)) &&
-                (selectedAccessory == "ALL" || ex.accessory.equals(selectedAccessory, ignoreCase = true)) &&
-                (q.isEmpty() || ex.name.lowercase().contains(q) || ex.muscleGroup.lowercase().contains(q))
-        }
-
-        val grouped = filtered.groupBy { it.muscleGroup }.toSortedMap()
-        val forceExpand = q.isNotEmpty() || selectedMuscle != "ALL" || selectedAccessory != "ALL"
-
-        if (grouped.isEmpty()) {
-            host.addView(TextView(requireContext()).apply {
-                text = "No matching exercises."
-                setTextColor(p.textMuted)
-                setPadding(dp(8), dp(16), dp(8), dp(16))
-            })
-            return
-        }
-
-        grouped.forEach { (muscle, list) ->
-            val isExpanded = forceExpand || expandedGroups.contains(muscle) || grouped.size == 1
-            val header = LinearLayout(requireContext()).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = p.elevatedPillDrawable(d, 10f)
-                setPadding(dp(12), dp(9), dp(12), dp(9))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(6) }
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    if (expandedGroups.contains(muscle)) expandedGroups.remove(muscle)
-                    else expandedGroups.add(muscle)
-                    renderExerciseListOnly()
-                }
-                addView(TextView(requireContext()).apply {
-                    text = "$muscle (${list.size})"
-                    textSize = 13f
-                    typeface = SwonalFonts.sansBold(requireContext())
-                    setTextColor(p.textPrimary)
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                })
-                addView(TextView(requireContext()).apply {
-                    text = if (isExpanded) "▾" else "▸"
-                    textSize = 14f
-                    setTextColor(p.accentInk)
-                })
-            }
-            host.addView(header)
-
-            if (isExpanded) {
-                list.chunked(2).forEach { pair ->
-                    val row = LinearLayout(requireContext()).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { bottomMargin = dp(6) }
-                    }
-                    pair.forEachIndexed { idx, ex ->
-                        row.addView(buildExerciseTile(ex, prByEx[ex.id]?.oneRepMaxEst, ui.activeUnit, d).apply {
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
-                                if (idx == 0 && pair.size == 2) marginEnd = dp(6)
-                            }
-                        })
-                    }
-                    if (pair.size == 1) {
-                        // MATCH_PARENT filler keeps a lone tile visible (see renderRoutinesTab).
-                        row.addView(Space(requireContext()).apply {
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-                        })
-                    }
-                    host.addView(row)
-                }
-            }
-        }
-    }
-
-    private fun buildExerciseTile(ex: Exercise, oneRmLb: Double?, unit: String, d: Float): LinearLayout {
-        val p = palette
-        return LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.VERTICAL
-            background = p.elevatedPillDrawable(d, 12f)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                repo.selectFreeExercise(ex)
-                dismiss()
-            }
-
-            addView(TextView(requireContext()).apply {
-                text = ex.name
-                textSize = 13f
-                typeface = SwonalFonts.sansBold(requireContext())
-                setTextColor(p.textPrimary)
-            })
-
-            val metaText = buildString {
-                append("${ex.accessory} • ${ArmPositionSets.targetCoords(ex)}")
-                if (oneRmLb != null && oneRmLb > 0) {
-                    // A Smart Bar move's 1RM as the bar total ([BarWeight]), like its dial.
-                    val bar = BarWeight.isBarMove(ex)
-                    append(" • 1RM ${BarWeight.compact(oneRmLb, unit, bar)} ${BarWeight.unitLabel(unit, bar)}")
-                }
-            }
-            addView(TextView(requireContext()).apply {
-                text = metaText
-                textSize = 10.5f
-                typeface = SwonalFonts.monoBold(requireContext())
-                fontFeatureSettings = "tnum"
-                setTextColor(p.accentInk)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(4) }
-            })
-        }
+        contentContainer.addView(pageTitle("Exercise library",42), -1, dp(86))
+        contentContainer.addView(browser)
     }
 }

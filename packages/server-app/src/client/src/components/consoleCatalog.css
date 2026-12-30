@@ -3,8 +3,6 @@
 .training-browser .console-catalog:not([hidden]) {
   position:relative;display:flex;flex-direction:column;overflow:auto;
   padding:calc(1 * var(--catalog-unit)) 0 0;line-height:1.15;font-size:calc(2.35 * var(--catalog-unit));font-weight:750;
-  background:radial-gradient(ellipse 22% 12% at 100% 0%,var(--accent-muted),transparent),
-    radial-gradient(ellipse 22% 12% at 0% 100%,var(--accent-muted),transparent),var(--bg-canvas);
   --edge:1px solid #98aaca54;
   --tile:linear-gradient(120deg,#95abce0b,#17203112),var(--bg-surface-solid);
 }
@@ -92,7 +90,7 @@
 .workout-focus button svg:first-child {width:49%;height:calc(20.19 * var(--catalog-unit))}
 .workout-duration {display:flex;border:var(--rule);border-radius:calc(5.56 * var(--catalog-unit));margin:calc(2.78 * var(--catalog-unit)) 0 calc(3.52 * var(--catalog-unit));background:var(--bg-surface-solid)}
 .workout-duration button {flex:1;justify-content:center;min-height:calc(7.22 * var(--catalog-unit));font-weight:650}
-.workout-duration .primary-time {border-radius:calc(5.56 * var(--catalog-unit));background:var(--accent-primary);color:white}
+.workout-duration .primary-time {border-radius:calc(5.56 * var(--catalog-unit));background:var(--accent-primary);color:var(--accent-ink-contrast,white)}
 .workout-link {font-size:calc(3.8 * var(--catalog-unit));padding:calc(2.41 * var(--catalog-unit)) calc(0.56 * var(--catalog-unit))}
 .workout-link small {display:block;margin-top:calc(0.56 * var(--catalog-unit));font-weight:450}
 .workout-duration + button {border-top:var(--rule)}
