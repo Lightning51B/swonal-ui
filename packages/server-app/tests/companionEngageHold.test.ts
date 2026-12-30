@@ -29,6 +29,19 @@ it('cancels before changing tabs or sending weight off and on Remote teardown', 
   const view = readFileSync('src/client/src/components/CompanionView.tsx', 'utf8');
   expect(view).toMatch(/const selectTab = useCallback\([^{}]+\{\s*cancelHoldEngage\(\);/);
   expect(view).toMatch(/cancelHoldEngage\(\);\s*return sendWeightEnabled\(enabled\)/);
-  expect(view).toContain('useLayoutEffect(() => cancelHoldEngage,');
+  const deps = view.match(/useLayoutEffect\(\(\) => cancelHoldEngage, \[([^\]]+)\]\)/)?.[1];
+  expect(deps?.split(',').map(dep => dep.trim())).toEqual(expect.arrayContaining([
+    'cancelHoldEngage', 'tab', 'activeUser?.id', 'activeExercise?.id', 'isSyncHub',
+    'showInitialBootstrapState', 'telemetry.weight_enabled', 'swonal.safetyEvent',
+  ]));
   expect(view).toContain('onClick={() => setWeightEnabled(false)}>WEIGHT OFF');
+});
+
+it('gates both engage gestures on cutout while keeping stop and acknowledgment separate', () => {
+  const view = readFileSync('src/client/src/components/CompanionView.tsx', 'utf8');
+  expect(view).toContain('const canEngage = !telemetry.weight_enabled && !swonal.safetyEvent;');
+  expect(view).toContain('if (canEngage) begin(toggleWeight)');
+  expect(view).toMatch(/onDoubleClick=\{\(\) => \{\s*if \(canEngage\) \{\s*cancelHoldEngage\(\);\s*toggleWeight\(\)/);
+  expect(view).toContain('onClick={swonal.clearSafetyEvent}>Acknowledge');
+  expect(view).toContain('disabled={!telemetry.weight_enabled && !!swonal.safetyEvent}');
 });

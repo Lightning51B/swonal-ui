@@ -621,8 +621,9 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     showInitialBootstrapState, telemetry.weight_enabled, swonal.safetyEvent,
   ]);
 
+  const canEngage = !telemetry.weight_enabled && !swonal.safetyEvent;
   const beginHoldEngage = () => {
-    if (!telemetry.weight_enabled && !swonal.safetyEvent) begin(toggleWeight);
+    if (canEngage) begin(toggleWeight);
   };
 
   // Workout Builder state
@@ -2252,8 +2253,9 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                       setWeightEnabled(false);
                     }
                   }}
+                  disabled={!telemetry.weight_enabled && !!swonal.safetyEvent}
                   onDoubleClick={() => {
-                    if (!telemetry.weight_enabled) {
+                    if (canEngage) {
                       cancelHoldEngage();
                       toggleWeight();
                     }
@@ -2288,12 +2290,26 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                   <span className={`text-xs uppercase tracking-widest font-extrabold ${cameraEnabled ? 'text-right' : 'mt-2'}`}>
                     {telemetry.weight_enabled
                       ? cameraEnabled ? 'Weight off' : 'WEIGHT ON • TAP TO STOP'
+                      : swonal.safetyEvent ? 'Safety cutout • Acknowledge below'
                       : holdingEngage
                         ? 'HOLDING TO ENGAGE...'
                         : cameraEnabled ? 'Hold or double-tap to start' : 'WEIGHT OFF • HOLD OR DOUBLE-TAP TO ENGAGE'}
                   </span>
                 </button>
               </div>
+
+              {swonal.safetyEvent && (
+                <div role="alert" className="rounded-2xl border border-red-400 p-4 space-y-3">
+                  <p className="font-bold break-words">Safety cutout · {swonal.safetyEvent.reason}</p>
+                  {telemetry.weight_enabled ? <p>Turn the weight off.</p> : (
+                    <>
+                      <p>Check your setup before engaging again. Acknowledging leaves the weight off.</p>
+                      <button type="button" className="elevated-pill rounded-full px-5 py-3 font-bold"
+                        onClick={swonal.clearSafetyEvent}>Acknowledge</button>
+                    </>
+                  )}
+                </div>
+              )}
 
               <LiveRepAnalysis
                 key={activeUser?.id}
