@@ -955,14 +955,14 @@ class AutoAdjustRepositoryTest {
     }
 
     @Test
-    fun `a Free Lift pick cannot follow a profile switch between reading records and applying the exercise`() {
+    fun `a Free Lift pick cannot follow a profile switch between tapping and applying the exercise`() {
         cacheAlexRowRecord()
         frame(on = false, lb = 50.0)
         val row = exercise(ROW)
         val generation = repo.exerciseSelectionGeneration()
         val picked = CompletableDeferred<Unit>()
         // The switch owns the application lock but the UI still shows Alex. Wait until
-        // the selection has read Alex's record and registered its change, then publish Sam.
+        // the selection has registered its change, then publish Sam.
         repo.afterSwitchActivatedForTest = {
             scope.launch {
                 repo.selectFreeExercise(row, expectedUserId = "u-alex")

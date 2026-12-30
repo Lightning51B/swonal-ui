@@ -11933,17 +11933,13 @@ class SwonalRepository(
     fun selectFreeExercise(exercise: Exercise, expectedUserId: String? = null) {
         val switch = switchUserSeq.get()
         val ui = _uiStateFlow.value
-        val owner = ui.activeUser?.id
-        if (ui.authRequired || (expectedUserId != null && expectedUserId != owner)) return
-        val pr = ui.profilePrs.firstOrNull { it.exerciseId == exercise.id }
-        val suggested = if (pr != null && pr.maxWeightLb > 0) {
-            (round((pr.maxWeightLb * 0.85) / 5.0) * 5.0)
-                .coerceIn(Units.MIN_WEIGHT_LB, Units.MAX_WEIGHT_LB)
-        } else null
+        if (ui.authRequired || (expectedUserId != null && expectedUserId != ui.activeUser?.id)) return
         changeExerciseWhenWeightOff(
-            // The browser can disappear while waiting for weight off. Check the same
-            // selection owner on initial application and retry, including A → B → A.
-            stillCurrent = { now -> switchUserSeq.get() == switch && now.activeUser?.id == owner },
+            // Browser rows belong to the displayed profile. Ordinary workout controls
+            // follow the current lifter during Work In, as before.
+            stillCurrent = { now ->
+                expectedUserId == null || (switchUserSeq.get() == switch && now.activeUser?.id == expectedUserId)
+            },
             change = {
                 it.copy(
                     activeTemplateName = null,
@@ -11957,6 +11953,12 @@ class SwonalRepository(
                 // their default, else the exercise's own), read as it is sent. So is the load: their
                 // remembered Free Lift settings on it, else the suggestion ([freeLiftSettingsLocked]).
                 val now = _uiStateFlow.value
+                // Resolve again under the exercise-change lock on each attempt.
+                val pr = now.profilePrs.firstOrNull { it.exerciseId == exercise.id }
+                val suggested = if (pr != null && pr.maxWeightLb > 0) {
+                    (round((pr.maxWeightLb * 0.85) / 5.0) * 5.0)
+                        .coerceIn(Units.MIN_WEIGHT_LB, Units.MAX_WEIGHT_LB)
+                } else null
                 val settings = freeLiftSettingsLocked(now.activeUser?.id, exercise, suggested)
                 sendAttachmentAndWeight(now.accessoryFor(exercise), loadFor = exercise.id) { sendFreeLiftLoad(settings) }
             },
