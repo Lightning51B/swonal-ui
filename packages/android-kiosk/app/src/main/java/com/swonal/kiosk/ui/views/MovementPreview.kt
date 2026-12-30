@@ -80,6 +80,9 @@ internal open class MovementPreview(
         super.onDetachedFromWindow()
     }
 
+    protected var setupLabel: TextView? = null
+        private set
+
     fun showMovement(items: List<PreviewMove>, index: Int, firstRow: Int?, action: View,
                      inspect: ((Int) -> Unit)? = null, pick: (Int,Int) -> Unit) {
         val move = items[index]
@@ -91,7 +94,7 @@ internal open class MovementPreview(
         title.addView(label("  "+AccessoryCatalog.label(move.accessory,true),21,true))
         body.addView(title,-1,dp(84))
         move.cue?.takeIf { it.isNotBlank() }?.let { body.addView(label(it,23,true)) }
-        move.setup?.let { body.addView(label(it, 21, true), -1, dp(44)) }
+        setupLabel = move.setup?.let { label(it, 21, true).also { view -> body.addView(view, -1, dp(44)) } }
         if (inspect != null && ex != null) {
             body.addView(label("${move.target}   ·   Review setup  ›",22).apply {
                 setTextColor(p.accentInk)

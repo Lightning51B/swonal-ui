@@ -578,12 +578,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     }
                     refreshRecoveryAction()
                     refreshProgramOwner()
+                    refreshExerciseRecords()
                 } }
                 launch { repo.localDaemon.connected.collect { refreshRecoveryAction() } }
                 // Freshness can expire or recover without a distinct UI/telemetry value.
                 launch {
                     while (isActive) {
                         refreshRecoveryAction()
+                        refreshExerciseRecords()
                         delay(250L)
                     }
                 }
@@ -595,6 +597,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     override fun onDestroyView() {
         recoveryAction = null
         super.onDestroyView()
+    }
+
+    private fun refreshExerciseRecords() {
+        val browser = contentContainer.getChildAt(contentContainer.childCount - 1) as? ExerciseBrowser ?: return
+        val state = repo.uiStateFlow.value
+        if (isResumed && !state.authChecking && !state.authRequired && repo.workoutScreenMayChange()) {
+            browser.refreshRecords(state)
+        }
     }
 
     private fun refreshProgramOwner() {
@@ -995,6 +1005,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         item.accessory ?: exercise?.accessory, item.mode).joinToString(" · ")
                 }
                 host.addView(makeCardHeading(if (done == null) "Workout ${index + 1}" else if(done.skipped) "Skipped" else "✓ Completed", template?.name))
+                if (done == null && index == focus.completed && template != null && focus.state.status == "active") {
+                    host.programRow(startNextButton(focus, template))
+                }
                 steps.forEachIndexed { i, step -> host.addView(makeSectionLabel("${i + 1}. $step")) }
             }
         }
@@ -1029,9 +1042,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                 recoveryAction = plan.userId to button
                 details.programRow(button)
             }
-            details.programRow(makeAccentButton("Start next · ${next.name}") {
-                startCurrentProgramWorkout(plan, next.id)
-            })
+            details.programRow(startNextButton(plan, next))
         } else details.addView(makeSectionLabel(if (plan.completed == days.size) "Program complete" else plan.state.status))
         if (plan.description.isNotEmpty()) details.addView(makeCardHeading("About", plan.description))
         var day = 0
@@ -1050,6 +1061,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
         return card
     }
+
+    private fun startNextButton(plan: TrainingProgram, next: WorkoutTemplate) =
+        makeAccentButton("Start next · ${next.name}") { startCurrentProgramWorkout(plan, next.id) }
 
     private fun startCurrentProgramWorkout(plan: TrainingProgram, expectedId: String, resumeId: String? = null) {
         val r = repo

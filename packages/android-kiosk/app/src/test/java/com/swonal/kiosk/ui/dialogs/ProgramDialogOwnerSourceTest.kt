@@ -49,4 +49,25 @@ class ProgramDialogOwnerSourceTest {
         assertTrue(controls.split("change(\"delete\")").size == 2, "only the confirm button deletes")
         assertTrue(confirm.indexOf("addView(confirmDelete)") < confirm.indexOf("if(!active) return"), "any run can be deleted")
     }
+
+    @Test
+    fun `only the next unfinished active day offers the validated preview`() {
+        val day = source.substringAfter("private fun renderProgramDay(").substringBefore("private fun programCard(")
+        assertTrue(day.contains("done == null && index == focus.completed && template != null && focus.state.status == \"active\""))
+        assertTrue(day.contains("host.programRow(startNextButton(focus, template))"))
+        assertTrue(source.substringAfter("private fun startNextButton(").substringBefore("private fun startCurrentProgramWorkout(")
+            .contains("startCurrentProgramWorkout(plan, next.id)"))
+    }
+
+    @Test
+    fun `late exercise records refresh in place for the displayed profile after telemetry recovers`() {
+        val browser = File("src/main/java/com/swonal/kiosk/ui/views/ExerciseBrowser.kt").readText()
+        val refresh = browser.substringAfter("fun refreshRecords(").substringBefore("private fun setupFor(")
+        assertTrue(refresh.contains("state.activeUser?.id != profileId"))
+        assertTrue(refresh.contains("records = state.profilePrs"))
+        assertTrue(refresh.contains("setupLabel?.text = setupFor(it)") && !refresh.contains("render("))
+        assertTrue(source.contains("refreshExerciseRecords()\n                        delay(250L)"))
+        assertTrue(source.substringAfter("private fun refreshExerciseRecords(").substringBefore("browser.refreshRecords(state)")
+            .contains("repo.workoutScreenMayChange()"))
+    }
 }

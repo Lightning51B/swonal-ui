@@ -2,7 +2,6 @@ package com.swonal.kiosk.ui.views
 
 import com.swonal.kiosk.model.ArmPositionSets
 import com.swonal.kiosk.model.BarWeight
-import android.graphics.Color
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -25,7 +24,24 @@ internal class ExerciseBrowser(
     private val exercises = ui.exercises.sortedBy { it.name.lowercase() }
     private val attachments = exercises.associate { it.id to ui.accessoryFor(it) }
     private fun attachment(ex: Exercise) = attachments.getValue(ex.id)
-    private val records = ui.profilePrs.associateBy { it.exerciseId }
+    private val profileId = ui.activeUser?.id
+    private var records = ui.profilePrs
+    private var displayed: Exercise? = null
+
+    fun refreshRecords(state: KioskUiState) {
+        if (profileId == null || state.activeUser?.id != profileId || records === state.profilePrs) return
+        records = state.profilePrs
+        displayed?.let { setupLabel?.text = setupFor(it) }
+    }
+
+    private fun setupFor(ex: Exercise): String {
+        val target = ArmPositionSets.targetCoords(ex)
+        val record = records.firstOrNull { it.exerciseId == ex.id }?.oneRepMaxEst ?: return target
+        if (record <= 0) return target
+        val bar = BarWeight.isBarMove(ex)
+        return "$target · 1RM ${BarWeight.compact(record,unit,bar)} ${BarWeight.unitLabel(unit,bar)}"
+    }
+
     private val unit = ui.activeUnit
     private val active = ui.activeExercise?.id
     private val recent = ui.recentSessions.flatMap { session ->
@@ -78,6 +94,7 @@ internal class ExerciseBrowser(
     }
 
     fun render(firstRow: Int? = null) {
+        displayed = null
         stopDemo()
         body.removeAllViews()
         val available = exercises.filter { accessory == null || accessory == attachment(it) }
@@ -160,19 +177,15 @@ internal class ExerciseBrowser(
         val action = label("Use exercise",30).apply {
             gravity = Gravity.CENTER
             background = p.accentPillDrawable(density,14f)
-            setTextColor(Color.WHITE)
+            setTextColor(p.accentTextColor)
             isFocusable = true
             setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,com.swonal.kiosk.R.drawable.ic_chevron_right,0)
+            compoundDrawablesRelative[2]?.mutate()?.setTint(p.accentTextColor)
             setPadding(dp(34),0,dp(10),0)
             setOnClickListener { if (isShown) use(ex) }
         }
-        val moves = items.map {
-            val record = records[it.id]?.oneRepMaxEst
-            val bar = BarWeight.isBarMove(it)
-            val load = if (record != null && record > 0)
-                " · 1RM ${BarWeight.compact(record,unit,bar)} ${BarWeight.unitLabel(unit,bar)}" else ""
-            PreviewMove(it, attachment(it), setup = ArmPositionSets.targetCoords(it) + load)
-        }
+        displayed = ex
+        val moves = items.map { PreviewMove(it, attachment(it), setup = if (it == ex) setupFor(it) else null) }
         showMovement(moves,items.indexOf(ex),firstRow,action) { i,first -> select(items[i],first) }
     }
 }
