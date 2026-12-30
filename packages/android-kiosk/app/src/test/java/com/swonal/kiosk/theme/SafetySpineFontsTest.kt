@@ -130,7 +130,7 @@ class SafetySpineFontsTest {
         assertEquals(
             listOf(
                 "AgentCallDialog.kt", "AppSettingsDialog.kt", "DiagnosticsDialog.kt", "HistoryScreen.kt",
-                "SafetyDisclaimerDialog.kt", "UpdateDialog.kt"
+                "SafetyDisclaimerDialog.kt", "UpdateDialog.kt", "WorkoutLibraryDialog.kt"
             ),
             found.sorted()
         )
