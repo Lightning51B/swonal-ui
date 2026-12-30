@@ -1,3 +1,4 @@
+import { TrainingProfiles } from './TrainingProfiles';
 import { createPortal } from 'react-dom';
 import { createEngageHold } from '../utils/companionEngageHold';
 import { CompanionHome, type HomeDestination } from './CompanionHome';
@@ -143,7 +144,7 @@ const MuscleRecoveryMap = lazy(() =>
 );
 
 type SwonalHookReturn = ReturnType<typeof useSwonalState>;
-type CompanionTab = 'home' | 'remote' | 'builder' | 'history' | 'friends';
+type CompanionTab = 'profiles' | 'home' | 'remote' | 'builder' | 'history' | 'friends';
 
 const BLOCK_TYPES: BlockType[] = ['WARMUP', 'STRAIGHT_SET', 'SUPERSET', 'CIRCUIT'];
 /** The Voice reply line before anything is heard, and again once another lifter is active. */
@@ -273,7 +274,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
   const [tab, setTab] = useState<CompanionTab>(() => {
     const requestedTab = new URLSearchParams(window.location.search).get('tab');
-    return isSyncHub || requestedTab === 'history' ? 'history' : 'remote';
+    return isSyncHub || requestedTab === 'history' ? 'history' : 'profiles';
   });
   const [showSyncHubMenu, setShowSyncHubMenu] = useState(false);
   const syncHubMenuRef = useRef<HTMLDivElement>(null);
@@ -297,7 +298,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   }, [showSyncHubMenu]);
 
   useEffect(() => {
-    if (isSyncHub && tab === 'remote') {
+    if (isSyncHub && (tab === 'remote' || tab === 'profiles')) {
       setTab('history');
     }
   }, [isSyncHub, tab]);
@@ -362,7 +363,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     const update = (enabled: boolean) => {
       engaged.current = enabled;
       if (!enabled && !swonal.safetyEvent) return;
-      let returnToRemote = tab === 'home' || !!destination;
+      let returnToRemote = tab === 'profiles' || tab === 'home' || !!destination;
       for (const dialog of [musicDialogRef.current, workoutPickerDialogRef.current]) {
         if (dialog?.hasAttribute('open')) {
           dialog.close();
@@ -376,6 +377,13 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   }, [homeRoute, destination, tab, isSyncHub, telemetry.weight_enabled, swonal.safetyEvent, subscribeLiveTelemetry, selectTab]);
 
   const showInitialBootstrapState = shouldShowBootstrapScreen(bootstrapState);
+  const training = !!sessionState.activeSessionId || !!swonal.routineSteps.length ||
+    sessionState.partnerModeEnabled || !!sessionState.queuedWorkout;
+  useLayoutEffect(() => {
+    if (tab === 'profiles' && !showInitialBootstrapState && (training || !activeUser || !users.length || isSyncHub)) {
+      selectTab(isSyncHub ? 'history' : 'remote');
+    }
+  }, [tab, showInitialBootstrapState, training, activeUser, users.length, isSyncHub, selectTab]);
   const cameraProfile = activeUser?.id ?? '';
   const cameraEnabled = cameraOwner === cameraProfile && tab === 'remote' && !isSyncHub && !showInitialBootstrapState;
   const cameraUsesTonalReps = !!activeExercise && activeExercise.place !== 'off-tonal' &&
@@ -2146,8 +2154,11 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
           {!showInitialBootstrapState && activeUser && (isSyncHub || (!telemetry.weight_enabled && !swonal.safetyEvent)) && (
             <div className="space-y-3">
-              {swonal.programsAvailable && (destination === 'programs' || destination === 'workouts') ? null : tab === 'home' ? <CompanionHome name={activeUser.name} syncHub={isSyncHub} programs={swonal.programsAvailable}
-                ongoing={!!sessionState.activeSessionId || !!swonal.routineSteps.length || sessionState.partnerModeEnabled || !!sessionState.queuedWorkout}
+              {swonal.programsAvailable && (destination === 'programs' || destination === 'workouts') ? null :
+                tab === 'profiles' ? <TrainingProfiles users={users} active={activeUser.id} connected={wsConnected}
+                  choose={id => { if (!engaged.current && !training) void switchUser(id); }} home={() => selectTab('home')}/> :
+                tab === 'home' ? <CompanionHome name={activeUser.name} syncHub={isSyncHub} programs={swonal.programsAvailable}
+                ongoing={!!training}
                 open={openHomeDestination}/> :
                 <button type="button" className="elevated-pill px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
                   onClick={() => selectTab('home')}>{destination ? '‹ Home' : 'Home'}</button>}
@@ -3797,7 +3808,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
         </main>
       </div>
 
-      {!showInitialBootstrapState && activeUser && !isSyncHub && (tab === 'home' || destination) && (
+      {!showInitialBootstrapState && activeUser && !isSyncHub && (tab === 'profiles' || tab === 'home' || destination) && (
         <footer className="relative shrink-0 z-10 px-4 py-2 border-t border-[var(--border-subtle)]">
           <div className="max-w-lg lg:max-w-6xl mx-auto flex justify-end">
             <button type="button" className="min-h-12 px-6 rounded-xl border border-rose-500 bg-rose-600/15 text-[var(--text-primary)] font-bold"
