@@ -1,3 +1,4 @@
+import { createLifterHistory, emptyHistory, readRows } from '../utils/lifterHistory';
 import { canLogRoutineSet, invalidateWorkoutData, startOwnerMatches, verifyWorkoutRevision, canLoadExercise, sessionMatchesStart, workoutRevision } from '../utils/workoutStart';
 import { useProgramInterval } from './useProgramInterval';
 import { requiresProgramTargets } from '../../../routineCompatibility';
@@ -352,10 +353,9 @@ export function useSwonalState() {
   const bootstrapSlowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bootstrapTimeoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
-  const [personalRecords, setPersonalRecords] = useState<PersonalRecord[]>([]);
-  const recordsRef = useRef(personalRecords);
-  recordsRef.current = personalRecords;
-  const [sessions, setSessions] = useState<WorkoutSession[]>([]);
+  const [history, setHistory] = useState(emptyHistory);
+  const [historyReader] = useState(() => createLifterHistory(setHistory));
+  const refreshUserHistory = historyReader.refresh;
 
   const [sessionState, setSessionState] = useState<SharedSessionState>({
     activeUserId: '',
@@ -717,6 +717,10 @@ export function useSwonalState() {
     [users, sessionState.activeUserId]
   );
 
+  const { records: personalRecords, sessions } = history.userId === activeUser?.id ? history : emptyHistory;
+  const recordsRef = useRef(personalRecords);
+  recordsRef.current = personalRecords;
+
   const activeUnit: WeightUnit = activeUser?.weightUnit === 'KG' ? 'KG' : 'LB';
   const activeUnitRef = useRef<WeightUnit>(activeUnit);
   activeUnitRef.current = activeUnit;
@@ -881,13 +885,14 @@ export function useSwonalState() {
       if (next === '' || chosenLifterRef.current === next) return;
       chosenLifterRef.current = next;
       lifterChangeSeqRef.current += 1;
+      historyReader.choose(next);
       // The owed step weight was the previous lifter's: dropped here, in the same call, before anything is awaited or
       // rendered, so a weight-off reading already on its way can't send it for this lifter (the server checks only
       // that the weight is off, not whose load it is). The owed attachment stays; a switch's own suggested weight
       // for this lifter goes out after this.
       owedLoadEmptied(owedStepLoad.lifterChanged());
     },
-    [owedStepLoad, owedLoadEmptied]
+    [owedStepLoad, owedLoadEmptied, historyReader]
   );
   const sessionLifter = sessionState.activeUserId;
   useEffect(() => {
@@ -1378,18 +1383,6 @@ export function useSwonalState() {
       }
     }
   }, [applySharedSessionId, applyHeartRate, sessionSeenForOwedLoad, sessionLifterSeen]);
-
-  const refreshUserHistory = useCallback(async (userId: string) => {
-    if (!userId) return;
-    const [prsResp, sessResp] = await Promise.all([
-      fetch(`/api/prs/${encodeURIComponent(userId)}`),
-      fetch(`/api/sessions?userId=${encodeURIComponent(userId)}`),
-    ]);
-    const records = prsResp.ok ? (await prsResp.json()) as PersonalRecord[] : undefined;
-    if (records) setPersonalRecords(records);
-    if (sessResp.ok) setSessions(await sessResp.json());
-    return records;
-  }, []);
 
   const refreshMusic = useCallback(async (userId: string, providerId: string) => {
     if (!userId) return;
@@ -2208,9 +2201,8 @@ export function useSwonalState() {
         if (currentStep) {
           load = routineStepLoad(currentStep);
         } else {
-          const prsResp = await fetch(`/api/prs/${encodeURIComponent(userId)}`);
-          const prs = prsResp.ok ? ((await prsResp.json()) as PersonalRecord[]) : [];
-          const matchedPr = prs.find((p) => p.exerciseId === activeExercise.id);
+          const prs = await readRows<PersonalRecord>(`/api/prs/${encodeURIComponent(userId)}`, userId);
+          const matchedPr = prs?.find((p) => p.exerciseId === activeExercise.id);
           if (matchedPr) {
             const suggested = Math.max(
               MIN_WEIGHT_LB,
@@ -2335,7 +2327,7 @@ export function useSwonalState() {
       setRoutineSteps([]);
       setCurrentStepIdx(0);
       setSelectedExerciseId(exercise.id);
-      const pr = personalRecords.find((p) => p.exerciseId === exercise.id);
+      const pr = personalRecords.find((p) => p.userId === activeUser?.id && p.exerciseId === exercise.id);
       const suggested = pr
         ? Math.max(MIN_WEIGHT_LB, Math.min(currentMachineMaxLb(), Math.round((pr.maxWeightLb * 0.85) / 5) * 5))
         : null;
