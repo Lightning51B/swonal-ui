@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { stepLoadMessage } from '../src/client/src/utils/motorCommands';
-import { canLogRoutineSet, canLoadExercise, sessionMatchesStart, verifyWorkoutRevision, workoutRevision, invalidateWorkoutData, unchangedWorkout, closeLoadedLibrary, readCurrentTemplate, shouldQueueAfterStart, startOwnerMatches } from '../src/client/src/utils/workoutStart';
+import { canLogRoutineSet, canLoadExercise, sessionMatchesStart, verifyWorkoutRevision, workoutRevision, invalidateWorkoutData, unchangedWorkout, closeTrainingDialogs, readCurrentTemplate, shouldQueueAfterStart, startOwnerMatches } from '../src/client/src/utils/workoutStart';
 import type { Exercise, WorkoutTemplate } from '../src/client/src/types';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -21,14 +21,20 @@ it('queues refused ordinary workouts, never refused native or superseded choices
   }
 });
 
-it('closes an attribute-only legacy library on engagement and ignores closed dialogs', () => {
-  const attributes = new Set(['open']);
-  const dialog = { hasAttribute: (key: string) => attributes.has(key), close: vi.fn(() => attributes.delete('open')) };
-  closeLoadedLibrary(dialog, false);
-  expect(dialog.close).not.toHaveBeenCalled();
-  closeLoadedLibrary(dialog, true);
-  closeLoadedLibrary(dialog, true);
-  expect(dialog.close).toHaveBeenCalledOnce();
+it('dismisses stacked attribute-only dialogs on engagement and ignores closed dialogs', () => {
+  const open = new Set(['phone', 'library']);
+  const closed: string[] = [];
+  const dialog = (id: string) => ({
+    hasAttribute: (key: string) => key === 'open' && open.has(id),
+    close: () => { open.delete(id); closed.push(id); },
+  });
+  const stack = [dialog('phone'), null, dialog('music'), dialog('library')];
+  closeTrainingDialogs(false, ...stack);
+  expect(closed).toEqual([]);
+  closeTrainingDialogs(true, ...stack);
+  closeTrainingDialogs(true, ...stack);
+  expect(closed).toEqual(['phone', 'library']);
+  expect(open.size).toBe(0);
 });
 
 it('refuses same-ID load edits and returns only the current prescription on retry', async () => {

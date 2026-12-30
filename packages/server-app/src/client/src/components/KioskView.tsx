@@ -5,7 +5,7 @@ import { ExerciseLibrary } from './ExerciseLibrary';
 import { Home as House } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { isTimedOnly } from '../utils/setPlan';
-import { closeLoadedLibrary } from '../utils/workoutStart';
+import { closeTrainingDialogs } from '../utils/workoutStart';
 import { ProgramInterval } from './ProgramInterval';
 import { WorkInControl } from './WorkInControl';
 import { ProfileSwitcher } from './ProfileSwitcher';
@@ -295,20 +295,18 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
   const [libraryOpen, setLibraryOpen] = useState(false);
   const libraryEngaged = useRef(telemetry.weight_enabled);
   const closeNonEmergencyModals = (engaged: boolean) => {
-    closeLoadedLibrary(libraryDialogRef.current, engaged);
     if (!engaged) return;
-    for (const ref of [
-      qrDialogRef,
-      friendsDialogRef,
-      profileDialogRef,
-      mockDialogRef,
-      musicDialogRef,
-      aiDialogRef,
-      diagnosticsDialogRef,
-      weightDialogRef,
-    ]) {
-      if (ref.current?.open) ref.current.close();
-    }
+    closeTrainingDialogs(engaged,
+      qrDialogRef.current,
+      friendsDialogRef.current,
+      profileDialogRef.current,
+      mockDialogRef.current,
+      musicDialogRef.current,
+      aiDialogRef.current,
+      diagnosticsDialogRef.current,
+      weightDialogRef.current,
+      libraryDialogRef.current,
+    );
   };
   useLayoutEffect(() => {
     libraryEngaged.current = telemetry.weight_enabled;

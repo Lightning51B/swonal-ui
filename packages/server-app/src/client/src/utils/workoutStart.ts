@@ -36,8 +36,13 @@ export async function readCurrentTemplate(userId: string, id: string, signal: Ab
   return latest;
 }
 
-export function closeLoadedLibrary(dialog: Pick<HTMLDialogElement, 'hasAttribute' | 'close'> | null, engaged: boolean) {
-  if (engaged && dialog?.hasAttribute('open')) dialog.close();
+// Older kiosks only reflect visibility in the open attribute. Close children
+// before the library so the fallback can remove its shared backdrop.
+export function closeTrainingDialogs(engaged: boolean, ...dialogs: (Pick<HTMLDialogElement, 'hasAttribute' | 'close'> | null)[]) {
+  if (!engaged) return;
+  for (const dialog of dialogs) {
+    if (dialog?.hasAttribute('open')) dialog.close();
+  }
 }
 
 export async function unchangedWorkout(owner: string, template: Pick<WorkoutTemplate, 'id' | 'blocks'>,
