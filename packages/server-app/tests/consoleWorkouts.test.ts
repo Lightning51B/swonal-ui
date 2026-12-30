@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { matchesDuration, workoutCard } from '../src/client/src/components/ConsoleWorkouts';
+import { matchesDuration, previewTarget, workoutCard } from '../src/client/src/components/ConsoleWorkouts';
 
 it('keeps the original program searchable under a body focus and compact workout title', () => {
   const card = workoutCard({id:'a', title:'SL: Strength - Part 1/Weeks1-4 - WO2 (W1D2)',
@@ -12,4 +12,10 @@ it('keeps the original program searchable under a body focus and compact workout
   expect(matchesDuration(45,'45+ min')).toBe(true);
   expect(matchesDuration(0,'Under 30 min')).toBe(false);
   expect(matchesDuration(0,'')).toBe(true);
+});
+
+it('hides the placeholder rep only for timed sets', () => {
+  expect(previewTarget({ targetReps: 1, targetSeconds: 30 })).toBe('30 sec');
+  expect(previewTarget({ targetReps: 8, targetSeconds: 30 })).toBe('8 reps · 30 sec');
+  expect(previewTarget({ targetReps: 1 })).toBe('1 rep');
 });

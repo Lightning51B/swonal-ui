@@ -2,6 +2,7 @@ import { useMemo, useState, useRef } from 'react';
 import { ChevronDown, ChevronRight, Dumbbell, Search, X } from 'lucide-react';
 import { flattenTemplateBlocks } from '../hooks/useSwonalState';
 import type { Exercise, RoutineStep, WorkoutTemplate } from '../types';
+import { isTimedOnly } from '../utils/setPlan';
 import { ConsoleBack } from './ConsoleBack';
 import { ExerciseFigure, ExerciseGradients } from './MuscleRecoveryMap';
 
@@ -48,7 +49,7 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
   choose:(id:string)=>void;preview:(t:WorkoutTemplate)=>void;busy:boolean;error:string;retry:()=>void;
 }) {
   const root = useRef<HTMLElement>(null);
-  const top = () => root.current?.closest('dialog')?.scrollTo(0,0);
+  const top = () => root.current?.closest('.library-content')?.scrollTo(0,0);
   const [choosing,pickProgram] = useState(false);
   const [browse,show] = useState(false);
   const [query,search] = useState('');
@@ -132,6 +133,11 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
   </section>;
 }
 
+export function previewTarget(step: Pick<RoutineStep, 'targetSeconds' | 'targetReps'>) {
+  const reps = !isTimedOnly(step) && step.targetReps ? step.targetReps + (step.targetReps === 1 ? ' rep' : ' reps') : '';
+  return [reps, step.targetSeconds && step.targetSeconds + ' sec'].filter(Boolean).join(' · ');
+}
+
 export function WorkoutPreview({template, exercises, origin, queue, busy, error, back, start}: {
   template: WorkoutTemplate; exercises: Exercise[]; origin: string; queue: boolean;
   busy: boolean; error: string; back: () => void; start: () => void;
@@ -166,7 +172,7 @@ export function WorkoutPreview({template, exercises, origin, queue, busy, error,
     {moves.map((group, i) => {
       const step = group[0];
       const ex = byId.get(step.exerciseId);
-      const targets = group.map(s => [s.targetReps && s.targetReps+' reps',s.targetSeconds && s.targetSeconds+' sec'].filter(Boolean).join(' · '));
+      const targets = group.map(previewTarget);
       return <button key={i} className="workout-link" aria-pressed={i===selected} onClick={event=>{
         select(i);
         event.currentTarget.closest('section')?.scrollIntoView({block:'start'});

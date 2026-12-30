@@ -6,12 +6,17 @@
   --edge:1px solid #98aaca54;
   --tile:linear-gradient(120deg,#95abce0b,#17203112),var(--bg-surface-solid);
 }
-.training-browser .console-catalog.console-catalog :is(button,select,input):where(:not(.console-back)) {
+.training-browser .console-catalog button:not(.console-back),
+.training-browser .console-catalog select:not(.console-back),
+.training-browser .console-catalog input:not(.console-back) {
   display:flex;align-items:center;justify-content:center;gap:calc(1 * var(--catalog-unit));
   font-size:inherit;font-weight:inherit;min-height:0;border:var(--edge);border-radius:calc(1.4 * var(--catalog-unit));
   background:var(--tile);color:inherit;white-space:nowrap;padding:0 calc(1.5 * var(--catalog-unit));
 }
-.training-browser .console-catalog.console-catalog :is(button[aria-pressed=true],button.catalog-create,select[data-active=true],button[aria-expanded=true]){
+.training-browser .console-catalog.console-catalog button[aria-pressed=true],
+.training-browser .console-catalog.console-catalog button.catalog-create,
+.training-browser .console-catalog.console-catalog select[data-active=true],
+.training-browser .console-catalog.console-catalog button[aria-expanded=true]{
   background:var(--accent-primary);color:var(--accent-ink-contrast,white)
 }
 .console-catalog > * {flex-shrink:0}
@@ -59,7 +64,10 @@
 .program-detail .program-facts {font-weight:700;font-size:calc(2.69 * var(--catalog-unit))}
 .program-detail .program-reference > button:first-child {position:absolute;right:calc(1.48 * var(--catalog-unit));top:calc(9.44 * var(--catalog-unit));min-width:calc(19.44 * var(--catalog-unit))}
 .program-detail .program-reference > div {display:flex;flex-direction:column;gap:calc(1.48 * var(--catalog-unit))}
-.training-browser .program-detail .program-reference :is(p,legend,button,select) {font-size:calc(2.41 * var(--catalog-unit));line-height:1.4}
+.training-browser .program-detail .program-reference p,
+.training-browser .program-detail .program-reference legend,
+.training-browser .program-detail .program-reference button,
+.training-browser .program-detail .program-reference select {font-size:calc(2.41 * var(--catalog-unit));line-height:1.4}
 .training-browser .program-detail .program-reference p:first-child {color:var(--accent-ink);font-weight:700}
 .program-detail fieldset button {flex:1}
 .program-detail fieldset legend {margin-bottom:calc(1.11 * var(--catalog-unit))}
@@ -73,9 +81,13 @@
 }
 .workout-browser h1 {font-size:calc(6.67 * var(--catalog-unit));line-height:1.1;letter-spacing:-2px;font-weight:850;margin:calc(2.04 * var(--catalog-unit)) 0 calc(1.11 * var(--catalog-unit))}
 .workout-browser h2 {font-size:calc(4.44 * var(--catalog-unit));font-weight:800;margin:calc(2.78 * var(--catalog-unit)) 0 calc(1.67 * var(--catalog-unit))}
-.training-browser .workout-browser :is(p,small) {font-size:calc(2.69 * var(--catalog-unit));color:var(--text-muted)}
-.workout-browser :is(button,.workout-search,.workout-filters span) {display:flex;align-items:center;gap:calc(1.85 * var(--catalog-unit));text-align:left}
-.workout-browser :is(strong,button>span) {flex:1;min-width:0;overflow-wrap:anywhere}
+.training-browser .workout-browser p,
+.training-browser .workout-browser small {font-size:calc(2.69 * var(--catalog-unit));color:var(--text-muted)}
+.workout-browser button,
+.workout-browser .workout-search,
+.workout-browser .workout-filters span {display:flex;align-items:center;gap:calc(1.85 * var(--catalog-unit));text-align:left}
+.workout-browser strong,
+.workout-browser button>span {flex:1;min-width:0;overflow-wrap:anywhere}
 .workout-browser svg {width:calc(3.89 * var(--catalog-unit));height:calc(3.89 * var(--catalog-unit));flex:none}
 .workout-browser .workout-search {border:var(--rule);border-radius:calc(1.48 * var(--catalog-unit));padding:0 calc(2.41 * var(--catalog-unit));height:calc(8.52 * var(--catalog-unit));background:var(--bg-elevated);margin:calc(2.41 * var(--catalog-unit)) 0}
 .workout-search input {width:100%;background:transparent;min-width:0;font-size:calc(2.96 * var(--catalog-unit))}
@@ -84,9 +96,12 @@
 .saved-workouts strong {border-left:var(--rule);padding-left:calc(3.89 * var(--catalog-unit));font-size:calc(3.33 * var(--catalog-unit));margin-left:calc(2.41 * var(--catalog-unit))}
 .saved-workouts svg:first-child {margin-left:calc(2.78 * var(--catalog-unit));width:calc(5.56 * var(--catalog-unit));height:calc(5.56 * var(--catalog-unit))}
 .workout-focus,.workout-results {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-.workout-browser :is(.workout-focus,.workout-results) button {position:relative;padding:calc(1.11 * var(--catalog-unit)) calc(2.59 * var(--catalog-unit)) calc(1.11 * var(--catalog-unit)) 0;border-bottom:var(--rule);font-size:calc(3.33 * var(--catalog-unit))}
-.workout-browser :is(.workout-focus,.workout-results) button:nth-child(even) {padding-left:calc(3.89 * var(--catalog-unit));padding-right:0}
-.workout-browser :is(.workout-focus,.workout-results) button:nth-child(odd)::after {content:'';position:absolute;right:0;top:6%;bottom:6%;border-right:var(--rule)}
+.workout-browser .workout-focus button,
+.workout-browser .workout-results button {position:relative;padding:calc(1.11 * var(--catalog-unit)) calc(2.59 * var(--catalog-unit)) calc(1.11 * var(--catalog-unit)) 0;border-bottom:var(--rule);font-size:calc(3.33 * var(--catalog-unit))}
+.workout-browser .workout-focus button:nth-child(even),
+.workout-browser .workout-results button:nth-child(even) {padding-left:calc(3.89 * var(--catalog-unit));padding-right:0}
+.workout-browser .workout-focus button:nth-child(odd)::after,
+.workout-browser .workout-results button:nth-child(odd)::after {content:'';position:absolute;right:0;top:6%;bottom:6%;border-right:var(--rule)}
 .workout-focus button svg:first-child {width:49%;height:calc(20.19 * var(--catalog-unit))}
 .workout-duration {display:flex;border:var(--rule);border-radius:calc(5.56 * var(--catalog-unit));margin:calc(2.78 * var(--catalog-unit)) 0 calc(3.52 * var(--catalog-unit));background:var(--bg-surface-solid)}
 .workout-duration button {flex:1;justify-content:center;min-height:calc(7.22 * var(--catalog-unit));font-weight:650}
@@ -119,7 +134,8 @@
 .training-browser .program-detail {display:flex;flex-direction:column}
 .training-browser .program-detail > h1 {font-size:calc(4.4 * var(--catalog-unit));font-weight:850;line-height:1.15}
 .training-browser .program-detail .program-reference > button:first-child {position:static;margin-bottom:calc(2 * var(--catalog-unit))}
-.training-browser .workout-preview :is(video,img) {width:100%;height:calc(36 * var(--catalog-unit));object-fit:contain}
+.training-browser .workout-preview video,
+.training-browser .workout-preview img {width:100%;height:calc(36 * var(--catalog-unit));object-fit:contain}
 .training-browser .workout-preview h1 {font-size:calc(4.6 * var(--catalog-unit));overflow-wrap:anywhere}
 .training-browser .preview-start {width:100%;justify-content:center;margin:calc(2 * var(--catalog-unit)) 0;padding:calc(2 * var(--catalog-unit));border-radius:calc(1.5 * var(--catalog-unit));background:var(--accent-primary);color:var(--accent-ink-contrast,white);font-weight:800}
 .training-browser .workout-link[aria-pressed=true] {border-left:calc(0.6 * var(--catalog-unit)) solid var(--accent-primary);padding-left:calc(1.5 * var(--catalog-unit));background:var(--bg-elevated)}
@@ -143,9 +159,13 @@
   .training-browser .catalog-foot {font-size:calc(2.55 * var(--catalog-unit))}
   .training-browser .catalog-topic,.training-browser .catalog-stats {font-size:calc(2.7 * var(--catalog-unit))}
   .training-browser .program-detail > h1 {font-size:24px;padding:0}
-  .training-browser .program-detail .program-facts,.training-browser .program-detail .program-reference :is(p,legend,button,select) {font-size:15px}
+  .training-browser .program-detail .program-facts,.training-browser .program-detail .program-reference p,
+.training-browser .program-detail .program-reference legend,
+.training-browser .program-detail .program-reference button,
+.training-browser .program-detail .program-reference select {font-size:15px}
   .training-browser .program-detail .program-reference > div > button {min-height:44px}
-  .training-browser .workout-browser,.training-browser .workout-browser :is(p,small),.training-browser .workout-search input {font-size:15px}
+  .training-browser .workout-browser,.training-browser .workout-browser p,
+.training-browser .workout-browser small,.training-browser .workout-search input {font-size:15px}
   .training-browser .workout-browser {padding:0}
   .training-browser .workout-duration button,.training-browser .workout-search,.training-browser .workout-filters select {min-height:42px}
   .training-browser .workout-filters select {font-size:14px}

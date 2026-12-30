@@ -515,6 +515,8 @@ export function TrainingPrograms({
   }, [companion]);
   const [workouts, setWorkouts] = useState(initialWorkouts);
   const [library, setLibrary] = useState<Reference[]>([]);
+  const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [catalogAttempt, retryCatalog] = useState(0);
   const [reference, setReference] = useState<Reference>();
   const [limit, setLimit] = useState(20);
   const [expanded, setExpanded] = useState('');
@@ -614,15 +616,18 @@ export function TrainingPrograms({
 
   useEffect(() => {
     const c = new AbortController();
+    setCatalogStatus('loading');
     fetch('/api/program-library', { signal: c.signal })
       .then(async (r) => {
-        if (!r.ok) return;
-        const data = await r.json();
-        if (Array.isArray(data) && !c.signal.aborted) setLibrary(data);
+        const data = r.ok ? await r.json() : null;
+        if (!Array.isArray(data)) throw new Error('Invalid program catalog');
+        if (c.signal.aborted) return;
+        setLibrary(data);
+        setCatalogStatus('ready');
       })
-      .catch(() => {}); // An optional catalog must never block local programs.
+      .catch(() => { if (!c.signal.aborted) setCatalogStatus('error'); });
     return () => c.abort();
-  }, [reload]);
+  }, [reload, catalogAttempt]);
 
   const [order, setOrder] = useState(home && !initialWorkouts ? 'Recommended' : 'All');
   const [highLoad, setHighLoad] = useState<string[]>([]);
@@ -800,7 +805,7 @@ export function TrainingPrograms({
           navigation={{saved:routines,origin:initialWorkouts?'Home':'Program library',back:initialWorkouts?back:()=>{
             beginSelection();setWorkouts(false);setBrowsing(true);
           }}}/></div> : !preview && browsing &&
-        <ConsoleCatalog library={library} programs={visibleLibrary} filtersValue={saved.filters}
+        <ConsoleCatalog status={catalogStatus} retry={()=>retryCatalog(n=>n+1)} library={library} programs={visibleLibrary} filtersValue={saved.filters}
           update={update} stars={saved.stars} shelf={shelf} order={order} setOrder={setOrder}
           notice={offline || error} detail={renderReference} backHome={back} exit={to=>{
             if (to==='close') return back();

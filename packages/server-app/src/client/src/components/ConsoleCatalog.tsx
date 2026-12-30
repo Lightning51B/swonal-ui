@@ -6,6 +6,8 @@ import type { Reference } from './TrainingPrograms';
 import './consoleCatalog.css';
 
 interface CatalogProps {
+  status: 'loading' | 'ready' | 'error';
+  retry: () => void;
   library: Reference[];
   programs: Reference[];
   order: string;
@@ -49,7 +51,7 @@ function Card({p,starred,open,star}:{p:Reference;starred:boolean;open:()=>void;s
   </div>;
 }
 
-export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filtersValue:f,update,notice,backHome,exit,detail}:CatalogProps) {
+export function ConsoleCatalog({status,retry,library,programs,order,setOrder,stars,shelf,filtersValue:f,update,notice,backHome,exit,detail}:CatalogProps) {
   const [query,search] = useState('');
   const [sort,sortBy] = useState('');
   const [list,setList] = useState(false);
@@ -126,7 +128,7 @@ export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filt
       </div>
       {notice && <div role="status">{notice}</div>}
       <div className="catalog-summary">
-        <h2 aria-live="polite">{items.length} program{items.length===1?'':'s'}</h2>
+        <h2 aria-live="polite">{status==='ready' ? items.length + (items.length===1?' program':' programs') : 'Programs'}</h2>
         <select aria-label="Sort programs" value={sort} onChange={e=>{sortBy(e.target.value);top();}}>
           <option value="">{order==='Recent'?'Recent':order==='Recommended'?'Best match':'Default'}</option>
           {['Name A–Z','Name Z–A','Length'].map(s=><option key={s}>{s}</option>)}
@@ -140,8 +142,11 @@ export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filt
       </div>
       <div ref={results} className="catalog-results" data-list={list}>
         {items.map(p=><Card key={p.id} p={p} starred={stars.includes(p.id)} star={()=>shelf('stars',p.id)}
-          open={()=>{results.current?.closest('dialog')?.scrollTo(0,0);select(p.id);shelf('recent',p.id);}}/>)}
-        {!items.length && <div>No matching programs. Try another tab or reset All filters.</div>}
+          open={()=>{results.current?.closest('.library-content')?.scrollTo(0,0);select(p.id);shelf('recent',p.id);}}/>)}
+        {status==='loading' && <p role="status">Loading programs…</p>}
+        {status==='error' && <div role="alert">Could not load the program library.
+          <button onClick={retry}>Retry catalog</button></div>}
+        {status==='ready' && !items.length && <div>No matching programs. Try another tab or reset All filters.</div>}
       </div>
     </section>
   </>;

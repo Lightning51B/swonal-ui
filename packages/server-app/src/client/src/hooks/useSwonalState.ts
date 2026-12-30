@@ -951,12 +951,15 @@ export function useSwonalState() {
       if (typeof next !== 'string') return;
       // Chosen again even when the server names the lifter it last named: a switch made here that never reached it
       // (the socket dropped, say) leaves this lifter the chosen one, so their own set logs' weights still load.
+      const restoring = next !== chosenLifterRef.current && next === sessionLifterRef.current;
       lifterChosen(next);
+      // The active profile effect won't run if the server kept the same lifter.
+      if (restoring && next) void refreshUserHistory(next);
       if (next === sessionLifterRef.current) return;
       sessionLifterRef.current = next;
       owedLoadEmptied(owedStepLoad.lifterChanged());
     },
-    [owedStepLoad, owedLoadEmptied, lifterChosen]
+    [owedStepLoad, owedLoadEmptied, lifterChosen, refreshUserHistory]
   );
   // The shared session as last reported by the server (bootstrap or `session_state`).
   const unverifiedSession = useRef<string | null>(null);

@@ -316,10 +316,14 @@ describe('profile selection before choosing a Free Lift exercise', () => {
     const original = reader.refresh('alex');
     reader.choose('bea');
     reader.choose('alex');
+    let finish!: (response: Response) => void;
+    fetchRows.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
     const first = reader.refresh('alex');
     fetchRows.mockResolvedValueOnce(Response.json([record('alex', 40)]));
     await reader.refresh('alex');
     expect(await original).toBeUndefined();
+    expect(visible().records).toEqual([record('alex', 40)]);
+    finish(Response.json([record('alex', 100)]));
     expect(await first).toEqual([record('alex', 100)]);
     expect(visible().records).toEqual([record('alex', 40)]);
     expect(visible().sessions[0].id).toBe('first');

@@ -2684,80 +2684,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
 
 
-      {/* DIALOG 1: COMPANION QR CODE */}
-      <dialog
-        ref={qrDialogRef}
-        closedby="any"
-        aria-labelledby="qr-dialog-title"
-        className="rounded-3xl p-8 max-w-md w-full"
-      >
-        <div className="flex items-center justify-between mb-4">
-          <h2 id="qr-dialog-title" className="text-2xl font-black">
-            Companion Remote
-          </h2>
-          <button
-            type="button"
-            onClick={() => qrDialogRef.current?.close()}
-            className="elevated-pill p-2 rounded-xl"
-          >
-            <X size={20} />
-          </button>
-        </div>
-        <p className="text-sm opacity-75 mb-5">
-          Scan with your phone camera to build multi-block workouts from the couch, send routines
-          straight to this screen, and adjust weight or music between sets.
-        </p>
-        <div className="bg-white p-5 rounded-2xl flex items-center justify-center mb-5">
-          {qrDataUrl && <img src={qrDataUrl} alt="Companion Remote QR Code" className="w-64 h-64" />}
-        </div>
-        <div className="flex flex-col gap-3">
-          {(externalBaseUrl || (networkInfo && networkInfo.ips.length > 0)) && (
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {externalBaseUrl && (
-                <button
-                  type="button"
-                  onClick={() => setQrUseExternal(true)}
-                  className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold ${
-                    qrUseExternal ? 'text-slate-950' : 'elevated-pill opacity-75'
-                  }`}
-                  style={qrUseExternal ? { backgroundColor: 'var(--accent-primary)' } : undefined}
-                >
-                  {externalBaseUrl.replace(/^https?:\/\//i, '')}
-                </button>
-              )}
-              {(networkInfo?.ips ?? []).map((ip) => {
-                const isSelected = (!externalBaseUrl || !qrUseExternal) && selectedLanIp === ip;
-                return (
-                  <button
-                    key={ip}
-                    type="button"
-                    onClick={() => {
-                      setQrUseExternal(false);
-                      setSelectedLanIp(ip);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold ${
-                      isSelected ? 'text-slate-950' : 'elevated-pill opacity-75'
-                    }`}
-                    style={isSelected ? { backgroundColor: 'var(--accent-primary)' } : undefined}
-                  >
-                    {ip}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <a
-            href={companionUrl}
-            className="w-full py-3 rounded-2xl font-extrabold text-center text-slate-950"
-            style={{ backgroundColor: 'var(--accent-primary)' }}
-          >
-            Open /companion Directly
-          </a>
-          <p className="text-xs font-mono opacity-60 text-center break-all">{companionUrl}</p>
-        </div>
-      </dialog>
-
       {/* DIALOG 3: WORKOUT ROUTINES & EXERCISE LIBRARY */}
       {/* Keep the full-screen library above the legacy body backdrop, outside the scaled kiosk. */}
       {createPortal(<dialog
@@ -2936,6 +2862,83 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           </footer>
         </div>
       </dialog>, document.body)}
+
+      {/* Legacy Escape and backdrop clicks dismiss the last open dialog in DOM order.
+          Keep library tools after the library and outside the scaled kiosk. */}
+      {createPortal(<>
+      {/* DIALOG 1: COMPANION QR CODE */}
+      <dialog
+        ref={qrDialogRef}
+        closedby="any"
+        aria-labelledby="qr-dialog-title"
+        className="rounded-3xl p-8 max-w-md w-full"
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h2 id="qr-dialog-title" className="text-2xl font-black">
+            Companion Remote
+          </h2>
+          <button
+            type="button"
+            onClick={() => qrDialogRef.current?.close()}
+            className="elevated-pill p-2 rounded-xl"
+          >
+            <X size={20} />
+          </button>
+        </div>
+        <p className="text-sm opacity-75 mb-5">
+          Scan with your phone camera to build multi-block workouts from the couch, send routines
+          straight to this screen, and adjust weight or music between sets.
+        </p>
+        <div className="bg-white p-5 rounded-2xl flex items-center justify-center mb-5">
+          {qrDataUrl && <img src={qrDataUrl} alt="Companion Remote QR Code" className="w-64 h-64" />}
+        </div>
+        <div className="flex flex-col gap-3">
+          {(externalBaseUrl || (networkInfo && networkInfo.ips.length > 0)) && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {externalBaseUrl && (
+                <button
+                  type="button"
+                  onClick={() => setQrUseExternal(true)}
+                  className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold ${
+                    qrUseExternal ? 'text-slate-950' : 'elevated-pill opacity-75'
+                  }`}
+                  style={qrUseExternal ? { backgroundColor: 'var(--accent-primary)' } : undefined}
+                >
+                  {externalBaseUrl.replace(/^https?:\/\//i, '')}
+                </button>
+              )}
+              {(networkInfo?.ips ?? []).map((ip) => {
+                const isSelected = (!externalBaseUrl || !qrUseExternal) && selectedLanIp === ip;
+                return (
+                  <button
+                    key={ip}
+                    type="button"
+                    onClick={() => {
+                      setQrUseExternal(false);
+                      setSelectedLanIp(ip);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold ${
+                      isSelected ? 'text-slate-950' : 'elevated-pill opacity-75'
+                    }`}
+                    style={isSelected ? { backgroundColor: 'var(--accent-primary)' } : undefined}
+                  >
+                    {ip}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <a
+            href={companionUrl}
+            className="w-full py-3 rounded-2xl font-extrabold text-center text-slate-950"
+            style={{ backgroundColor: 'var(--accent-primary)' }}
+          >
+            Open /companion Directly
+          </a>
+          <p className="text-xs font-mono opacity-60 text-center break-all">{companionUrl}</p>
+        </div>
+      </dialog>
 
       {/* DIALOG 4: PROFILE & ACCENT CUSTOMIZER */}
       <dialog
@@ -3169,6 +3172,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           )}
         </div>
       </dialog>
+
+      </>, document.body)}
 
       {/* DIALOG 7: BYOK AI VOICE COACH SETTINGS */}
       <dialog
@@ -3466,6 +3471,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         isBarExercise={(exerciseId) => isBarExerciseId(exercises, exerciseId)}
       />
 
+      {createPortal(<>
       {/* DIALOG: FRIENDS & P2P COMMUNITY */}
       <dialog
         ref={friendsDialogRef}
@@ -3871,6 +3877,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         onPrevTrack={previousTrack}
         onSetVolume={setMusicVolume}
       />
+      </>, document.body)}
     </div>
   );
 };

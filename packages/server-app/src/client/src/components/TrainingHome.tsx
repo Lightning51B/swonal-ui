@@ -23,7 +23,7 @@ function ProgramCard({ owner, templates, open }: {
       if (!controller.signal.aborted) setResult(nextProgram(plans));
     }).catch(() => { if (!controller.signal.aborted) setResult('error'); });
     return () => controller.abort();
-  }, [owner, attempt]);
+  }, [owner, attempt, templates]);
   if (result === 'loading') return <p data-page-pending role="status">Loading program…</p>;
   if (result === 'error') return <button className="elevated-pill rounded-xl min-h-14 px-6"
     onClick={() => { setResult('loading'); retry(n => n + 1); }}>Could not load program · Retry</button>;
