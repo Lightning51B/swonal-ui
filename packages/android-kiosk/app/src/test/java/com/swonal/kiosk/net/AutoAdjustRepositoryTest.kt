@@ -944,6 +944,48 @@ class AutoAdjustRepositoryTest {
     }
 
     @Test
+    fun `Free Lift never sees the previous profile's records during a delayed or failed read`() {
+        runBlocking {
+            val engine = repo.localEngine
+            val session = engine.createSession("u-alex")
+            engine.logSet(session.id, "u-alex", ROW, setNumber = 1, weightLb = 100.0, repsCompleted = 5)
+            engine.completeSession(session.id)
+            repo.refreshAppState()
+        }
+        assertEquals(100.0, repo.uiStateFlow.value.prs.first { it.exerciseId == ROW }.maxWeightLb)
+        assertNull(savedPref("u-sam", ROW))
+        val reading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        repo.beforePrsReadForTest = {
+            reading.complete(Unit)
+            release.await()
+            throw java.io.IOException("records unavailable")
+        }
+        frame(on = false, lb = 50.0)
+        try {
+            repo.switchUser("u-sam")
+            awaitTrue("Sam's record read") { reading.isCompleted && repo.uiStateFlow.value.activeUser?.id == "u-sam" }
+            assertTrue(repo.uiStateFlow.value.prs.isEmpty())
+            repo.selectFreeExercise(exercise(ROW))
+            awaitTrue("row selected") { repo.uiStateFlow.value.activeExerciseId == ROW }
+            assertNull(repo.uiStateFlow.value.activeExercisePr)
+            assertEquals(50.0, telemetry().targetWeightLb)
+            release.complete(Unit)
+            awaitTrue("switch completed", SWITCH_STEP_TIMEOUT_MS) { !repo.switchLoadWaitingForTest() }
+            assertTrue(repo.uiStateFlow.value.prs.isEmpty())
+            assertEquals(50.0, telemetry().targetWeightLb)
+        } finally {
+            release.complete(Unit)
+            repo.beforePrsReadForTest = null
+        }
+        runBlocking { repo.refreshAppState() }
+        assertEquals("u-sam", repo.uiStateFlow.value.prsUserId)
+        assertNull(repo.uiStateFlow.value.activeExercisePr)
+        repo.switchUser("u-alex")
+        awaitTrue("Alex's own record restored") { repo.uiStateFlow.value.activeExercisePr?.maxWeightLb == 100.0 }
+    }
+
+    @Test
     fun `a lifter switched to with no records at all gets the first-time weight once their empty records publish`() {
         autoAdjust(true)
         runBlocking { repo.localEngine.setAutoAdjustWeights("u-sam", true) }

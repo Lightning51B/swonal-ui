@@ -319,7 +319,15 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         setOnClickListener { if (isResumed && isShown) action() }
     }
 
+    private enum class ProgramDraft { EDITING, WAKE_PENDING }
+    private var programDraft: ProgramDraft? = null
+
     internal fun showWakeProfiles() {
+        // The draft lives in the editor views, including the adapted routine mapping.
+        if (programDraft != null) {
+            programDraft = ProgramDraft.WAKE_PENDING
+            return
+        }
         requestedProfile = null
         navigate(-2)
     }
@@ -493,6 +501,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     }
 
     private fun renderContent() {
+        programDraft = null
         nestedBack = null
         recoveryAction = null
         shelfWatch?.cancel()
@@ -1932,6 +1941,23 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
+    private fun beginProgramDraft() {
+        if (programDraft == null) programDraft = ProgramDraft.EDITING
+        nestedBack = ::leaveProgramDraft
+    }
+
+    private fun leaveProgramDraft() {
+        val ui = repo.uiStateFlow.value
+        val session = ui.sessionState
+        if (programDraft == ProgramDraft.WAKE_PENDING && session.activeSessionId == null &&
+            !session.partnerModeEnabled && session.queuedWorkout == null && ui.routineSteps.isEmpty() &&
+            ui.restSecondsRemaining == 0) {
+            navigate(-2)
+        } else {
+            renderContent()
+        }
+    }
+
     private fun adaptLibraryProgram(plan: LibraryProgram, days: List<LibraryDay>) {
         val state = repo.uiStateFlow.value
         val userId = state.activeUser?.id ?: return
@@ -1940,12 +1966,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val chosen = mutableMapOf<String, String>()
         val host = contentContainer
         host.removeAllViews()
-        host.programRow(makePillButton("Back to programs") { renderContent() })
+        host.programRow(makePillButton("Back to programs") { leaveProgramDraft() })
         host.addView(makeCardHeading(plan.name, "Choose a saved routine for each workout. Repeated workouts use the same routine."))
         if (routines.isEmpty()) {
             host.addView(makeSectionLabel("Save a routine for this lifter first"))
             return
         }
+        beginProgramDraft()
         val selector = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         host.addView(selector)
         val unique = days.distinctBy { it.workoutId }
@@ -1983,11 +2010,12 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val r = repo
         val host = contentContainer
         host.removeAllViews()
-        host.programRow(makePillButton("Back to programs") { renderContent() })
+        host.programRow(makePillButton("Back to programs") { leaveProgramDraft() })
         if (routines.isEmpty()) {
             host.addView(makeSectionLabel("Save a routine for this lifter first"))
             return
         }
+        beginProgramDraft()
         val name = makeInput("Program name", source?.name.orEmpty())
         val description = makeInput("About this program (optional)", source?.description.orEmpty())
         val levels = listOf("All levels", "Beginner", "Intermediate", "Advanced")
@@ -2066,7 +2094,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         r.refreshAppState()
                         r.emitLocalBroadcast("templates_updated")
                     }
-                    if (isAdded && save.parent != null) renderContent()
+                    if (isAdded && save.isAttachedToWindow) leaveProgramDraft()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

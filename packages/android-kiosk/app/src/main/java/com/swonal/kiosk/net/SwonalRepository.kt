@@ -123,8 +123,8 @@ data class KioskUiState(
     val activeTemplateName: String? = null,
     val routineSteps: List<RoutineStep> = emptyList(),
     val currentStepIdx: Int = 0,
-    val prs: List<PersonalRecord> = emptyList(),
-    /** The lifter [prs] belong to: a lifter switch publishes the new lifter before their records are read. */
+    private val cachedPrs: List<PersonalRecord> = emptyList(),
+    /** The lifter [cachedPrs] belong to: a lifter switch publishes the new lifter before their records are read. */
     val prsUserId: String? = null,
     val overloadSuggestion: OverloadSuggestion? = null,
     val lastPrBanner: String? = null,
@@ -209,6 +209,11 @@ data class KioskUiState(
 ) {
     val activeUser: User?
         get() = users.firstOrNull { it.id == sessionState.activeUserId } ?: users.firstOrNull()
+
+    // A profile switch publishes identity first. A slow or failed read must never expose
+    // the previous profile's records to the library, the dial or Free Lift selection.
+    val prs: List<PersonalRecord>
+        get() = if (prsUserId != null && prsUserId == activeUser?.id) cachedPrs else emptyList()
 
     val partnerUser: User?
         get() {
@@ -9902,7 +9907,7 @@ class SwonalRepository(
 
     /** Shows [prs] as [userId]'s records if they are still the lifter shown; an AUTO step held for them loads. */
     private fun publishPrs(userId: String, prs: List<PersonalRecord>) {
-        _uiStateFlow.update { if (it.activeUser?.id == userId) it.copy(prs = prs, prsUserId = userId) else it }
+        _uiStateFlow.update { if (it.activeUser?.id == userId) it.copy(cachedPrs = prs, prsUserId = userId) else it }
         loadAutoWeightHeldFor(userId)
     }
 
