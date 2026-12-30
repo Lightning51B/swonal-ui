@@ -319,6 +319,11 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         setOnClickListener { if (isResumed && isShown) action() }
     }
 
+    internal fun showWakeProfiles() {
+        requestedProfile = null
+        navigate(-2)
+    }
+
     private fun renderProfiles() {
         val ui = repo.uiStateFlow.value
         val body = contentContainer

@@ -255,7 +255,7 @@ class MainActivity : AppCompatActivity() {
     private var lastAutoCompleteActive: Boolean = false
     private var lastAutoCompleteLabel: String = ""
 
-    private var openHomeOnStartup = false
+    private var profilePickerPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -268,6 +268,9 @@ class MainActivity : AppCompatActivity() {
         // A summary closed: the next waiting one (if any) may show now.
         supportFragmentManager.registerFragmentLifecycleCallbacks(object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
             override fun onFragmentDestroyed(fm: androidx.fragment.app.FragmentManager, f: androidx.fragment.app.Fragment) {
+                if (profilePickerPending && f is androidx.fragment.app.DialogFragment) {
+                    window.decorView.post { showPendingProfiles() }
+                }
                 if (f is WorkoutLibraryDialog && !isFinishing && !isDestroyed) programStrip.invalidate()
                 if (f.tag == SUMMARY_TAG && !isFinishing && !isDestroyed && !isChangingConfigurations) {
                     window.decorView.post { if (!isFinishing && !isDestroyed) maybeShowPendingWorkoutSummary() }
@@ -287,8 +290,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         app = application as SwonalApp
-        screenSleepController = ScreenSleepController(this).also { it.attach() }
-        openHomeOnStartup = savedInstanceState == null
+        screenSleepController = ScreenSleepController(this, ::onTrainerWake).also { it.attach() }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, screenOnReceiver, android.content.IntentFilter(Intent.ACTION_SCREEN_ON),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        profilePickerPending = savedInstanceState == null
         binding = ActivityKioskBinding.inflate(layoutInflater)
         setContentView(binding.root)
         val cameraPanel = binding.trainerCameraPanel
@@ -477,7 +484,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onUserInteraction() {
-        openHomeOnStartup = false
+        profilePickerPending = false
         super.onUserInteraction()
         com.swonal.kiosk.util.IdleActivityTracker.noteActivity()
     }
@@ -834,6 +841,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onDestroy() {
+        unregisterReceiver(screenOnReceiver)
         audioPopup?.dismiss()
         audioPopup = null
         bootMotorOutcomeListener?.let { app.prefs.unregisterBootMotorOutcomeListener(it) }
@@ -2454,15 +2462,7 @@ class MainActivity : AppCompatActivity() {
             showDialogOnce("auth_lock") { AuthLockDialog() }
         }
 
-        if (openHomeOnStartup && ui.activeUser != null && !ui.authChecking && !ui.authRequired &&
-            app.prefs.hasAcceptedSafetyDisclaimer) {
-            openHomeOnStartup = false
-            if (ui.sessionState.activeSessionId == null && ui.routineSteps.isEmpty() &&
-                !ui.sessionState.partnerModeEnabled && ui.sessionState.queuedWorkout == null &&
-                supportFragmentManager.fragments.none { it is androidx.fragment.app.DialogFragment }) {
-                showHome(wake = true)
-            }
-        }
+        showPendingProfiles()
 
         // 2. Theme, Accent & Theme Pack Palette (honors "dark" | "light" | "system")
         renderThemePalette(ui)
@@ -3112,6 +3112,44 @@ class MainActivity : AppCompatActivity() {
         binding.btnHome.visibility = binding.btnCalendar.visibility
         binding.btnHome.setTextColor(currentPalette.textPrimary)
         binding.btnCalendar.setTextColor(currentPalette.textPrimary)
+    }
+
+    // System display wake and Swonal's backlight overlay are separate wake paths.
+    private val screenOnReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_ON) onTrainerWake()
+        }
+    }
+
+    private fun onTrainerWake() {
+        profilePickerPending = true
+        showPendingProfiles()
+    }
+
+    override fun onResumeFragments() {
+        super.onResumeFragments()
+        window.decorView.post { showPendingProfiles() }
+    }
+
+    private fun showPendingProfiles() {
+        if (!profilePickerPending || isFinishing || isDestroyed) return
+        val repo = app.repository
+        val ui = repo.uiStateFlow.value
+        val session = ui.sessionState
+        if (session.activeSessionId != null || ui.routineSteps.isNotEmpty() || session.partnerModeEnabled ||
+            session.queuedWorkout != null || ui.restSecondsRemaining > 0 || ui.safetyEvent != null ||
+            repo.isWeightCurrentlyEngaged()) {
+            profilePickerPending = false
+            return
+        }
+        val fm = supportFragmentManager
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || fm.isStateSaved ||
+            ui.activeUser == null || ui.authChecking || ui.authRequired || !app.prefs.hasAcceptedSafetyDisclaimer) return
+        val dialogs = fm.fragments.filterIsInstance<androidx.fragment.app.DialogFragment>()
+        if (dialogs.any { it !is WorkoutLibraryDialog }) return
+        profilePickerPending = false
+        val library = dialogs.filterIsInstance<WorkoutLibraryDialog>().firstOrNull()
+        if (library != null) library.showWakeProfiles() else showHome(wake = true)
     }
 
     private fun showHome(wake: Boolean = false) {

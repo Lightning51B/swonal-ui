@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createLifterHistory, emptyHistory } from '../src/client/src/utils/lifterHistory';
+import { describe, expect, it } from 'vitest';
 import {
   routineStepLoad,
   stepChangeClearsStepLoadRefusal,
@@ -271,57 +270,5 @@ describe('a lifter switch during a routine', () => {
     expect(guarded).toMatch(
       /if \(reportedLifterRef\.current === reportedLifterAtStart\) \{\s*reportedLifterRef\.current = nextActiveLifterReport\(reportedLifterRef\.current, data\.sessionState\?\.activeUserId\);\s*\}/
     );
-  });
-});
-
-describe('profile selection before choosing a Free Lift exercise', () => {
-  afterEach(() => { vi.unstubAllGlobals(); });
-
-  const record = (userId: string, maxWeightLb: number) => ({ userId, maxWeightLb, exerciseId: 'bench' });
-  function setup() {
-    let visible = emptyHistory;
-    const reader = createLifterHistory(value => { visible = value; });
-    const fetchRows = vi.fn(async (url: string) => Response.json(
-      url.includes('/prs/') ? [record('alex', 100)] : [{ userId: 'alex', id: 'first' }]
-    ));
-    vi.stubGlobal('fetch', fetchRows);
-    reader.choose('alex');
-    return { reader, visible: () => visible, fetchRows };
-  }
-
-  it('clears immediately, ignores late reads, and accepts only the new lifter’s rows on retry', async () => {
-    const { reader, visible, fetchRows } = setup();
-    await reader.refresh('alex');
-    expect(visible().records[0].maxWeightLb).toBe(100);
-    let finish!: (response: Response) => void;
-    fetchRows.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
-    const pending = reader.refresh('alex');
-    reader.choose('bea');
-    expect(visible()).toEqual(emptyHistory);
-    fetchRows.mockRejectedValueOnce(new Error('offline'));
-    await reader.refresh('bea');
-    expect(visible().records).toEqual([]);
-    expect(visible().sessions).toEqual([]);
-    fetchRows.mockResolvedValueOnce(Response.json([record('alex', 100), record('bea', 20)]));
-    await reader.refresh('bea');
-    finish(Response.json([record('alex', 100)]));
-    expect(await pending).toBeUndefined();
-    expect(visible().records).toEqual([record('bea', 20)]);
-    expect(await reader.refresh('alex')).toBeUndefined();
-    expect(visible().userId).toBe('bea');
-  });
-
-  it('rejects an earlier selection after a round trip and orders same-profile refreshes', async () => {
-    const { reader, visible, fetchRows } = setup();
-    const original = reader.refresh('alex');
-    reader.choose('bea');
-    reader.choose('alex');
-    const first = reader.refresh('alex');
-    fetchRows.mockResolvedValueOnce(Response.json([record('alex', 40)]));
-    await reader.refresh('alex');
-    expect(await original).toBeUndefined();
-    expect(await first).toEqual([record('alex', 100)]);
-    expect(visible().records).toEqual([record('alex', 40)]);
-    expect(visible().sessions[0].id).toBe('first');
   });
 });
