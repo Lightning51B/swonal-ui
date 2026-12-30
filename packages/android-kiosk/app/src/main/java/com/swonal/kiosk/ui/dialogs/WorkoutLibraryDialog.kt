@@ -2638,12 +2638,13 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     private fun renderExercisesTab() {
         val ui = repo.uiStateFlow.value
+        val owner = ui.activeUser?.id ?: return
         val browser = ExerciseBrowser(requireActivity() as MainActivity, viewLifecycleOwner, palette, ui,
             searchInput("Search movements...")) { exercise ->
             val live = repo.uiStateFlow.value
-            if (isResumed && !live.authRequired && !live.authChecking && live.activeUser?.id == ui.activeUser?.id &&
+            if (isResumed && !live.authRequired && !live.authChecking && live.activeUser?.id == owner &&
                 live.safetyEvent == null && !repo.isWeightCurrentlyEngaged() && exercise in live.exercises) {
-                repo.selectFreeExercise(exercise)
+                repo.selectFreeExercise(exercise, expectedUserId = owner)
                 dismiss()
             }
         }

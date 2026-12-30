@@ -123,8 +123,8 @@ data class KioskUiState(
     val activeTemplateName: String? = null,
     val routineSteps: List<RoutineStep> = emptyList(),
     val currentStepIdx: Int = 0,
-    private val cachedPrs: List<PersonalRecord> = emptyList(),
-    /** The lifter [cachedPrs] belong to: a lifter switch publishes the new lifter before their records are read. */
+    val prs: List<PersonalRecord> = emptyList(),
+    /** The lifter [prs] belong to: a lifter switch publishes the new lifter before their records are read. */
     val prsUserId: String? = null,
     val overloadSuggestion: OverloadSuggestion? = null,
     val lastPrBanner: String? = null,
@@ -213,11 +213,6 @@ data class KioskUiState(
 ) {
     val activeUser: User?
         get() = users.firstOrNull { it.id == sessionState.activeUserId } ?: users.firstOrNull()
-
-    // A profile switch publishes identity first. A slow or failed read must never expose
-    // the previous profile's records to the library, the dial or Free Lift selection.
-    val prs: List<PersonalRecord>
-        get() = if (prsUserId != null && prsUserId == activeUser?.id) cachedPrs else emptyList()
 
     val partnerUser: User?
         get() {
@@ -386,8 +381,13 @@ data class KioskUiState(
     val nextExercise: Exercise?
         get() = nextStep?.let { step -> exercises.firstOrNull { it.id == step.exerciseId } }
 
+    // The displayed profile can change before its records arrive. Keep the raw cache
+    // available to owner-specific callers (including a queued workout for another lifter).
+    val profilePrs: List<PersonalRecord>
+        get() = if (prsUserId != null && prsUserId == activeUser?.id) prs else emptyList()
+
     val activeExercisePr: PersonalRecord?
-        get() = activeExercise?.let { ex -> prs.firstOrNull { it.exerciseId == ex.id } }
+        get() = activeExercise?.let { ex -> profilePrs.firstOrNull { it.exerciseId == ex.id } }
 
     val musicConfigured: Boolean
         get() = musicProviders.any { it.configured } || musicState.isConnected
@@ -9943,7 +9943,7 @@ class SwonalRepository(
 
     /** Shows [prs] as [userId]'s records if they are still the lifter shown; an AUTO step held for them loads. */
     private fun publishPrs(userId: String, prs: List<PersonalRecord>) {
-        _uiStateFlow.update { if (it.activeUser?.id == userId) it.copy(cachedPrs = prs, prsUserId = userId) else it }
+        _uiStateFlow.update { if (it.activeUser?.id == userId) it.copy(prs = prs, prsUserId = userId) else it }
         loadAutoWeightHeldFor(userId)
     }
 
@@ -10725,8 +10725,7 @@ class SwonalRepository(
             refreshUserScopedData(userId)
             if (!isWeightCurrentlyEngaged()) {
                 if (loadRememberedFreeLiftAfterSwitch(seq, userId, lifterChangeAtPublish)) return@launch
-                val exId = _uiStateFlow.value.activeExercise?.id
-                val pr = _uiStateFlow.value.prs.firstOrNull { it.exerciseId == exId }
+                val pr = _uiStateFlow.value.takeIf { it.activeUser?.id == userId }?.activeExercisePr
                 if (pr != null && pr.maxWeightLb > 0) {
                     val suggested = (round((pr.maxWeightLb * 0.85) / 5.0) * 5.0)
                         .coerceIn(Units.MIN_WEIGHT_LB, Units.MAX_WEIGHT_LB)
@@ -11931,15 +11930,20 @@ class SwonalRepository(
     /** Unit tests only: sends [payload] on the server socket (as [sendWs]); false if not sent. */
     internal fun sendWsForTest(payload: JsonObject): Boolean = sendWs(payload)
 
-    fun selectFreeExercise(exercise: Exercise) {
+    fun selectFreeExercise(exercise: Exercise, expectedUserId: String? = null) {
+        val switch = switchUserSeq.get()
         val ui = _uiStateFlow.value
-        if (ui.authRequired) return
-        val pr = ui.prs.firstOrNull { it.exerciseId == exercise.id }
+        val owner = ui.activeUser?.id
+        if (ui.authRequired || (expectedUserId != null && expectedUserId != owner)) return
+        val pr = ui.profilePrs.firstOrNull { it.exerciseId == exercise.id }
         val suggested = if (pr != null && pr.maxWeightLb > 0) {
             (round((pr.maxWeightLb * 0.85) / 5.0) * 5.0)
                 .coerceIn(Units.MIN_WEIGHT_LB, Units.MAX_WEIGHT_LB)
         } else null
         changeExerciseWhenWeightOff(
+            // The browser can disappear while waiting for weight off. Check the same
+            // selection owner on initial application and retry, including A → B → A.
+            stillCurrent = { now -> switchUserSeq.get() == switch && now.activeUser?.id == owner },
             change = {
                 it.copy(
                     activeTemplateName = null,

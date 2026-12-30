@@ -25,7 +25,7 @@ internal class ExerciseBrowser(
     private val exercises = ui.exercises.sortedBy { it.name.lowercase() }
     private val attachments = exercises.associate { it.id to ui.accessoryFor(it) }
     private fun attachment(ex: Exercise) = attachments.getValue(ex.id)
-    private val records = ui.prs.associateBy { it.exerciseId }
+    private val records = ui.profilePrs.associateBy { it.exerciseId }
     private val unit = ui.activeUnit
     private val active = ui.activeExercise?.id
     private val recent = ui.recentSessions.flatMap { session ->

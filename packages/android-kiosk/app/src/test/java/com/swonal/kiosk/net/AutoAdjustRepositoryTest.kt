@@ -943,8 +943,7 @@ class AutoAdjustRepositoryTest {
         awaitTrue("first-time weight") { telemetry().targetWeightLb == expected }
     }
 
-    @Test
-    fun `Free Lift never sees the previous profile's records during a delayed or failed read`() {
+    private fun cacheAlexRowRecord() {
         runBlocking {
             val engine = repo.localEngine
             val session = engine.createSession("u-alex")
@@ -952,7 +951,42 @@ class AutoAdjustRepositoryTest {
             engine.completeSession(session.id)
             repo.refreshAppState()
         }
-        assertEquals(100.0, repo.uiStateFlow.value.prs.first { it.exerciseId == ROW }.maxWeightLb)
+        assertEquals(100.0, repo.uiStateFlow.value.profilePrs.first { it.exerciseId == ROW }.maxWeightLb)
+    }
+
+    @Test
+    fun `a Free Lift pick cannot follow a profile switch between reading records and applying the exercise`() {
+        cacheAlexRowRecord()
+        frame(on = false, lb = 50.0)
+        val row = exercise(ROW)
+        val generation = repo.exerciseSelectionGeneration()
+        val picked = CompletableDeferred<Unit>()
+        // The switch owns the application lock but the UI still shows Alex. Wait until
+        // the selection has read Alex's record and registered its change, then publish Sam.
+        repo.afterSwitchActivatedForTest = {
+            scope.launch {
+                repo.selectFreeExercise(row, expectedUserId = "u-alex")
+                picked.complete(Unit)
+            }
+            awaitTrue("pick registered") { repo.exerciseSelectionGeneration() != generation }
+        }
+        repo.switchUser("u-sam")
+        awaitTrue("Sam published") { repo.uiStateFlow.value.prsUserId == "u-sam" && picked.isCompleted }
+        awaitTrue("switch settled") { !repo.switchLoadWaitingForTest() }
+        assertEquals(BENCH, repo.uiStateFlow.value.activeExerciseId)
+        assertEquals(50.0, telemetry().targetWeightLb)
+        val current = repo.exerciseSelectionGeneration()
+        repo.selectFreeExercise(row, expectedUserId = "u-alex")
+        assertEquals(current, repo.exerciseSelectionGeneration())
+        repo.selectFreeExercise(row, expectedUserId = "u-sam")
+        awaitTrue("Sam can select row") { repo.uiStateFlow.value.activeExerciseId == ROW }
+        assertEquals(50.0, telemetry().targetWeightLb)
+    }
+
+    @Test
+    fun `Free Lift hides another profile's records without erasing the AUTO cache during a delayed or failed read`() {
+        cacheAlexRowRecord()
+        val cached = repo.uiStateFlow.value.prs
         assertNull(savedPref("u-sam", ROW))
         val reading = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -965,14 +999,18 @@ class AutoAdjustRepositoryTest {
         try {
             repo.switchUser("u-sam")
             awaitTrue("Sam's record read") { reading.isCompleted && repo.uiStateFlow.value.activeUser?.id == "u-sam" }
-            assertTrue(repo.uiStateFlow.value.prs.isEmpty())
+            assertTrue(repo.uiStateFlow.value.profilePrs.isEmpty())
+            assertEquals("u-alex", repo.uiStateFlow.value.prsUserId)
+            assertSame(cached, repo.uiStateFlow.value.prs)
             repo.selectFreeExercise(exercise(ROW))
             awaitTrue("row selected") { repo.uiStateFlow.value.activeExerciseId == ROW }
             assertNull(repo.uiStateFlow.value.activeExercisePr)
             assertEquals(50.0, telemetry().targetWeightLb)
             release.complete(Unit)
             awaitTrue("switch completed", SWITCH_STEP_TIMEOUT_MS) { !repo.switchLoadWaitingForTest() }
-            assertTrue(repo.uiStateFlow.value.prs.isEmpty())
+            assertTrue(repo.uiStateFlow.value.profilePrs.isEmpty())
+            assertEquals("u-alex", repo.uiStateFlow.value.prsUserId)
+            assertSame(cached, repo.uiStateFlow.value.prs)
             assertEquals(50.0, telemetry().targetWeightLb)
         } finally {
             release.complete(Unit)
