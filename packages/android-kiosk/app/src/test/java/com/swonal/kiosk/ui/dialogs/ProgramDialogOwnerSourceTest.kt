@@ -67,7 +67,9 @@ class ProgramDialogOwnerSourceTest {
         assertTrue(refresh.contains("records = state.profilePrs"))
         assertTrue(refresh.contains("setupLabel?.text = setupFor(it)") && !refresh.contains("render("))
         assertTrue(source.contains("refreshExerciseRecords()\n                        delay(250L)"))
-        assertTrue(source.substringAfter("private fun refreshExerciseRecords(").substringBefore("browser.refreshRecords(state)")
-            .contains("repo.workoutScreenMayChange()"))
+        val helper = source.substringAfter("private fun refreshExerciseRecords()", "")
+            .substringBefore("private fun ")
+        val guard = helper.indexOf("repo.workoutScreenMayChange()")
+        assertTrue(guard >= 0 && helper.indexOf("browser.refreshRecords(state)") > guard)
     }
 }
