@@ -69,7 +69,12 @@ class ProgramDialogOwnerSourceTest {
         assertTrue(source.contains("refreshExerciseRecords()\n                        delay(250L)"))
         val helper = source.substringAfter("private fun refreshExerciseRecords()", "")
             .substringBefore("private fun ")
-        val guard = helper.indexOf("repo.workoutScreenMayChange()")
-        assertTrue(guard >= 0 && helper.indexOf("browser.refreshRecords(state)") > guard)
+        val guardedRefresh = """
+            if (isResumed && !state.authChecking && !state.authRequired && repo.workoutScreenMayChange()) {
+                browser.refreshRecords(state)
+            }
+        """.trimIndent()
+        assertTrue(helper.filterNot(Char::isWhitespace).contains(guardedRefresh.filterNot(Char::isWhitespace)),
+            "Refresh records only inside the positive telemetry and authorization guard")
     }
 }
