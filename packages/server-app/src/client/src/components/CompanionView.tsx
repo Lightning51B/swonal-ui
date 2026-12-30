@@ -327,8 +327,9 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   const { begin, cancel: cancelHoldEngage } = useMemo(() => createEngageHold(setHoldingEngage), []);
   const setWeightEnabled = useCallback((enabled: boolean) => {
     cancelHoldEngage();
-    return sendWeightEnabled(enabled);
-  }, [cancelHoldEngage, sendWeightEnabled]);
+    if (enabled && swonal.safetyEvent) return false;
+    return sendWeightEnabled(enabled, 'preserve');
+  }, [cancelHoldEngage, sendWeightEnabled, swonal.safetyEvent]);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const musicDialogRef = useRef<HTMLDialogElement>(null);
   const workoutPickerDialogRef = useRef<HTMLDialogElement>(null);

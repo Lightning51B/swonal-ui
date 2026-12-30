@@ -28,7 +28,7 @@ it('cancels a multi-touch hold before Home, weight off or teardown and allows a 
 it('cancels before changing tabs or sending weight off and on Remote teardown', () => {
   const view = readFileSync('src/client/src/components/CompanionView.tsx', 'utf8');
   expect(view).toMatch(/const selectTab = useCallback\([^{}]+\{\s*cancelHoldEngage\(\);/);
-  expect(view).toMatch(/cancelHoldEngage\(\);\s*return sendWeightEnabled\(enabled\)/);
+  expect(view).toMatch(/cancelHoldEngage\(\);\s*if \(enabled && swonal.safetyEvent\) return false;\s*return sendWeightEnabled\(enabled, 'preserve'\)/);
   const deps = view.match(/useLayoutEffect\(\(\) => cancelHoldEngage, \[([^\]]+)\]\)/)?.[1];
   expect(deps?.split(',').map(dep => dep.trim())).toEqual(expect.arrayContaining([
     'cancelHoldEngage', 'tab', 'activeUser?.id', 'activeExercise?.id', 'isSyncHub',
