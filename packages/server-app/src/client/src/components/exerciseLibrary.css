@@ -19,7 +19,7 @@
 .exercise-browser .muscle-grid {display:grid;grid-template-columns:repeat(2,1fr);gap:2.037vw;padding:3.148vw 0 3.889vw;border-bottom:var(--line);margin-bottom:3.333vw}
 .exercise-browser .muscle-grid button {height:19.074vw;gap:0.926vw;font-size:3.519vw;overflow:hidden}
 .exercise-browser .muscle-grid button svg:first-child {width:34%;height:96%;color:var(--text-muted)}
-.exercise-browser .muscle-grid strong {overflow-wrap:anywhere;letter-spacing:-.0.741vw}
+.exercise-browser .muscle-grid strong {overflow-wrap:anywhere;letter-spacing:-0.02em}
 .exercise-browser .muscle-grid svg:last-child {width:3.333vw}
 .exercise-browser .console-back {font-size:2.593vw;color:var(--text-muted);gap:6px}
 .exercise-browser .movement-heading {padding-bottom:1.481vw;margin:0 0 2.037vw;border-bottom:var(--line)}

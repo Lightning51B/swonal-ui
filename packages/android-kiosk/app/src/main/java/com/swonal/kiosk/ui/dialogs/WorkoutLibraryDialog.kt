@@ -187,6 +187,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private lateinit var header: LinearLayout
     private lateinit var contentContainer: LinearLayout
     private var requestedProfile: String? = null
+    private lateinit var status: TextView
     private lateinit var backdrop: AtmosphericBackdropView
     private var fromHome = false
     private var openWorkouts = false
@@ -219,10 +220,26 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             addView(root, -1, -1)
         }
         renderContent()
+        val footer = row()
+        status = label("", 17, palette.textMuted)
+        footer.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        val p = palette
+        footer.addView(makePillButton("WEIGHT OFF") {
+            repo.disableWeight(reportIfUnanswered = true)
+            dismissAllowingStateLoss()
+        }.apply {
+            textSize = 17f
+            typeface = SwonalFonts.interExtraBold(requireContext())
+            setTextColor(p.criticalText)
+            background = p.criticalBannerDrawable(scale, 12f, interactive = true)
+        }, dp(180), dp(58))
         return FrameLayout(requireContext()).apply {
             backdrop = AtmosphericBackdropView(context).apply { applyPalette(palette) }
             addView(backdrop, -1, -1)
-            addView(libraryFrame, -1, -1)
+            addView(libraryFrame, FrameLayout.LayoutParams(-1,-1).apply { bottomMargin = dp(76) })
+            addView(footer, FrameLayout.LayoutParams(-1,dp(58),Gravity.BOTTOM).apply {
+                setMargins(dp(24),0,dp(24),dp(14))
+            })
         }
     }
 
@@ -309,7 +326,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val wake = selectedTab == -2
         if (!wake) header.addView(makePillButton("‹ Home") { navigate(-1) })
         if (wake) {
-            body.block(label("Swonal", 34).apply { gravity = Gravity.CENTER }, 0)
+            body.block(label("Swonal", 34).apply { gravity = Gravity.CENTER }, 32)
             fun clock(pattern: String, size: Int) = android.widget.TextClock(requireContext()).apply {
                 format12Hour = pattern
                 format24Hour = if (pattern == "h:mm") "HH:mm" else pattern
@@ -480,7 +497,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         header.background = null
         header.setPadding(0,0,0,0)
         if (selectedTab >= 0) {
-            header.addView(makePillButton("← Home") { back() },
+            header.addView(label("← Home",24).apply {
+                isFocusable = true
+                setOnClickListener { back() }
+            },
                 LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(12) })
         }
         val title = when (selectedTab) {
@@ -521,6 +541,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     if (it.weightEnabled) dismissAllowingStateLoss() else refreshRecoveryAction()
                 } }
                 launch { repo.uiStateFlow.collect {
+                    val connection = if (it.hardwareConnected) "Trainer connected" else "Trainer disconnected"
+                    if (status.text != connection) status.text = connection
                     if (selectedTab <= -2 && !it.authChecking && !it.authRequired && !repo.isWeightCurrentlyEngaged() &&
                         it.safetyEvent == null && it.sessionState.queuedWorkout == null) {
                         if (it.sessionState.activeSessionId != null || it.sessionState.partnerModeEnabled || it.routineSteps.isNotEmpty()) {

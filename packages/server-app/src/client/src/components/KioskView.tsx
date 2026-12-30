@@ -2,6 +2,7 @@ import { TrainingHome } from './TrainingHome';
 import { TrainingProfiles } from './TrainingProfiles';
 import { ProfilePill } from './ProfilePill';
 import { ExerciseLibrary } from './ExerciseLibrary';
+import { Home as House } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { isTimedOnly } from '../utils/setPlan';
 import { closeLoadedLibrary } from '../utils/workoutStart';
@@ -1247,7 +1248,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
         </div>
 
         {libraryOpen && (libraryTab === 'home' ? <strong className="text-2xl">Home</strong> :
-          <button type="button" className="elevated-pill rounded-xl px-4 min-h-12 font-bold" onClick={()=>openLibrary('home')}>Home</button>)}
+          <button type="button" aria-label="Home" className="elevated-pill rounded-xl p-3 text-[var(--accent-ink)]"
+            onClick={()=>openLibrary('home')}><House size={20}/></button>)}
         {/* Right Utility Controls (Consolidated Quick-Settings Popover + AirPods Voice + Phone + Hardware + Original Tonal) */}
         <div className="flex items-center gap-2.5">
           {/* Prominent Hands-Free AirPods / Voice Control Toggle Button */}
@@ -2760,9 +2762,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           <div className="library-content relative flex-1 min-h-0 overflow-y-auto py-5">
         {libraryOpen && (
           <>
-        {(libraryTab === 'routines' || libraryTab === 'exercises') && <div className="flex items-center justify-between mb-6">
-          <span/>
-          {libraryTab === 'routines' && <h2 id="library-dialog-title" className="text-3xl font-black">Saved Routines</h2>}
+        {libraryTab === 'routines' && <div className="flex items-center justify-between mb-6">
+          <h2 id="library-dialog-title" className="text-3xl font-black">Saved Routines</h2>
           <button type="button" aria-label="Return to training" onClick={() => libraryDialogRef.current?.close()}
             className="elevated-pill p-3 rounded-xl"><X size={24} /></button>
         </div>}
