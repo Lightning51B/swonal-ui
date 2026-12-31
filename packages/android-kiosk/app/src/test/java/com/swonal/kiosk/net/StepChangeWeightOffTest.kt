@@ -1674,7 +1674,11 @@ class StepChangeWeightOffTest {
         assertEquals(listOf("HANDLES", "BAR"), shown)
         assertTrue(repo.startWorkoutTemplateIfCurrent(template, repo.exerciseSelectionGeneration(), previewAccessories = shown))
         withTimeout(5_000) { while (accessoriesSent() != listOf("HANDLES") || commands("reset_reps").isEmpty()) delay(20) }
-        repsCountedWeightOff()
+        (0..3).forEach {
+            repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = true, repCount = it, accessory = "HANDLES"))
+        }
+        repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = false, accessory = "HANDLES"))
+        assertEquals(3, repo.setRepCountFlow.value)
         clearCommands()
         repo.logCompletedSet(3)
         withTimeout(5_000) { while (repo.uiStateFlow.value.currentStepIdx != 1 || accessoriesSent().isEmpty()) delay(20) }
