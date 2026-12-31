@@ -1667,6 +1667,9 @@ class StepChangeWeightOffTest {
     fun `only an accepted Companion pick replaces previewed handles on the next Default set`() = checkPreviewPick(true)
 
     private fun checkPreviewPick(companion: Boolean) = withRepo {
+        startRepo()
+        drainDaemonFrames()
+        clearCommands()
         val alex = userId("Alex")
         val ui = repo.uiStateFlow.value
         val bench = ui.exercises.first { it.name == "Bench Press" }
@@ -1677,7 +1680,8 @@ class StepChangeWeightOffTest {
         assertTrue(repo.startWorkoutTemplateIfCurrent(template, repo.exerciseSelectionGeneration(), previewAccessories = shown))
         withTimeout(5_000) { while (accessoriesSent() != listOf("HANDLES") || commands("reset_reps").isEmpty()) delay(20) }
         val steps = repo.uiStateFlow.value.routineSteps
-        repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = false, accessory = "HANDLES"))
+        drainDaemonFrames()
+        assertTrue(repo.weightOffConfirmedForTest())
         clearCommands()
         if (companion) {
             repo.companionPickFindsNoLinkForTest = { true }
@@ -1698,7 +1702,8 @@ class StepChangeWeightOffTest {
         (0..3).forEach {
             repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = true, repCount = it, accessory = "BAR"))
         }
-        repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = false, accessory = "BAR"))
+        drainDaemonFrames(accessory = "BAR")
+        assertEquals(3, repo.setRepCountFlow.value)
         repo.logCompletedSet(3)
         withTimeout(5_000) { while (repo.uiStateFlow.value.currentStepIdx != 1) delay(20) }
         assertEquals("BAR", repo.uiStateFlow.value.activeAccessory)
