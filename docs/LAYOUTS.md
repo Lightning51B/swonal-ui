@@ -1,6 +1,6 @@
 # Layouts
 
-> **Work in progress.** The app can read and check a layout file, but it doesn't draw the workout screen from one yet, and there is no way to load your own. Names and details can still change. Tell us what's missing or wrong.
+> **Work in progress.** The app arranges today's workout screen from a layout file, but it can only change the order of whole rows so far, and there is no way to load your own. Names and details can still change. Tell us what's missing or wrong.
 >
 > In this guide, **Today** means the workout screen has it now. **Planned** means it doesn't yet.
 
@@ -131,7 +131,7 @@ The weight control shows the weight and turns it on and off. It isn't a widget y
 | `surface` | `solid` (the default), or `translucent` to let a video show through | `solid` |
 | `inside` | `none` (the default), `symmetry`, `rep-power` or `tempo`: a passive picture behind the number | `none` |
 
-The file check reads all of these names. **Planned:** everything but `classic`, `middle`, `solid` and `none` will be refused as not drawn yet.
+The file check reads all of these names. Everything but `classic`, `middle`, `solid` and `none` is **not drawn yet**: the app then keeps today's screen and logs why.
 
 **Every style has to:**
 
