@@ -12115,11 +12115,12 @@ class SwonalRepository(
     /** Unit tests only: sends [payload] on the server socket (as [sendWs]); false if not sent. */
     internal fun sendWsForTest(payload: JsonObject): Boolean = sendWs(payload)
 
-    fun selectFreeExercise(exercise: Exercise, expectedUserId: String? = null) {
+    /** True only if applied synchronously. Unscoped controls can still retry after disengagement. */
+    fun selectFreeExercise(exercise: Exercise, expectedUserId: String? = null): Boolean {
         val switch = switchUserSeq.get()
         val ui = _uiStateFlow.value
-        if (ui.authRequired || (expectedUserId != null && expectedUserId != ui.activeUser?.id)) return
-        changeExerciseWhenWeightOff(
+        if (ui.authRequired || (expectedUserId != null && expectedUserId != ui.activeUser?.id)) return false
+        return changeExerciseWhenWeightOff(
             retryWithWeightOff = expectedUserId == null,
             // Browser rows belong to the displayed profile. Ordinary workout controls
             // follow the current lifter during Work In, as before.
@@ -12251,7 +12252,7 @@ class SwonalRepository(
         send: () -> MotorSend,
         onApplied: () -> Unit = {},
         afterChange: () -> Unit
-    ) {
+    ): Boolean {
         val request = exerciseChangeSeq.incrementAndGet()
         var sendResult = MotorSend.SENT
         val sendAndNote = {
@@ -12260,7 +12261,7 @@ class SwonalRepository(
         }
         if (applyExerciseChange(request, stillCurrent, sendAndNote, change, onApplied = onApplied)) {
             afterChange()
-            return
+            return true
         }
         // A profile-bound library pick is only offered with resistance off. Never carry
         // its failed attempt into an asynchronous disengagement for another lifter.
@@ -12268,7 +12269,7 @@ class SwonalRepository(
             if (exerciseChangeSeq.get() == request && stillCurrent(_uiStateFlow.value)) {
                 _effectsFlow.tryEmit(KioskEffect.ShowMessage(changeRefusedMessage(sendResult)))
             }
-            return
+            return false
         }
         scope.launch {
             disableWeightForChange()
@@ -12284,6 +12285,7 @@ class SwonalRepository(
                 _effectsFlow.tryEmit(KioskEffect.ShowMessage(msg))
             }
         }
+        return false
     }
 
     /**

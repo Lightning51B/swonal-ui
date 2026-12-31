@@ -561,8 +561,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var dispatchingNoticeDismiss = false
+
     override fun onUserInteraction() {
-        profilePickerPending = false
+        if (!dispatchingNoticeDismiss) profilePickerPending = false
         super.onUserInteraction()
         com.swonal.kiosk.util.IdleActivityTracker.noteActivity()
     }
@@ -579,7 +581,19 @@ class MainActivity : AppCompatActivity() {
         }
         // Closes an open panel; the touch goes on unchanged.
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) panelHost?.onTouchDown(ev.rawX, ev.rawY)
-        return super.dispatchTouchEvent(ev)
+        // Activity calls onUserInteraction on DOWN, before the notice click can retry the picker.
+        if (ev.actionMasked != MotionEvent.ACTION_DOWN || !profilePickerPending ||
+            !::binding.isInitialized || !binding.btnDismissBootMotorNotice.isShown) {
+            return super.dispatchTouchEvent(ev)
+        }
+        val bounds = android.graphics.Rect()
+        dispatchingNoticeDismiss = binding.btnDismissBootMotorNotice.getGlobalVisibleRect(bounds) &&
+            bounds.contains(ev.x.toInt(), ev.y.toInt())
+        return try {
+            super.dispatchTouchEvent(ev)
+        } finally {
+            dispatchingNoticeDismiss = false
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

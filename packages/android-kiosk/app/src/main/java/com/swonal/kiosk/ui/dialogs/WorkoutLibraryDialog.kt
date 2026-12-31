@@ -220,11 +220,12 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             addView(root, -1, -1)
         }
         renderContent()
-        val footer = row()
+        // The fullscreen window cannot rely on the keyboard resizing its bottom edge.
+        val safetyBar = row()
         status = label("", 17, palette.textMuted)
-        footer.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        safetyBar.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
         val p = palette
-        footer.addView(makePillButton("WEIGHT OFF") {
+        safetyBar.addView(makePillButton("WEIGHT OFF") {
             repo.disableWeight(reportIfUnanswered = true)
             dismissAllowingStateLoss()
         }.apply {
@@ -236,9 +237,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         return FrameLayout(requireContext()).apply {
             backdrop = AtmosphericBackdropView(context).apply { applyPalette(palette) }
             addView(backdrop, -1, -1)
-            addView(libraryFrame, FrameLayout.LayoutParams(-1,-1).apply { bottomMargin = dp(76) })
-            addView(footer, FrameLayout.LayoutParams(-1,dp(58),Gravity.BOTTOM).apply {
-                setMargins(dp(24),0,dp(24),dp(14))
+            addView(libraryFrame, FrameLayout.LayoutParams(-1,-1).apply { topMargin = dp(76) })
+            addView(safetyBar, FrameLayout.LayoutParams(-1, dp(58), Gravity.TOP).apply {
+                setMargins(dp(24), dp(14), dp(24), 0)
             })
         }
     }
@@ -2675,8 +2676,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             val live = repo.uiStateFlow.value
             if (isResumed && !live.authRequired && !live.authChecking && live.activeUser?.id == owner &&
                 live.safetyEvent == null && !repo.isWeightCurrentlyEngaged() && exercise in live.exercises) {
-                repo.selectFreeExercise(exercise, expectedUserId = owner)
-                dismiss()
+                if (repo.selectFreeExercise(exercise, expectedUserId = owner)) dismiss()
             }
         }
         nestedBack = {

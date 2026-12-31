@@ -112,4 +112,12 @@ class ProgramDialogOwnerSourceTest {
         assertTrue(host.substringAfter("private fun onBootMotorNoticeChanged()").substringBefore("}").contains("showPendingProfiles()"))
         assertTrue(source.contains("if (isWakePicker) (activity as? MainActivity)?.deferWakePickerForMotorWarning()"))
     }
+
+    @Test
+    fun `search leaves the safety bar above the library and refused exercise picks keep the browser open`() {
+        val layout = source.substringAfter("override fun onCreateView(").substringBefore("override fun onSaveInstanceState(")
+        assertTrue(layout.contains("safetyBar.addView(makePillButton(\"WEIGHT OFF\")"))
+        assertTrue(layout.substringAfter("addView(safetyBar,").substringBefore("setMargins").contains("Gravity.TOP"))
+        assertTrue(source.contains("if (repo.selectFreeExercise(exercise, expectedUserId = owner)) dismiss()"))
+    }
 }

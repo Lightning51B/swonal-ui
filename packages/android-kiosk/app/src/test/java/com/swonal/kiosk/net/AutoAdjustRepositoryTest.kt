@@ -1020,18 +1020,30 @@ class AutoAdjustRepositoryTest {
     }
 
     @Test
+    fun `a refused browser pick stays unapplied until the lifter retries with weight off`() {
+        cacheAlexRowRecord()
+        val row = exercise(ROW)
+        frame(on = true, lb = 50.0)
+        assertFalse(repo.selectFreeExercise(row, expectedUserId = "u-alex"))
+        assertEquals(BENCH, repo.uiStateFlow.value.activeExerciseId)
+        frame(on = false, lb = 50.0)
+        assertTrue(repo.selectFreeExercise(row, expectedUserId = "u-alex"))
+        assertEquals(ROW, repo.uiStateFlow.value.activeExerciseId)
+        assertTrue(disableRequests.isEmpty())
+    }
+
+    @Test
     fun `a Free Lift pick cannot follow a profile switch between tapping and applying the exercise`() {
         cacheAlexRowRecord()
         frame(on = false, lb = 50.0)
         val row = exercise(ROW)
         val generation = repo.exerciseSelectionGeneration()
-        val picked = CompletableDeferred<Unit>()
+        val picked = CompletableDeferred<Boolean>()
         // The switch owns the application lock but the UI still shows Alex. Wait until
         // the selection has registered its change, then publish Sam.
         repo.afterSwitchActivatedForTest = {
             scope.launch {
-                repo.selectFreeExercise(row, expectedUserId = "u-alex")
-                picked.complete(Unit)
+                picked.complete(repo.selectFreeExercise(row, expectedUserId = "u-alex"))
             }
             awaitTrue("pick registered") { repo.exerciseSelectionGeneration() != generation }
         }
@@ -1041,9 +1053,10 @@ class AutoAdjustRepositoryTest {
         assertEquals(BENCH, repo.uiStateFlow.value.activeExerciseId)
         assertEquals(50.0, telemetry().targetWeightLb)
         val current = repo.exerciseSelectionGeneration()
-        repo.selectFreeExercise(row, expectedUserId = "u-alex")
+        assertFalse(runBlocking { picked.await() })
+        assertFalse(repo.selectFreeExercise(row, expectedUserId = "u-alex"))
         assertEquals(current, repo.exerciseSelectionGeneration())
-        repo.selectFreeExercise(row, expectedUserId = "u-sam")
+        assertTrue(repo.selectFreeExercise(row, expectedUserId = "u-sam"))
         awaitTrue("Sam can select row") { repo.uiStateFlow.value.activeExerciseId == ROW }
         assertTrue(disableRequests.isEmpty(), "A stale selection must not disable Sam’s resistance")
         assertEquals(50.0, telemetry().targetWeightLb)
