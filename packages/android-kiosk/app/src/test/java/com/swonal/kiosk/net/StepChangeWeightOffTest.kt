@@ -1661,6 +1661,31 @@ class StepChangeWeightOffTest {
     )
 
     @Test
+    fun `logging handles keeps the previewed bar for the same exercise on Default`() = withRepo {
+        val alex = userId("Alex")
+        repo.localEngine.setPreferredAccessory(alex, "BAR")
+        repo.refreshAppState()
+        val ui = repo.uiStateFlow.value
+        val bench = ui.exercises.first { it.name == "Bench Press" }
+        val template = WorkoutTemplate(id = "", userId = alex, name = "Preview",
+            blocks = listOf(itemBlock(bench.id, "HANDLES"), itemBlock(bench.id)))
+        val steps = com.swonal.kiosk.model.Units.flattenTemplateBlocks(template.blocks)
+        val shown = ui.previewAccessories(steps, alex)
+        assertEquals(listOf("HANDLES", "BAR"), shown)
+        assertTrue(repo.startWorkoutTemplateIfCurrent(template, repo.exerciseSelectionGeneration(), previewAccessories = shown))
+        withTimeout(5_000) { while (accessoriesSent() != listOf("HANDLES") || commands("reset_reps").isEmpty()) delay(20) }
+        repsCountedWeightOff()
+        clearCommands()
+        repo.logCompletedSet(3)
+        withTimeout(5_000) { while (repo.uiStateFlow.value.currentStepIdx != 1 || accessoriesSent().isEmpty()) delay(20) }
+        assertEquals(listOf("expect:BAR", "set:BAR"), attachmentCommands())
+        val advanced = repo.uiStateFlow.value
+        assertEquals("BAR", advanced.activeAccessory)
+        assertEquals("HANDLES", advanced.accessoryFor(bench, userId = alex))
+        assertEquals("HANDLES", advanced.accessoryFor(bench, advanced.currentStep, userId("Bea")))
+    }
+
+    @Test
     fun `step changes send and declare the attachment each step uses`() = withRepo {
         // Alex defaults to the rope; the first and last routine items pick their own attachment.
         repo.localEngine.setPreferredAccessory(userId("Alex"), "ROPE")

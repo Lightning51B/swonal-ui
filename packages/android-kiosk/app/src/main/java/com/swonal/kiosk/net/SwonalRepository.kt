@@ -319,7 +319,7 @@ data class KioskUiState(
     fun accessoryFor(exercise: Exercise, step: RoutineStep? = null, userId: String? = activeUser?.id): String =
         ExerciseSettingsPolicy.resolveAccessory(
             exercise.accessory,
-            itemAccessory = step?.accessory,
+            itemAccessory = step?.previewAttachment?.takeIf { it.userId == userId }?.accessory ?: step?.accessory,
             remembered = userId?.let { rememberedAccessories[ExerciseSettingsPolicy.rememberedAccessoryKey(it, exercise.id)] },
             userDefault = userId?.let { preferredAccessories[it] }
         )
@@ -11864,6 +11864,13 @@ class SwonalRepository(
             (preferredUserId != null && state.activeUser?.id == preferredUserId &&
                 null !in previewAccessories && state.previewAccessories(steps, preferredUserId) == previewAccessories)
         if (!matchesPreview(_uiStateFlow.value)) return false
+        // Logging a set updates attachment memory. Keep the choices shown at Start for this
+        // lifter only. Other Work In lifters still resolve Default against their own settings.
+        val runSteps = if (previewAccessories == null || preferredUserId == null) steps else steps.mapIndexed { i, step ->
+            if (Accessories.normalize(step.accessory) != null) step else step.copy(
+                previewAttachment = RoutineStep.PreviewAttachment(preferredUserId, requireNotNull(previewAccessories[i]))
+            )
+        }
         if (preferredUserId == null && _uiStateFlow.value.activeUser == null) return false
         // A remote start can't take the weight shown as off while a motor is expected and its frames
         // went stale (a stalled stream, or none yet this run), or report the board link down. The
@@ -11934,7 +11941,7 @@ class SwonalRepository(
                 }
                 LocalWorkoutEngine.PreparedSession(session,localEngine.db.getUserById(uid) ?: return@launch)
             }
-            val step0 = steps[initialIndex]
+            val step0 = runSteps[initialIndex]
             var sendResult = MotorSend.SENT
             // Refused because this queued workout's start already applied (in its locked step).
             var alreadyStarted = false
@@ -11977,7 +11984,7 @@ class SwonalRepository(
                             previewChanged = true
                             return@send false
                         }
-                        val accessory = previewAccessories?.first() ?: ex0?.let { live.accessoryFor(it, step0, uid) }
+                        val accessory = ex0?.let { live.accessoryFor(it, step0, uid) }
                         // A remote start never turns the weight off, also not for a weight refused after
                         // its attachment went out: that weight stays owed.
                         sendResult = sendAttachmentAndWeight(accessory, loadFor = step0.exerciseId, disengageIfRefused = disengage) {
@@ -11991,7 +11998,7 @@ class SwonalRepository(
                     change = {
                         it.copy(
                             activeTemplateName = templateName,
-                            routineSteps = steps,
+                            routineSteps = runSteps,
                             currentStepIdx = initialIndex,
                             // A routine's steps carry their own side; Free Lift after it starts at Side 1
                             freeLiftSide = FreeLiftSide(),
