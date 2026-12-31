@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef } from 'react';
+import { useLayoutEffect, useMemo, useState, useRef } from 'react';
 import { ChevronDown, ChevronRight, Dumbbell, Search, X } from 'lucide-react';
 import { flattenTemplateBlocks } from '../hooks/useSwonalState';
 import type { Exercise, RoutineStep, WorkoutTemplate } from '../types';
@@ -8,7 +8,7 @@ import { ExerciseFigure, ExerciseGradients } from './MuscleRecoveryMap';
 
 
 export type CatalogWorkout = {
-  id:string; title:string; programs:string; area?:string|null; level?:string|null; seconds?:number|null;
+  id:string; title:string; programs:string; programNames?:string[]; area?:string|null; level?:string|null; seconds?:number|null;
 };
 const focuses = ['Upper body','Lower body','Full body','Core'];
 const durations = ['Under 30 min','30–45 min','45+ min'];
@@ -28,11 +28,13 @@ export function workoutCard(w:CatalogWorkout) {
   const source = w.title.match(/^SL:\s*(.+?)\s*-\s*(?:Part\s*\d+\/Weeks|WO?\d+\s*\(W)/i)?.[1]?.trim() || w.programs;
   const area = w.area && w.area.toLowerCase()!=='default_value' ? sentence(w.area) : '';
   const level = w.level?.toUpperCase()==='ALL' ? 'All levels' : sentence(w.level || '');
-  const minutes = w.seconds ? Math.ceil(w.seconds/60) : 0;
+  const minutes = (w.seconds ?? 0) / 60;
+  // Older hosts only supply a display label. A comma can be part of a program name.
+  const programNames = w.programNames?.length ? w.programNames : [w.programs || source].filter(Boolean);
   const name = code ? 'Workout '+code[1] : w.title;
   const sub = code ? 'WO'+code[1]+' ('+code[2]+')' : name===source ? '' : source;
   const search = [name,sub,w.title,w.programs,source,area,level].join(' ').toLowerCase();
-  return {id:w.id,name,sub,area,level,minutes,source,search};
+  return {id:w.id,name,sub,area,level,minutes,source,programNames,search};
 }
 
 function Filter({label,values,value,change,empty}: {
@@ -60,13 +62,13 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
   const [sort,order] = useState(sorts[0]);
   const [limit,more] = useState(20);
   const rows = useMemo(()=>catalog?.map(workoutCard) ?? [],[catalog]);
-  const sources = useMemo(()=>[...new Set(rows.map(r=>r.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b)),[rows]);
+  const sources = useMemo(()=>[...new Set(rows.flatMap(r=>r.programNames))].sort((a,b)=>a.localeCompare(b)),[rows]);
   const levels = [...new Set(rows.map(r=>r.level).filter(v=>v && v!=='All levels'))].sort();
   const q = query.trim().toLowerCase();
   const routines = saved.filter(t=>!t.archivedAt && t.name.toLowerCase().includes(q));
   const result = (browse || q) ? rows.filter(r=>
     (!q || r.search.includes(q)) && (!area || r.area===area) && (!level || level===r.level) &&
-    (!program || r.source===program) && matchesDuration(r.minutes,duration)
+    (!program || r.programNames.includes(program)) && matchesDuration(r.minutes,duration)
   ).sort((a,b)=>{
     if (sort===sorts[1]) return b.name.localeCompare(a.name);
     if (sort===sorts[2]) return (a.minutes||Infinity)-(b.minutes||Infinity);
@@ -125,7 +127,7 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
       {catalog && !result.length && !(q && routines.length) && <p>No matching workouts. Try another filter.</p>}
       <div className="workout-results">{result.slice(0,limit).map(r=><button key={r.id} disabled={busy} onClick={()=>choose(r.id)}>
         <span><strong>{r.name}</strong>{r.sub && <small>{r.sub}</small>}{r.area && <span>{r.area}</span>}
-          <span>{[r.minutes?r.minutes+' min':'',r.level].filter(Boolean).join(' · ')}</span></span>
+          <span>{[r.minutes?Math.ceil(r.minutes)+' min':'',r.level].filter(Boolean).join(' · ')}</span></span>
         <ChevronRight/></button>)}</div>
       {limit<result.length && <button className="show-more" onClick={()=>more(limit+20)}>Show more</button>}
       </>}
@@ -142,6 +144,10 @@ export function WorkoutPreview({template, exercises, origin, queue, busy, error,
   template: WorkoutTemplate; exercises: Exercise[]; origin: string; queue: boolean;
   busy: boolean; error: string; back: () => void; start: () => void;
 }) {
+  const preview = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    preview.current?.closest('.library-content')?.scrollTo(0, 0);
+  }, [template.id]);
   const [selected, select] = useState(0);
   const steps = useMemo(() => flattenTemplateBlocks(template.blocks), [template]);
   const groups = new Map<string, RoutineStep[]>();
@@ -156,7 +162,7 @@ export function WorkoutPreview({template, exercises, origin, queue, busy, error,
   const current = moves[selected]?.[0];
   const exercise = byId.get(current?.exerciseId);
   const media = exercise?.mediaUrl;
-  return <section className="workout-browser workout-preview">
+  return <section ref={preview} className="workout-browser workout-preview">
     <ConsoleBack data-program-back onClick={back}>{origin}</ConsoleBack>
     <h2>Workout preview</h2>
     <h1>{template.name}</h1>

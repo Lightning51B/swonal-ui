@@ -14,6 +14,20 @@ it('keeps the original program searchable under a body focus and compact workout
   expect(matchesDuration(0,'')).toBe(true);
 });
 
+it.each([1799, 1800, 2641, 2699, 2700])('filters %i seconds before rounding the label', seconds => {
+  const { minutes } = workoutCard({id:'w', title:'Workout', programs:'Plan', seconds});
+  expect(matchesDuration(minutes, 'Under 30 min')).toBe(seconds < 1800);
+  expect(matchesDuration(minutes, '30–45 min')).toBe(seconds >= 1800 && seconds < 2700);
+  expect(matchesDuration(minutes, '45+ min')).toBe(seconds >= 2700);
+});
+
+it('keeps memberships independent of compact titles and commas in names', () => {
+  const workout = {id:'w', title:'SL: Strength - WO2 (W1D2)', programs:'Power, Plus,Strength'};
+  expect(workoutCard({...workout, programNames:['Power, Plus','Strength']}).programNames)
+    .toEqual(['Power, Plus','Strength']);
+  expect(workoutCard({...workout, programs:'Power, Plus'}).programNames).toEqual(['Power, Plus']);
+});
+
 it('hides the placeholder rep only for timed sets', () => {
   expect(previewTarget({ targetReps: 1, targetSeconds: 30 })).toBe('30 sec');
   expect(previewTarget({ targetReps: 8, targetSeconds: 30 })).toBe('8 reps · 30 sec');
