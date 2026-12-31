@@ -1661,6 +1661,52 @@ class StepChangeWeightOffTest {
     )
 
     @Test
+    fun `a manual bar pick replaces previewed handles on the next Default set`() = checkPreviewPick(false)
+
+    @Test
+    fun `only an accepted Companion pick replaces previewed handles on the next Default set`() = checkPreviewPick(true)
+
+    private fun checkPreviewPick(companion: Boolean) = withRepo {
+        val alex = userId("Alex")
+        val ui = repo.uiStateFlow.value
+        val bench = ui.exercises.first { it.name == "Bench Press" }
+        val template = WorkoutTemplate(id = "", userId = alex, name = "Preview",
+            blocks = listOf(itemBlock(bench.id, sets = 2), itemBlock(bench.id, "HANDLES")))
+        val shown = ui.previewAccessories(com.swonal.kiosk.model.Units.flattenTemplateBlocks(template.blocks), alex)
+        assertEquals(listOf("HANDLES", "HANDLES", "HANDLES"), shown)
+        assertTrue(repo.startWorkoutTemplateIfCurrent(template, repo.exerciseSelectionGeneration(), previewAccessories = shown))
+        withTimeout(5_000) { while (accessoriesSent() != listOf("HANDLES") || commands("reset_reps").isEmpty()) delay(20) }
+        val steps = repo.uiStateFlow.value.routineSteps
+        repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = false, accessory = "HANDLES"))
+        clearCommands()
+        if (companion) {
+            repo.companionPickFindsNoLinkForTest = { true }
+            assertEquals(MotorSend.REFUSED, repo.setAccessoryUnlessLoaded("BAR"))
+            assertEquals("HANDLES", repo.uiStateFlow.value.accessoryFor(bench, steps[1]))
+            repo.companionPickFindsNoLinkForTest = null
+            assertEquals(MotorSend.SENT, repo.setAccessoryUnlessLoaded("BAR"))
+        } else {
+            assertEquals(MotorSend.SENT, repo.setAccessory("BAR"))
+        }
+        withTimeout(5_000) { while (accessoriesSent().isEmpty()) delay(20) }
+        assertEquals(listOf("BAR"), accessoriesSent())
+        val picked = repo.uiStateFlow.value
+        assertTrue(steps === picked.routineSteps)
+        assertEquals("BAR", picked.accessoryFor(bench, steps[1]))
+        assertEquals("HANDLES", picked.accessoryFor(bench, steps[1], userId("Bea")))
+        assertEquals("HANDLES", picked.accessoryFor(bench, steps[2]))
+        (0..3).forEach {
+            repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = true, repCount = it, accessory = "BAR"))
+        }
+        repo.handleLocalTelemetryFrame(TelemetryFrame(weightEnabled = false, accessory = "BAR"))
+        repo.logCompletedSet(3)
+        withTimeout(5_000) { while (repo.uiStateFlow.value.currentStepIdx != 1) delay(20) }
+        assertEquals("BAR", repo.uiStateFlow.value.activeAccessory)
+        assertEquals(true to "BAR", repo.localDaemon.accessoryDeclaration())
+        assertTrue("set:HANDLES" !in attachmentCommands())
+    }
+
+    @Test
     fun `logging handles keeps the previewed bar for the same exercise on Default`() = withRepo {
         val alex = userId("Alex")
         repo.localEngine.setPreferredAccessory(alex, "BAR")

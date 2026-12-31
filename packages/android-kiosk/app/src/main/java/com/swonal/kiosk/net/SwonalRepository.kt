@@ -122,6 +122,8 @@ data class KioskUiState(
     val activeExerciseId: String? = null,
     val activeTemplateName: String? = null,
     val routineSteps: List<RoutineStep> = emptyList(),
+    /** Manual substitutions for previewed Default steps, scoped to this run, lifter and exercise. */
+    val previewPicks: Map<Pair<String, String>, String> = emptyMap(),
     val currentStepIdx: Int = 0,
     val prs: List<PersonalRecord> = emptyList(),
     /** The lifter [prs] belong to: a lifter switch publishes the new lifter before their records are read. */
@@ -319,7 +321,9 @@ data class KioskUiState(
     fun accessoryFor(exercise: Exercise, step: RoutineStep? = null, userId: String? = activeUser?.id): String =
         ExerciseSettingsPolicy.resolveAccessory(
             exercise.accessory,
-            itemAccessory = step?.previewAttachment?.takeIf { it.userId == userId }?.accessory ?: step?.accessory,
+            itemAccessory = step?.previewAttachment?.takeIf { it.userId == userId }?.let {
+                previewPicks[it.userId to exercise.id] ?: it.accessory
+            } ?: step?.accessory,
             remembered = userId?.let { rememberedAccessories[ExerciseSettingsPolicy.rememberedAccessoryKey(it, exercise.id)] },
             userDefault = userId?.let { preferredAccessories[it] }
         )
@@ -8298,6 +8302,7 @@ class SwonalRepository(
         if (_uiStateFlow.value.authRequired || loadBlockedNow()) return MotorSend.REFUSED
         synchronized(telemetryLock) {
             if (!sendCompanionPickLocked(accessory)) return MotorSend.REFUSED
+            rememberPreviewPickLocked(accessory)
             // The lifter's own pick from a Companion, so the launch restore no longer applies to it.
             noteLifterTookOverLaunchRestore()
             // Newer than the attachment a Companion's step load still owes, which no longer goes out.
@@ -8337,6 +8342,16 @@ class SwonalRepository(
         return true
     }
 
+    // Under telemetryLock. A manual pick supersedes the preview even before a lift updates
+    // memory. Automatic step loads (including Companion step loads) must not do this.
+    private fun rememberPreviewPickLocked(accessory: String) {
+        val ui = _uiStateFlow.value
+        val owner = ui.activeUser?.id ?: return
+        val exercise = ui.activeExercise?.id ?: return
+        if (ui.routineSteps.none { it.exerciseId == exercise && it.previewAttachment?.userId == owner }) return
+        _uiStateFlow.update { it.copy(previewPicks = it.previewPicks + ((owner to exercise) to accessory)) }
+    }
+
     /**
      * The lifter's own pick ([setAccessory] with `allowWhileEngaged`): a different attachment
      * picked while resistance may be on turns the weight off first.
@@ -8348,6 +8363,8 @@ class SwonalRepository(
         synchronized(telemetryLock) {
             pendingAttachmentResend = null
             lifterAttachmentPick = _uiStateFlow.value.activeExercise?.let { PendingAttachment(it.id, accessory) }
+            // Even a held kiosk pick is the declared choice until the gate can deliver it.
+            rememberPreviewPickLocked(accessory)
             // The pick is what is shown now: declared before it is sent, like a step's.
             declareAccessory(accessory)
             // The lifter's own pick wins over the attachment a Companion's step load still owes.
@@ -10652,7 +10669,7 @@ class SwonalRepository(
                     .also { sent = it } == MotorSend.SENT
             },
             change = {
-                it.copy(activeTemplateName = null, routineSteps = emptyList(), currentStepIdx = 0, activeExerciseId = restoredId)
+                it.copy(activeTemplateName = null, routineSteps = emptyList(), previewPicks = emptyMap(), currentStepIdx = 0, activeExerciseId = restoredId)
             }
         )
         if (!applied) {
@@ -11941,7 +11958,9 @@ class SwonalRepository(
                 }
                 LocalWorkoutEngine.PreparedSession(session,localEngine.db.getUserById(uid) ?: return@launch)
             }
-            val step0 = runSteps[initialIndex]
+            // The first send precedes publication of the new run. Use the original step and
+            // the revalidated live settings, never substitutions from the outgoing run.
+            val step0 = steps[initialIndex]
             var sendResult = MotorSend.SENT
             // Refused because this queued workout's start already applied (in its locked step).
             var alreadyStarted = false
@@ -11999,6 +12018,7 @@ class SwonalRepository(
                         it.copy(
                             activeTemplateName = templateName,
                             routineSteps = runSteps,
+                            previewPicks = emptyMap(),
                             currentStepIdx = initialIndex,
                             // A routine's steps carry their own side; Free Lift after it starts at Side 1
                             freeLiftSide = FreeLiftSide(),
@@ -12131,6 +12151,7 @@ class SwonalRepository(
                 it.copy(
                     activeTemplateName = null,
                     routineSteps = emptyList(),
+                    previewPicks = emptyMap(),
                     currentStepIdx = 0,
                     freeLiftSide = if (exercise.id == it.activeExerciseId) it.freeLiftSide else FreeLiftSide(),
                     activeExerciseId = exercise.id
@@ -14422,6 +14443,7 @@ class SwonalRepository(
                 it.copy(
                     activeTemplateName = null,
                     routineSteps = emptyList(),
+                    previewPicks = emptyMap(),
                     currentStepIdx = 0,
                     freeLiftSide = FreeLiftSide(),
                     sessionState = it.sessionState.copy(activeSessionId = null, restTimerEndsAt = null)

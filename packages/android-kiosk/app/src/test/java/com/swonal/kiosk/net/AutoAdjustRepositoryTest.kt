@@ -1024,9 +1024,15 @@ class AutoAdjustRepositoryTest {
         cacheAlexRowRecord()
         val row = exercise(ROW)
         frame(on = true, lb = 50.0)
+        val parent = requireNotNull(scope.coroutineContext[Job])
+        val existing = parent.children.toSet()
         assertFalse(repo.selectFreeExercise(row, expectedUserId = "u-alex"))
         assertEquals(BENCH, repo.uiStateFlow.value.activeExerciseId)
         frame(on = false, lb = 50.0)
+        // Wait out any fallback launched by the pick, excluding the fixture's long-lived collectors.
+        runBlocking { withTimeout(5_000) { parent.children.filterNot { it in existing }.forEach { it.join() } } }
+        assertEquals(BENCH, repo.uiStateFlow.value.activeExerciseId)
+        assertTrue(disableRequests.isEmpty())
         assertTrue(repo.selectFreeExercise(row, expectedUserId = "u-alex"))
         assertEquals(ROW, repo.uiStateFlow.value.activeExerciseId)
         assertTrue(disableRequests.isEmpty())
