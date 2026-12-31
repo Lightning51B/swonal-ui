@@ -1719,15 +1719,28 @@ class StepChangeWeightOffTest {
     fun `logging preserves the catalog bar after handles were picked on an earlier explicit step`() =
         checkBarAfterHandlesPick(logSet = true)
 
-    private fun checkBarAfterHandlesPick(logSet: Boolean) = withRepo {
+    @Test
+    fun `Next preserves the preferred bar after handles were picked on an earlier explicit step`() =
+        checkBarAfterHandlesPick(logSet = false, preferredBar = true)
+
+    @Test
+    fun `logging preserves the preferred bar after handles were picked on an earlier explicit step`() =
+        checkBarAfterHandlesPick(logSet = true, preferredBar = true)
+
+    private fun checkBarAfterHandlesPick(logSet: Boolean, preferredBar: Boolean = false) = withRepo {
         startRepo()
         drainDaemonFrames()
         clearCommands()
         val alex = userId("Alex")
+        if (preferredBar) {
+            repo.localEngine.setPreferredAccessory(alex, "BAR")
+            repo.refreshAppState()
+        }
         val ui = repo.uiStateFlow.value
-        val squat = ui.exercises.first { it.name == "Front Squat" }
-        val template = WorkoutTemplate(id = "", userId = alex, name = "Squats",
-            blocks = listOf(itemBlock(squat.id, "HANDLES"), itemBlock(squat.id, "BAR"), itemBlock(squat.id)))
+        val name = if (preferredBar) "Bench Press" else "Front Squat"
+        val exercise = ui.exercises.first { it.name == name }
+        val template = WorkoutTemplate(id = "", userId = alex, name = "Bar preview",
+            blocks = listOf(itemBlock(exercise.id, "HANDLES"), itemBlock(exercise.id, "BAR"), itemBlock(exercise.id)))
         val shown = ui.previewAccessories(com.swonal.kiosk.model.Units.flattenTemplateBlocks(template.blocks), alex)
         assertEquals(listOf("HANDLES", "BAR", "BAR"), shown)
         assertTrue(repo.startWorkoutTemplateIfCurrent(template, repo.exerciseSelectionGeneration(), previewAccessories = shown))
@@ -1736,7 +1749,7 @@ class StepChangeWeightOffTest {
         assertEquals(MotorSend.SENT, repo.setAccessory("HANDLES"))
         repo.stepRoutine(1)
         withTimeout(5_000) { while (accessoriesSent().lastOrNull() != "BAR") delay(20) }
-        assertOnStep(1, "Front Squat")
+        assertOnStep(1, name)
         drainDaemonFrames(accessory = "BAR")
         clearCommands()
         if (logSet) {

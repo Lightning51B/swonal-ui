@@ -321,6 +321,9 @@ data class KioskUiState(
     fun accessoryFor(exercise: Exercise, step: RoutineStep? = null, userId: String? = activeUser?.id): String {
         val preview = step?.previewAttachment?.takeIf { it.userId == userId }
         if (preview != null) {
+            // A previewed bar requires tilt protection even when it came from the lifter's
+            // preferences. Only a deliberate pick on that set can switch away from it.
+            if (preview.accessory == Accessories.BAR) return Accessories.BAR
             // A substitution carried to another set is a remembered choice, never an explicit
             // prescription. In particular a non-bar pick cannot override a catalog bar move.
             return ExerciseSettingsPolicy.resolveAccessory(
