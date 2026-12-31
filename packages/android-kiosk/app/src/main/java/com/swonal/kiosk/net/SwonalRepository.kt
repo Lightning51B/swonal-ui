@@ -318,15 +318,24 @@ data class KioskUiState(
      * The attachment [exercise] uses as [step] of the routine (or as a free lift when [step] is null)
      * for [userId], who defaults to the active lifter.
      */
-    fun accessoryFor(exercise: Exercise, step: RoutineStep? = null, userId: String? = activeUser?.id): String =
-        ExerciseSettingsPolicy.resolveAccessory(
+    fun accessoryFor(exercise: Exercise, step: RoutineStep? = null, userId: String? = activeUser?.id): String {
+        val preview = step?.previewAttachment?.takeIf { it.userId == userId }
+        if (preview != null) {
+            // A substitution carried to another set is a remembered choice, never an explicit
+            // prescription. In particular a non-bar pick cannot override a catalog bar move.
+            return ExerciseSettingsPolicy.resolveAccessory(
+                exercise.accessory,
+                remembered = previewPicks[preview.userId to exercise.id],
+                userDefault = preview.accessory
+            )
+        }
+        return ExerciseSettingsPolicy.resolveAccessory(
             exercise.accessory,
-            itemAccessory = step?.previewAttachment?.takeIf { it.userId == userId }?.let {
-                previewPicks[it.userId to exercise.id] ?: it.accessory
-            } ?: step?.accessory,
+            itemAccessory = step?.accessory,
             remembered = userId?.let { rememberedAccessories[ExerciseSettingsPolicy.rememberedAccessoryKey(it, exercise.id)] },
             userDefault = userId?.let { preferredAccessories[it] }
         )
+    }
 
     internal fun previewAccessories(steps: List<RoutineStep>, owner: String): List<String?> {
         val catalog = exercises.associateBy { it.id }
