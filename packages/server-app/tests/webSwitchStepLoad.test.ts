@@ -289,6 +289,21 @@ describe('profile selection before choosing a Free Lift exercise', () => {
     return { reader, visible: () => visible, fetchRows };
   }
 
+  it('keeps only failed fields for the current lifter and accepts successful empty reads', async () => {
+    const { reader, visible, fetchRows } = setup();
+    await reader.refresh('alex');
+    const loaded = visible();
+    fetchRows.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(await reader.refresh('alex')).toBeUndefined();
+    expect(visible()).toEqual(loaded);
+    fetchRows.mockResolvedValueOnce(Response.json([])).mockRejectedValueOnce(new Error('offline'));
+    await reader.refresh('alex');
+    expect(visible()).toEqual({ ...loaded, records: [] });
+    fetchRows.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(Response.json([]));
+    await reader.refresh('alex');
+    expect(visible()).toEqual({ userId: 'alex', records: [], sessions: [] });
+  });
+
   it('clears immediately, ignores late reads, and accepts only the new lifter’s rows on retry', async () => {
     const { reader, visible, fetchRows } = setup();
     await reader.refresh('alex');

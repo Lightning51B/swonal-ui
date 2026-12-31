@@ -12,13 +12,15 @@ export const emptyHistory: LifterHistory = { userId: '', records: [], sessions: 
 // make every in-flight read obsolete, even on a quick A → B → A round trip.
 export function createLifterHistory(publish: (history: LifterHistory) => void) {
   let owner = '';
+  let current = emptyHistory;
   let request = 0;
   let selection = 0;
   return {
     choose(userId: string) {
       owner = userId;
       selection++;
-      publish(emptyHistory);
+      current = emptyHistory;
+      publish(current);
     },
     async refresh(userId: string) {
       if (!userId || (owner && userId !== owner)) return;
@@ -31,7 +33,9 @@ export function createLifterHistory(publish: (history: LifterHistory) => void) {
       ]);
       if (selected !== selection) return;
       if (token === request) {
-        publish({ userId, records: records ?? [], sessions: sessions ?? [] });
+        const previous = current.userId === userId ? current : emptyHistory;
+        current = { userId, records: records ?? previous.records, sessions: sessions ?? previous.sessions };
+        publish(current);
       }
       // The initiating switch also needs its own result for a legacy AUTO
       // step, even if a second read for that same profile started meanwhile.

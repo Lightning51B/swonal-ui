@@ -59,10 +59,11 @@ if (
   };
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
       const openDialogs = document.querySelectorAll('dialog[open]');
       const top = openDialogs[openDialogs.length - 1] as HTMLDialogElement | undefined;
-      if (top && typeof top.close === 'function') {
+      if (top && typeof top.close === 'function' &&
+          top.dispatchEvent(new Event('cancel', { cancelable: true })) && top.hasAttribute('open')) {
         top.close();
       }
     }

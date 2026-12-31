@@ -51,6 +51,7 @@ import {
 import { soundEngine } from '../utils/soundEngine';
 import {
   askedPctForShown,
+  getContrastTextColor,
   hexToRgba,
   machineMaxLb as currentMachineMaxLb,
   machineModelFromHealth,
@@ -1101,6 +1102,7 @@ export function useSwonalState() {
 
     root.setAttribute('data-theme', resolvedTheme);
     root.style.setProperty('--accent-primary', activeUser.accentColor);
+    root.style.setProperty('--accent-ink-contrast', getContrastTextColor(activeUser.accentColor));
     root.style.setProperty('--accent-glow', hexToRgba(activeUser.accentColor, 0.35));
     root.style.setProperty('--accent-muted', hexToRgba(activeUser.accentColor, 0.15));
   }, [activeUser]);
