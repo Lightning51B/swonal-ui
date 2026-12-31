@@ -322,6 +322,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private enum class ProgramDraft { EDITING, WAKE_PENDING }
     private var programDraft: ProgramDraft? = null
 
+    internal val isWakePicker get() = selectedTab == -2
+
     internal fun showWakeProfiles() {
         // The draft lives in the editor views, including the adapted routine mapping.
         if (programDraft != null) {
@@ -382,13 +384,21 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         }
     }
 
+    private var homePartnerMode = false
+    private var homeQueued = false
+
     private fun renderHome() {
         val ui = repo.uiStateFlow.value
         val user = ui.activeUser ?: return
         val host = requireActivity() as MainActivity
+        homePartnerMode = ui.sessionState.partnerModeEnabled
+        homeQueued = ui.sessionState.queuedWorkout != null
+        val canStartWorkIn = ui.users.size > 1 && !homePartnerMode
         val ongoing = ui.sessionState.activeSessionId != null || ui.routineSteps.isNotEmpty() ||
-            ui.sessionState.partnerModeEnabled || ui.sessionState.queuedWorkout != null
+            homePartnerMode || homeQueued
         fun tool(id: Int) {
+            // The host button toggles. A stale Home tap must never end a partner session.
+            if (id == R.id.btnPartnerMode && repo.uiStateFlow.value.sessionState.partnerModeEnabled) return
             if (!isResumed || !repo.workoutScreenMayChange()) {
                 Toast.makeText(context,"Wait for the trainer to confirm weight off",Toast.LENGTH_SHORT).show()
                 return
@@ -401,7 +411,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         header.background = palette.surfaceCardDrawable(scale)
         header.addView(host.profilePill(user,true,true) { if (!ongoing) navigate(-3) }.apply { isEnabled = !ongoing })
         header.addView(makePillButton("Calendar") { navigate(2, calendar = true) })
-        if (ui.users.size > 1) header.addView(makePillButton("Work In") { tool(R.id.btnPartnerMode) })
+        if (canStartWorkIn) header.addView(makePillButton("Work In") { tool(R.id.btnPartnerMode) })
         header.addView(label("Home",24).apply { gravity = Gravity.CENTER },LinearLayout.LayoutParams(0,-2,1f))
         fun icon(title:String, image:Int, id:Int) {
             header.addView(ImageView(host).apply {
@@ -447,7 +457,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val progress = tile("Progress","Strength and activity",R.drawable.ic_activity) {
             com.swonal.kiosk.ui.history.HistoryEntry.show(parentFragmentManager, app)
         }
-        if (ui.users.size > 1) rowOf(progress,tile("Work In","Train with a partner",R.drawable.ic_users) {
+        if (canStartWorkIn) rowOf(progress,tile("Work In","Train with a partner",R.drawable.ic_users) {
             tool(R.id.btnPartnerMode)
         }) else rowOf(progress)
     }
@@ -537,6 +547,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        if (isWakePicker) (activity as? MainActivity)?.deferWakePickerForMotorWarning()
         var owner = repo.uiStateFlow.value.activeUser?.id
         dialog?.setOnKeyListener { _, key, event ->
             if (key != android.view.KeyEvent.KEYCODE_BACK || selectedTab == -1 || selectedTab == -2 ||
@@ -571,11 +582,14 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                             renderContent()
                         }
                     }
-                    if (it.authRequired || it.safetyEvent != null || it.sessionState.queuedWorkout != null ||
+                    if (it.authRequired || it.safetyEvent != null ||
+                        (selectedTab <= -2 && it.sessionState.queuedWorkout != null) ||
                         (fromHome && it.activeUser?.id != owner)) {
                         dismissAllowingStateLoss()
                         return@collect
                     }
+                    if (selectedTab == -1 && (homePartnerMode != it.sessionState.partnerModeEnabled ||
+                            homeQueued != (it.sessionState.queuedWorkout != null))) renderContent()
                     refreshRecoveryAction()
                     refreshProgramOwner()
                     refreshExerciseRecords()
@@ -1967,6 +1981,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             !session.partnerModeEnabled && session.queuedWorkout == null && ui.routineSteps.isEmpty() &&
             ui.restSecondsRemaining == 0) {
             navigate(-2)
+            (activity as? MainActivity)?.deferWakePickerForMotorWarning()
         } else {
             renderContent()
         }

@@ -77,4 +77,39 @@ class ProgramDialogOwnerSourceTest {
         assertTrue(helper.filterNot(Char::isWhitespace).contains(guardedRefresh.filterNot(Char::isWhitespace)),
             "Refresh records only inside the positive telemetry and authorization guard")
     }
+
+    @Test
+    fun `queue changes refresh home but dismiss only profile pages and preserve drafts`() {
+        val collector = source.substringAfter("launch { repo.uiStateFlow.collect").substringBefore("launch { repo.localDaemon.connected")
+        assertTrue(collector.contains("(selectedTab <= -2 && it.sessionState.queuedWorkout != null)"))
+        assertTrue(collector.contains("selectedTab == -1 && (homePartnerMode"))
+        assertTrue(collector.contains("homeQueued != (it.sessionState.queuedWorkout != null)"))
+        assertTrue(collector.contains("it.authRequired || it.safetyEvent != null"))
+        assertTrue(source.contains("live.sessionState.queuedWorkout != null"))
+    }
+
+    @Test
+    fun `both home partner actions only start work in and recheck at tap`() {
+        val home = source.substringAfter("private fun renderHome()").substringBefore("private fun loadHomeProgram")
+        assertTrue(home.contains("canStartWorkIn = ui.users.size > 1 && !homePartnerMode"))
+        assertTrue(home.contains("if (canStartWorkIn) header.addView"))
+        assertTrue(home.contains("if (canStartWorkIn) rowOf"))
+        assertTrue(home.substringBefore("target.performClick()").contains(
+            "id == R.id.btnPartnerMode && repo.uiStateFlow.value.sessionState.partnerModeEnabled) return"))
+    }
+
+    @Test
+    fun `wake picker waits for both motor warnings and retries on clearance`() {
+        val host = File("src/main/java/com/swonal/kiosk/ui/MainActivity.kt").readText()
+        val wake = host.substringAfter("private fun motorWarningVisible()").substringBefore("private fun showHome(")
+        assertTrue(wake.contains("motorUnreachableFlow.value"))
+        assertTrue(wake.contains("bootMotorNoticeBanner.visibility == View.VISIBLE"))
+        assertTrue(wake.contains("if (library.isWakePicker)"))
+        assertTrue(wake.substringAfter("private fun showPendingProfiles()").substringBefore("val fm =")
+            .contains("if (motorWarningVisible()) return"))
+        assertTrue(host.contains("if (unreachable) deferWakePickerForMotorWarning() else showPendingProfiles()"))
+        assertTrue(host.substringAfter("binding.bootMotorNoticeBanner.visibility = View.GONE")
+            .substringBefore("return").contains("showPendingProfiles()"))
+        assertTrue(source.contains("if (isWakePicker) (activity as? MainActivity)?.deferWakePickerForMotorWarning()"))
+    }
 }

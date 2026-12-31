@@ -710,11 +710,13 @@ class MainActivity : AppCompatActivity() {
         }
         if (notice == null || prefs.bootMotorNoticeDismissed) {
             binding.bootMotorNoticeBanner.visibility = View.GONE
+            if (profilePickerPending) window.decorView.post { showPendingProfiles() }
             return
         }
         binding.tvBootMotorNoticeTitle.text = notice.title
         binding.tvBootMotorNoticeBody.text = notice.body
         binding.bootMotorNoticeBanner.visibility = View.VISIBLE
+        deferWakePickerForMotorWarning()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -2174,6 +2176,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderMotorUnreachable(unreachable: Boolean) {
         binding.motorUnreachableBanner.visibility = if (unreachable) View.VISIBLE else View.GONE
         binding.loadDialView.setMotorStatusUnknown(unreachable)
+        if (unreachable) deferWakePickerForMotorWarning() else showPendingProfiles()
         // The hardware status pill reads this state too (its key changes, so it redraws).
         renderHardwareStatusPill(app.repository.uiStateFlow.value)
         renderStartPointNotice(app.repository.telemetryFlow.value)
@@ -3346,6 +3349,19 @@ class MainActivity : AppCompatActivity() {
         window.decorView.post { showPendingProfiles() }
     }
 
+    private fun motorWarningVisible() = app.repository.motorUnreachableFlow.value ||
+        binding.bootMotorNoticeBanner.visibility == View.VISIBLE
+
+    // A warning can arrive after the picker transaction was posted, including during restore.
+    internal fun deferWakePickerForMotorWarning() {
+        if (!motorWarningVisible()) return
+        val library = supportFragmentManager.findFragmentByTag("library") as? WorkoutLibraryDialog ?: return
+        if (library.isWakePicker) {
+            profilePickerPending = true
+            library.dismissAllowingStateLoss()
+        }
+    }
+
     private fun showPendingProfiles() {
         if (!profilePickerPending || isFinishing || isDestroyed) return
         val repo = app.repository
@@ -3357,11 +3373,12 @@ class MainActivity : AppCompatActivity() {
             profilePickerPending = false
             return
         }
+        if (motorWarningVisible()) return
         val fm = supportFragmentManager
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || fm.isStateSaved ||
             ui.activeUser == null || ui.authChecking || ui.authRequired || !app.prefs.hasAcceptedSafetyDisclaimer) return
         val dialogs = fm.fragments.filterIsInstance<androidx.fragment.app.DialogFragment>()
-        if (dialogs.any { it !is WorkoutLibraryDialog }) return
+        if (dialogs.any { it !is WorkoutLibraryDialog || it.isRemoving }) return
         profilePickerPending = false
         val library = dialogs.filterIsInstance<WorkoutLibraryDialog>().firstOrNull()
         if (library != null) library.showWakeProfiles() else showHome(wake = true)
