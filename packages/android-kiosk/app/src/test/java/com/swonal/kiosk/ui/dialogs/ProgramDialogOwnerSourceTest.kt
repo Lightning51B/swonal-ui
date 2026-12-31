@@ -108,8 +108,8 @@ class ProgramDialogOwnerSourceTest {
         assertTrue(wake.substringAfter("private fun showPendingProfiles()").substringBefore("val fm =")
             .contains("if (motorWarningVisible()) return"))
         assertTrue(host.contains("if (unreachable) deferWakePickerForMotorWarning() else showPendingProfiles()"))
-        assertTrue(host.substringAfter("binding.bootMotorNoticeBanner.visibility = View.GONE")
-            .substringBefore("return").contains("showPendingProfiles()"))
+        assertTrue(host.substringAfter("app.prefs.bootMotorNoticeDismissed = true").trimStart().startsWith("onBootMotorNoticeChanged()"))
+        assertTrue(host.substringAfter("private fun onBootMotorNoticeChanged()").substringBefore("}").contains("showPendingProfiles()"))
         assertTrue(source.contains("if (isWakePicker) (activity as? MainActivity)?.deferWakePickerForMotorWarning()"))
     }
 }

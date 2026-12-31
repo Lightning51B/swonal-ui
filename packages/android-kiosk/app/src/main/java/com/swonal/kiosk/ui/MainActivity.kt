@@ -410,7 +410,7 @@ class MainActivity : AppCompatActivity() {
         // The boot hook records its result after its root commands finish, which can be long after
         // this activity opened: refresh the notice when it lands.
         bootMotorOutcomeListener = app.prefs.registerBootMotorOutcomeListener {
-            runOnUiThread { if (!isFinishing && !isDestroyed) renderBootMotorNotice() }
+            runOnUiThread { if (!isFinishing && !isDestroyed) onBootMotorNoticeChanged() }
         }
 
         // An update an earlier process didn't settle (it died, or the new APK replaced it): finish
@@ -710,7 +710,6 @@ class MainActivity : AppCompatActivity() {
         }
         if (notice == null || prefs.bootMotorNoticeDismissed) {
             binding.bootMotorNoticeBanner.visibility = View.GONE
-            if (profilePickerPending) window.decorView.post { showPendingProfiles() }
             return
         }
         binding.tvBootMotorNoticeTitle.text = notice.title
@@ -1273,7 +1272,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnDismissBootMotorNotice.setOnClickListener {
             app.prefs.bootMotorNoticeDismissed = true
-            renderBootMotorNotice()
+            onBootMotorNoticeChanged()
         }
 
         // Exercise Header Action Column
@@ -3347,6 +3346,12 @@ class MainActivity : AppCompatActivity() {
     override fun onResumeFragments() {
         super.onResumeFragments()
         window.decorView.post { showPendingProfiles() }
+    }
+
+    // Resume retries through onResumeFragments. Only live notice changes need a separate retry.
+    private fun onBootMotorNoticeChanged() {
+        renderBootMotorNotice()
+        showPendingProfiles()
     }
 
     private fun motorWarningVisible() = app.repository.motorUnreachableFlow.value ||
