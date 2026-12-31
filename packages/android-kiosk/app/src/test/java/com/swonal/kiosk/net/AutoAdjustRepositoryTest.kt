@@ -3,6 +3,8 @@ package com.swonal.kiosk.net
 import android.content.Context
 import android.content.SharedPreferences
 import com.swonal.kiosk.model.AutoAdjust
+import com.swonal.kiosk.model.Units
+import com.swonal.kiosk.model.ExerciseSettingsPolicy
 import com.swonal.kiosk.model.ExercisePref
 import com.swonal.kiosk.model.QueuedWorkoutPayload
 import com.swonal.kiosk.model.SafetyEvent
@@ -66,13 +68,16 @@ class AutoAdjustRepositoryTest {
     private lateinit var localDaemon: LocalDaemonFailSafeClient
     private lateinit var repo: SwonalRepository
     private lateinit var prefs: SwonalPreferences
+    private val disableRequests = CopyOnWriteArrayList<String>()
     private var messagesJob: Job? = null
 
     @BeforeEach
     fun setUp() {
         mockDaemon = object : NanoHTTPD("127.0.0.1", 0) {
-            override fun serve(session: IHTTPSession): Response =
-                newFixedLengthResponse(Response.Status.OK, "application/json", """{"ok":true}""")
+            override fun serve(session: IHTTPSession): Response {
+                if (session.uri == "/api/motor/disable") disableRequests += session.uri
+                return newFixedLengthResponse(Response.Status.OK, "application/json", """{"ok":true}""")
+            }
         }
         mockDaemon.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
         localDaemon = LocalDaemonFailSafeClient(
@@ -976,6 +981,45 @@ class AutoAdjustRepositoryTest {
     }
 
     @Test
+    fun `preview and start share the owner default remembered and explicit attachments`() {
+        val owner = "u-alex"
+        runBlocking { repo.localEngine.setPreferredAccessory(owner, "BAR") }
+        remember(requireNotNull(ExerciseSettingsPolicy.attachmentAfterSet(owner, ROW, 30.0, "ROPE")))
+        frame(on = false)
+        val template = WorkoutTemplate(id = "preview", userId = owner, name = "Preview", blocks = listOf(
+            WorkoutBlock(items = listOf(WorkoutBlockItem(BENCH, sets = 1), WorkoutBlockItem(ROW, sets = 1),
+                WorkoutBlockItem(ROW, sets = 1, accessory = "HANDLES")))
+        ))
+        val attachments = repo.uiStateFlow.value.previewAccessories(Units.flattenTemplateBlocks(template.blocks), owner)
+        assertEquals(listOf("BAR", "ROPE", "HANDLES"), attachments)
+        assertTrue(repo.startWorkoutTemplateIfCurrent(template, repo.exerciseSelectionGeneration(), previewAccessories = attachments))
+        awaitTrue("preview started") { repo.uiStateFlow.value.routineSteps.isNotEmpty() }
+        val live = repo.uiStateFlow.value
+        assertEquals(attachments, live.routineSteps.map { live.accessoryFor(exercise(it.exerciseId), it, owner) })
+    }
+
+    @Test
+    fun `reloading a different attachment during preparation refuses the preview until reopened`() {
+        val owner = "u-alex"
+        frame(on = false)
+        val template = WorkoutTemplate(id = "preview", userId = owner, name = "Preview", blocks = listOf(
+            WorkoutBlock(items = listOf(WorkoutBlockItem(ROW, sets = 1)))
+        ))
+        val steps = Units.flattenTemplateBlocks(template.blocks)
+        val shown = repo.uiStateFlow.value.previewAccessories(steps, owner)
+        repo.afterWorkoutSessionCreatedForTest = { repo.localEngine.setPreferredAccessory(owner, "BAR") }
+        assertTrue(repo.startWorkoutTemplateIfCurrent(template, repo.exerciseSelectionGeneration(), previewAccessories = shown))
+        awaitTrue("stale preview refused") { messages.any { it.contains("attachment changed") } }
+        assertTrue(repo.uiStateFlow.value.routineSteps.isEmpty())
+        assertFalse(repo.startWorkoutTemplateIfCurrent(template, repo.exerciseSelectionGeneration(), previewAccessories = shown))
+        repo.afterWorkoutSessionCreatedForTest = null
+        val updated = repo.uiStateFlow.value.previewAccessories(steps, owner)
+        assertEquals(listOf("BAR"), updated)
+        assertTrue(repo.startWorkoutTemplateIfCurrent(template, repo.exerciseSelectionGeneration(), previewAccessories = updated))
+        awaitTrue("fresh preview started") { repo.uiStateFlow.value.activeExerciseId == ROW }
+    }
+
+    @Test
     fun `a Free Lift pick cannot follow a profile switch between tapping and applying the exercise`() {
         cacheAlexRowRecord()
         frame(on = false, lb = 50.0)
@@ -1001,6 +1045,7 @@ class AutoAdjustRepositoryTest {
         assertEquals(current, repo.exerciseSelectionGeneration())
         repo.selectFreeExercise(row, expectedUserId = "u-sam")
         awaitTrue("Sam can select row") { repo.uiStateFlow.value.activeExerciseId == ROW }
+        assertTrue(disableRequests.isEmpty(), "A stale selection must not disable Sam’s resistance")
         assertEquals(50.0, telemetry().targetWeightLb)
     }
 

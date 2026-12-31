@@ -1234,8 +1234,9 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val owner = template.userId
         if (!isResumed || !repo.canEditProgramForActiveLifter(owner) || libraryFrame.childCount != 1) return
         val exercises = state.exercises.associateBy { it.id }
-        val steps = Units.flattenTemplateBlocks(template.blocks)
-        val moves = steps.groupBy { it.exerciseId to (it.accessory ?: exercises[it.exerciseId]?.accessory) }.map { (key, group) ->
+        val steps = Units.flattenTemplateBlocks(template.blocks, Units.oneSideLookup(state.exercises))
+        val attachments = state.previewAccessories(steps, owner)
+        val moves = steps.indices.groupBy({ steps[it].exerciseId to attachments[it] }, { steps[it] }).map { (key, group) ->
             val ex = exercises[key.first]
             val label = group.map { it.targetLabel() }.distinct().joinToString(" / ")
             PreviewMove(ex, key.second.orEmpty(),group.first().note ?: ex?.notes,
@@ -1265,9 +1266,10 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                         else r.localEngine.db.currentProgramTemplate(owner,plan.id,template.id)
                     if (!ready() || generation != r.exerciseSelectionGeneration()) return@launch
                     if (latest == null || latest.userId != owner || latest.blocks != template.blocks ||
-                        latest.archivedAt != template.archivedAt || moves.any { it.exercise !in r.uiStateFlow.value.exercises }) {
+                        latest.archivedAt != template.archivedAt || attachments != r.uiStateFlow.value.previewAccessories(steps, owner) ||
+                        moves.any { it.exercise !in r.uiStateFlow.value.exercises }) {
                         Toast.makeText(context,"Workout changed. Reopen the preview.",Toast.LENGTH_LONG).show()
-                    } else if (r.startWorkoutTemplateIfCurrent(latest,generation)) dismiss()
+                    } else if (r.startWorkoutTemplateIfCurrent(latest, generation, previewAccessories = attachments)) dismiss()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

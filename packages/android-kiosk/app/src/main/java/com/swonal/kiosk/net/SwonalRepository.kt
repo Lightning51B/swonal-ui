@@ -324,6 +324,11 @@ data class KioskUiState(
             userDefault = userId?.let { preferredAccessories[it] }
         )
 
+    internal fun previewAccessories(steps: List<RoutineStep>, owner: String): List<String?> {
+        val catalog = exercises.associateBy { it.id }
+        return steps.map { step -> catalog[step.exerciseId]?.let { accessoryFor(it, step, owner) } }
+    }
+
     val currentStep: RoutineStep?
         get() = routineSteps.getOrNull(currentStepIdx)
 
@@ -11549,10 +11554,14 @@ class SwonalRepository(
 
     internal fun exerciseSelectionGeneration(): Long = exerciseChangeSeq.get()
 
-    internal fun startWorkoutTemplateIfCurrent(template: WorkoutTemplate, generation: Long, resumeId: String? = null): Boolean =
-        startWorkoutTemplateInternal(template, resumeId, generation)
+    internal fun startWorkoutTemplateIfCurrent(
+        template: WorkoutTemplate, generation: Long, resumeId: String? = null,
+        previewAccessories: List<String?>? = null
+    ): Boolean = startWorkoutTemplateInternal(template, resumeId, generation, previewAccessories)
 
-    private fun startWorkoutTemplateInternal(template: WorkoutTemplate, resumeId: String?, generation: Long?): Boolean {
+    private fun startWorkoutTemplateInternal(
+        template: WorkoutTemplate, resumeId: String?, generation: Long?, previewAccessories: List<String?>? = null
+    ): Boolean {
         if (_uiStateFlow.value.let { it.authRequired || (generation != null && it.authChecking) }) return false
         val blocks = template.blocks.ifEmpty {
             runCatching { SwonalJson.decodeFromString<List<WorkoutBlock>>(template.blocksJson) }
@@ -11562,7 +11571,8 @@ class SwonalRepository(
             templateId = template.id.takeIf { it.isNotBlank() },
             templateName = template.name,
             blocks = blocks,
-            preferredUserId = template.userId.takeIf { it.isNotBlank() }, resumeId = resumeId, expectedGeneration = generation
+            preferredUserId = template.userId.takeIf { it.isNotBlank() }, resumeId = resumeId, expectedGeneration = generation,
+            previewAccessories = previewAccessories
         )
     }
 
@@ -11837,7 +11847,8 @@ class SwonalRepository(
         disengage: Boolean = true,
         queued: QueuedWorkoutPayload? = null,
         resumeId: String? = null,
-        expectedGeneration: Long? = null
+        expectedGeneration: Long? = null,
+        previewAccessories: List<String?>? = null
     ): Boolean {
         if (!Units.validProgramTargets(blocks)) {
             _effectsFlow.tryEmit(KioskEffect.ShowMessage("Routine has invalid program targets"))
@@ -11849,6 +11860,10 @@ class SwonalRepository(
             _effectsFlow.tryEmit(KioskEffect.ShowMessage("Routine has no exercise steps"))
             return false
         }
+        fun matchesPreview(state: KioskUiState): Boolean = previewAccessories == null ||
+            (preferredUserId != null && state.activeUser?.id == preferredUserId &&
+                null !in previewAccessories && state.previewAccessories(steps, preferredUserId) == previewAccessories)
+        if (!matchesPreview(_uiStateFlow.value)) return false
         if (preferredUserId == null && _uiStateFlow.value.activeUser == null) return false
         // A remote start can't take the weight shown as off while a motor is expected and its frames
         // went stale (a stalled stream, or none yet this run), or report the board link down. The
@@ -11923,6 +11938,7 @@ class SwonalRepository(
             var sendResult = MotorSend.SENT
             // Refused because this queued workout's start already applied (in its locked step).
             var alreadyStarted = false
+            var previewChanged = false
             // The tracker's generation once this start ended the set shown (in its locked step).
             var resetGen = -1L
             val applied = try {
@@ -11954,7 +11970,14 @@ class SwonalRepository(
                             alreadyStarted = true
                             return@send false
                         }
-                        val accessory = ex0?.let { _uiStateFlow.value.accessoryFor(it, step0, uid) }
+                        // Defaults may have been reloaded during session preparation. Check the same
+                        // snapshot used for the first send, including the later steps shown in preview.
+                        val live = _uiStateFlow.value
+                        if (!matchesPreview(live) || (previewAccessories != null && uid != preferredUserId)) {
+                            previewChanged = true
+                            return@send false
+                        }
+                        val accessory = previewAccessories?.first() ?: ex0?.let { live.accessoryFor(it, step0, uid) }
                         // A remote start never turns the weight off, also not for a weight refused after
                         // its attachment went out: that weight stays owed.
                         sendResult = sendAttachmentAndWeight(accessory, loadFor = step0.exerciseId, disengageIfRefused = disengage) {
@@ -12015,7 +12038,8 @@ class SwonalRepository(
                 // says nothing on the kiosk: the phone was refused, and the workout stays queued.
                 if (prepared != null && resumeId==null) runCatching { localEngine.discardPreparedSession(prepared.session.id) }
                 if (disengage && !alreadyStarted && exerciseChangeSeq.get() == request && !_uiStateFlow.value.authRequired) {
-                    val msg = changeRefusedMessage(sendResult)
+                    val msg = if (previewChanged) "Workout attachment changed. Reopen the preview."
+                        else changeRefusedMessage(sendResult)
                     _effectsFlow.tryEmit(KioskEffect.ShowMessage(msg))
                 }
                 return@launch
@@ -12089,6 +12113,7 @@ class SwonalRepository(
         val ui = _uiStateFlow.value
         if (ui.authRequired || (expectedUserId != null && expectedUserId != ui.activeUser?.id)) return
         changeExerciseWhenWeightOff(
+            retryWithWeightOff = expectedUserId == null,
             // Browser rows belong to the displayed profile. Ordinary workout controls
             // follow the current lifter during Work In, as before.
             stillCurrent = { now ->
@@ -12213,6 +12238,7 @@ class SwonalRepository(
      * and the lifter is told.
      */
     private fun changeExerciseWhenWeightOff(
+        retryWithWeightOff: Boolean = true,
         stillCurrent: (KioskUiState) -> Boolean = { true },
         change: (KioskUiState) -> KioskUiState,
         send: () -> MotorSend,
@@ -12227,6 +12253,14 @@ class SwonalRepository(
         }
         if (applyExerciseChange(request, stillCurrent, sendAndNote, change, onApplied = onApplied)) {
             afterChange()
+            return
+        }
+        // A profile-bound library pick is only offered with resistance off. Never carry
+        // its failed attempt into an asynchronous disengagement for another lifter.
+        if (!retryWithWeightOff) {
+            if (exerciseChangeSeq.get() == request && stillCurrent(_uiStateFlow.value)) {
+                _effectsFlow.tryEmit(KioskEffect.ShowMessage(changeRefusedMessage(sendResult)))
+            }
             return
         }
         scope.launch {
