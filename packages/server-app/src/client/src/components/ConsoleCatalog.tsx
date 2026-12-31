@@ -1,4 +1,4 @@
-import { ConsoleBack } from './ConsoleBack';
+import { ConsoleBack, scrollConsoleToTop } from './ConsoleBack';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, Clock, Dumbbell, Heart, LayoutGrid, List, Search, SlidersHorizontal, X, ChartNoAxesColumnIncreasing, Activity } from 'lucide-react';
 import { filters, searchPrograms, tags, type Filters } from '../utils/companionLibrary';
@@ -140,7 +140,7 @@ export function ConsoleCatalog({library,programs,order,setOrder,stars,shelf,filt
       </div>
       <div ref={results} className="catalog-results" data-list={list}>
         {items.map(p=><Card key={p.id} p={p} starred={stars.includes(p.id)} star={()=>shelf('stars',p.id)}
-          open={()=>{results.current?.closest('dialog')?.scrollTo(0,0);select(p.id);shelf('recent',p.id);}}/>)}
+          open={()=>{scrollConsoleToTop(results.current);select(p.id);shelf('recent',p.id);}}/>)}
         {!items.length && <div>No matching programs. Try another tab or reset All filters.</div>}
       </div>
     </section>

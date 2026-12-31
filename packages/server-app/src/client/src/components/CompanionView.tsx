@@ -1275,6 +1275,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
   // A save belongs to one editor instance, even when the same routine is reopened.
   const editor = useRef({ saving: false });
+  const [savingRoutine, setSavingRoutine] = useState(false);
 
   const loadTemplateIntoBuilder = (tpl: WorkoutTemplate) => {
     if (requiresProgramTargets(tpl.blocks)) {
@@ -1282,6 +1283,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
       return;
     }
     editor.current = { saving: false };
+    setSavingRoutine(false);
     setEditingTemplateId(tpl.id);
     setRoutineName(tpl.name);
     setRoutineDesc(tpl.description ?? '');
@@ -1297,6 +1299,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
 
   const resetBuilder = useCallback(() => {
     editor.current = { saving: false };
+    setSavingRoutine(false);
     setEditingTemplateId(null);
     setRoutineName('');
     setRoutineDesc('');
@@ -1429,10 +1432,14 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     const source = editor.current;
     if (source.saving) return;
     source.saving = true;
+    setSavingRoutine(true);
     try {
       await persistRoutine(andQueue, () => editor.current === source);
+    } catch {
+      if (editor.current === source) showToast('Could not confirm the request. Check saved routines before retrying.');
     } finally {
       source.saving = false;
+      if (editor.current === source) setSavingRoutine(false);
     }
   };
 
@@ -1466,7 +1473,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
         body: JSON.stringify(payload),
       });
       if (!resp.ok) {
-        showToast('Failed to update routine');
+        if (sameEditor()) showToast('Failed to update routine');
         return;
       }
       const updated = (await resp.json()) as { id: string };
@@ -1478,7 +1485,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
         body: JSON.stringify(payload),
       });
       if (!resp.ok) {
-        showToast('Failed to save routine');
+        if (sameEditor()) showToast('Failed to save routine');
         return;
       }
       const created = (await resp.json()) as { id: string };
@@ -2993,7 +3000,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
             </section>
 
             {/* Workout Builder Composer */}
-            <section className="surface-card rounded-3xl p-3.5 sm:p-5 space-y-4">
+            <fieldset disabled={savingRoutine} className="surface-card min-w-0 rounded-3xl p-3.5 sm:p-5 space-y-4">
               <h2 className="text-lg font-black">
                 {editingTemplateId ? 'Edit Routine' : 'Workout Builder'}
               </h2>
@@ -3377,7 +3384,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                   onClick={() => void saveRoutine(false)}
                   className="elevated-pill py-3 rounded-2xl font-extrabold text-sm"
                 >
-                  Save Routine
+                  {savingRoutine ? <span role="status">Saving…</span> : 'Save Routine'}
                 </button>
                 <button
                   type="button"
@@ -3389,7 +3396,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                   <span>{isSyncHub ? 'Save & Queue for Kiosk' : 'Save & Send to Tonal'}</span>
                 </button>
               </div>
-            </section>
+            </fieldset>
             </>}
           </div>
         )}

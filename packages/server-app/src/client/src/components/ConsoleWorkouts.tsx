@@ -1,8 +1,9 @@
-import { useMemo, useState, useRef } from 'react';
+import { isTimedOnly } from '../utils/setPlan';
+import { useLayoutEffect, useMemo, useState, useRef } from 'react';
 import { ChevronDown, ChevronRight, Dumbbell, Search, X } from 'lucide-react';
 import { flattenTemplateBlocks } from '../hooks/useSwonalState';
 import type { Exercise, RoutineStep, WorkoutTemplate } from '../types';
-import { ConsoleBack } from './ConsoleBack';
+import { ConsoleBack, scrollConsoleToTop } from './ConsoleBack';
 import { ExerciseFigure, ExerciseGradients } from './MuscleRecoveryMap';
 
 
@@ -29,7 +30,7 @@ export function workoutCard(w:CatalogWorkout) {
   const level = w.level?.toUpperCase()==='ALL' ? 'All levels' : sentence(w.level || '');
   const minutes = w.seconds ? Math.ceil(w.seconds/60) : 0;
   const name = code ? 'Workout '+code[1] : w.title;
-  const sub = code ? 'WO'+code[1]+' ('+code[2]+')' : name===source ? '' : source;
+  const sub = code ? [source, 'WO'+code[1]+' ('+code[2]+')'].filter(Boolean).join(' · ') : name===source ? '' : source;
   const search = [name,sub,w.title,w.programs,source,area,level].join(' ').toLowerCase();
   return {id:w.id,name,sub,area,level,minutes,source,search};
 }
@@ -48,7 +49,7 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
   choose:(id:string)=>void;preview:(t:WorkoutTemplate)=>void;busy:boolean;error:string;retry:()=>void;
 }) {
   const root = useRef<HTMLElement>(null);
-  const top = () => root.current?.closest('dialog')?.scrollTo(0,0);
+  const top = () => scrollConsoleToTop(root.current);
   const [choosing,pickProgram] = useState(false);
   const [browse,show] = useState(false);
   const [query,search] = useState('');
@@ -132,10 +133,17 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
   </section>;
 }
 
+export function previewTarget(step: Pick<RoutineStep, 'targetSeconds' | 'targetReps'>) {
+  const reps = isTimedOnly(step) ? '' : step.targetReps === 1 ? '1 rep' : step.targetReps + ' reps';
+  return [reps, step.targetSeconds && step.targetSeconds + ' sec'].filter(Boolean).join(' · ');
+}
+
 export function WorkoutPreview({template, exercises, origin, queue, busy, error, back, start}: {
   template: WorkoutTemplate; exercises: Exercise[]; origin: string; queue: boolean;
   busy: boolean; error: string; back: () => void; start: () => void;
 }) {
+  const preview = useRef<HTMLElement>(null);
+  useLayoutEffect(() => scrollConsoleToTop(preview.current), [template.id]);
   const [selected, select] = useState(0);
   const steps = useMemo(() => flattenTemplateBlocks(template.blocks), [template]);
   const groups = new Map<string, RoutineStep[]>();
@@ -150,7 +158,7 @@ export function WorkoutPreview({template, exercises, origin, queue, busy, error,
   const current = moves[selected]?.[0];
   const exercise = byId.get(current?.exerciseId);
   const media = exercise?.mediaUrl;
-  return <section className="workout-browser workout-preview">
+  return <section ref={preview} className="workout-browser workout-preview">
     <ConsoleBack data-program-back onClick={back}>{origin}</ConsoleBack>
     <h2>Workout preview</h2>
     <h1>{template.name}</h1>
@@ -166,7 +174,7 @@ export function WorkoutPreview({template, exercises, origin, queue, busy, error,
     {moves.map((group, i) => {
       const step = group[0];
       const ex = byId.get(step.exerciseId);
-      const targets = group.map(s => [s.targetReps && s.targetReps+' reps',s.targetSeconds && s.targetSeconds+' sec'].filter(Boolean).join(' · '));
+      const targets = group.map(previewTarget);
       return <button key={i} className="workout-link" aria-pressed={i===selected} onClick={event=>{
         select(i);
         event.currentTarget.closest('section')?.scrollIntoView({block:'start'});
