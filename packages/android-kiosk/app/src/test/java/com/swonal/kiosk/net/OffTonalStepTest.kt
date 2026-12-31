@@ -325,6 +325,8 @@ class OffTonalStepTest {
             try {
                 while (true) {
                     if (streaming.get()) daemonSocket.get()?.send(motor.frame())
+                    // As the app's main thread does: Weight On is refused 1.6 s after the last one.
+                    repo.markUiHeartbeat(isForeground = true)
                     Thread.sleep(40)
                 }
             } catch (ignored: InterruptedException) {
@@ -353,7 +355,8 @@ class OffTonalStepTest {
                     lockCheck.await()
                     while (repo.uiStateFlow.value.authChecking) delay(20)
                 }
-                if (daemonUp) withTimeout(15_000) { while (!repo.localDaemon.connected.value) delay(20) }
+                // The mock daemon's end too: it can open later than the kiosk's.
+                if (daemonUp) withTimeout(15_000) { while (!repo.localDaemon.connected.value || daemonSocket.get() == null) delay(20) }
                 val harness = Harness(repo, messages, effects, wsCommands, motor, streaming, daemonSocket, daemonRefusing)
                 assertEquals(
                     listOf(true, true),
