@@ -997,10 +997,10 @@ export function useSwonalState() {
       if (typeof next !== 'string') return;
       // Chosen again even when the server names the lifter it last named: a switch made here that never reached it
       // (the socket dropped, say) leaves this lifter the chosen one, so their own set logs' weights still load.
-      const restoring = next !== chosenLifterRef.current && next === sessionLifterRef.current;
+      const changed = next !== chosenLifterRef.current;
       lifterChosen(next);
-      // The active profile effect won't run if the server kept the same lifter.
-      if (restoring && next) void refreshUserHistory(next);
+      // React can batch A → B → A, so the active profile effect may never see a change.
+      if (changed && next) void refreshUserHistory(next);
       if (next === sessionLifterRef.current) return;
       sessionLifterRef.current = next;
       owedLoadEmptied(owedStepLoad.lifterChanged());

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useState, useRef } from 'react';
 import { ChevronDown, ChevronRight, Dumbbell, Search, X } from 'lucide-react';
+import { oneSideLookup } from '../utils/perSide';
 import { flattenTemplateBlocks } from '../hooks/useSwonalState';
 import type { Exercise, RoutineStep, WorkoutTemplate } from '../types';
 import { isTimedOnly } from '../utils/setPlan';
@@ -135,9 +136,15 @@ export function ConsoleWorkouts({catalog,saved,back,origin,choose,preview,busy,e
   </section>;
 }
 
-export function previewTarget(step: Pick<RoutineStep, 'targetSeconds' | 'targetReps'>) {
+export function previewSets(blocks: WorkoutTemplate['blocks'], exercises: Exercise[]) {
+  // Execution emits two steps with the same target for each paired set.
+  return flattenTemplateBlocks(blocks, oneSideLookup(exercises)).filter(step => step.side !== 2);
+}
+
+export function previewTarget(step: Pick<RoutineStep, 'targetSeconds' | 'targetReps' | 'side'>) {
   const reps = !isTimedOnly(step) && step.targetReps ? step.targetReps + (step.targetReps === 1 ? ' rep' : ' reps') : '';
-  return [reps, step.targetSeconds && step.targetSeconds + ' sec'].filter(Boolean).join(' · ');
+  const target = [reps, step.targetSeconds && step.targetSeconds + ' sec'].filter(Boolean).join(' · ');
+  return step.side && target ? target + ' per side' : target;
 }
 
 export function WorkoutPreview({template, exercises, origin, queue, busy, error, back, start}: {
@@ -149,7 +156,7 @@ export function WorkoutPreview({template, exercises, origin, queue, busy, error,
     preview.current?.closest('.library-content')?.scrollTo(0, 0);
   }, [template.id]);
   const [selected, select] = useState(0);
-  const steps = useMemo(() => flattenTemplateBlocks(template.blocks), [template]);
+  const steps = useMemo(() => previewSets(template.blocks, exercises), [template.blocks, exercises]);
   const groups = new Map<string, RoutineStep[]>();
   const byId = new Map(exercises.map(ex => [ex.id, ex]));
   for (const step of steps) {

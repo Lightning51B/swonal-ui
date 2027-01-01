@@ -326,6 +326,24 @@ describe('profile selection before choosing a Free Lift exercise', () => {
     expect(visible().userId).toBe('bea');
   });
 
+  it('refreshes the returning profile even if both server changes arrive before a render', async () => {
+    expect(callback('sessionLifterSeen')).toMatch(
+      /const changed = next !== chosenLifterRef.current;\s+lifterChosen\(next\);[^;]+if \(changed && next\) void refreshUserHistory\(next\);/
+    );
+    const { reader, visible, fetchRows } = setup();
+    await reader.refresh('alex');
+    let finish!: (response: Response) => void;
+    fetchRows.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    reader.choose('bea');
+    const pending = reader.refresh('bea');
+    reader.choose('alex');
+    await reader.refresh('alex');
+    finish(Response.json([record('bea', 20)]));
+    await pending;
+    expect(visible().records).toEqual([record('alex', 100)]);
+    expect(visible().sessions[0].id).toBe('first');
+  });
+
   it('rejects an earlier selection after a round trip and orders same-profile refreshes', async () => {
     const { reader, visible, fetchRows } = setup();
     const original = reader.refresh('alex');
