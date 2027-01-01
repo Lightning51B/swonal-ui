@@ -59,7 +59,7 @@ describe('a removed lifter takes their routines and friends along', () => {
     };
   }
 
-  it('a pushed lifter deletion flags their routines and friends, and pull returns them deleted', async () => {
+  it('a pushed lifter deletion retains shared routines and removes friends', async () => {
     const kept = await lifterWithRows('kept');
     const gone = await lifterWithRows('pushed');
     const beforeMs = Date.now() - 1000;
@@ -79,17 +79,17 @@ describe('a removed lifter takes their routines and friends along', () => {
     expect(res.status).toBe(200);
 
     const tpl = await prisma.workoutTemplate.findUnique({ where: { id: gone.templateId } });
-    expect(tpl?.deletedAt).not.toBeNull();
+    expect(tpl?.deletedAt).toBeNull();
     const friend = await prisma.friend.findUnique({ where: { id: gone.friendId } });
     expect(friend?.deletedAt).not.toBeNull();
     expect((await prisma.workoutTemplate.findUnique({ where: { id: kept.templateId } }))?.deletedAt).toBeNull();
     expect((await prisma.friend.findUnique({ where: { id: kept.friendId } }))?.deletedAt).toBeNull();
 
     const pull = await pullSince(beforeMs);
-    expect(pull.templates.find((t) => t.id === gone.templateId)?.deletedAtMs).toEqual(expect.any(Number));
+    expect(pull.templates.find((t) => t.id === gone.templateId)).toMatchObject({ id: gone.templateId });
     expect(pull.friends.find((f) => f.id === gone.friendId)?.deletedAtMs).toEqual(expect.any(Number));
     expect(await stateTemplateIds()).toContain(kept.templateId);
-    expect(await stateTemplateIds()).not.toContain(gone.templateId);
+    expect(await stateTemplateIds()).toContain(gone.templateId);
   });
 
   it('a push that restores a lifter keeps their routines and friends, even with older routine rows in it', async () => {
@@ -147,16 +147,16 @@ describe('a removed lifter takes their routines and friends along', () => {
     await prisma.appSetting.deleteMany({ where: { key: 'pending_queued_workout' } });
   });
 
-  it('/state, /templates and the MCP workouts listing skip routines of a deleted lifter before any sweep', async () => {
+  it('household lists retain routines while personal listings exclude deleted lifters', async () => {
     const kept = await lifterWithRows('listed');
     const orphan = await lifterWithRows('orphan', true);
 
     const state = await stateTemplateIds();
     expect(state).toContain(kept.templateId);
-    expect(state).not.toContain(orphan.templateId);
+    expect(state).toContain(orphan.templateId);
     const listed = await listedTemplateIds();
     expect(listed).toContain(kept.templateId);
-    expect(listed).not.toContain(orphan.templateId);
+    expect(listed).toContain(orphan.templateId);
     expect(await listedTemplateIds(`?userId=${orphan.userId}`)).toEqual([]);
     expect((await getUserWorkouts(orphan.userId)).templates).toEqual([]);
     expect((await getUserWorkouts(kept.userId)).templates.map((t) => t.id)).toEqual([kept.templateId]);
@@ -178,12 +178,12 @@ describe('a removed lifter takes their routines and friends along', () => {
 
     const tpl = await prisma.workoutTemplate.findUnique({ where: { id: orphan.templateId } });
     const friend = await prisma.friend.findUnique({ where: { id: orphan.friendId } });
-    expect(tpl?.deletedAt).not.toBeNull();
+    expect(tpl?.deletedAt).toBeNull();
     expect(friend?.deletedAt).not.toBeNull();
     expect((await prisma.workoutTemplate.findUnique({ where: { id: kept.templateId } }))?.deletedAt).toBeNull();
-    expect(tpl!.updatedAt.getTime()).toBeGreaterThan(created!.updatedAt.getTime());
+    expect(tpl!.updatedAt.getTime()).toBe(created!.updatedAt.getTime());
     const pull = await pullSince(cursorMs);
-    expect(pull.templates.find((t) => t.id === orphan.templateId)?.deletedAtMs).toEqual(expect.any(Number));
+    expect(pull.templates.some((t) => t.id === orphan.templateId)).toBe(false);
     expect(pull.friends.find((f) => f.id === orphan.friendId)?.deletedAtMs).toEqual(expect.any(Number));
     expect(pull.templates.some((t) => t.id === kept.templateId)).toBe(false);
 
@@ -196,7 +196,7 @@ describe('a removed lifter takes their routines and friends along', () => {
     expect(tplAfter?.deletedAt?.getTime()).toBe(tpl?.deletedAt?.getTime());
   });
 
-  it('the web delete still flags the lifter, their routines and their friends', async () => {
+  it('the web delete still flags the lifter, their friends while retaining shared routines', async () => {
     const kept = await lifterWithRows('web-kept');
     const gone = await lifterWithRows('web-gone');
     const beforeMs = Date.now() - 1000;
@@ -205,13 +205,13 @@ describe('a removed lifter takes their routines and friends along', () => {
     expect(res.status).toBe(200);
 
     expect((await prisma.user.findUnique({ where: { id: gone.userId } }))?.deletedAt).not.toBeNull();
-    expect((await prisma.workoutTemplate.findUnique({ where: { id: gone.templateId } }))?.deletedAt).not.toBeNull();
+    expect((await prisma.workoutTemplate.findUnique({ where: { id: gone.templateId } }))?.deletedAt).toBeNull();
     expect((await prisma.friend.findUnique({ where: { id: gone.friendId } }))?.deletedAt).not.toBeNull();
     expect((await prisma.workoutTemplate.findUnique({ where: { id: kept.templateId } }))?.deletedAt).toBeNull();
-    expect(await listedTemplateIds()).not.toContain(gone.templateId);
+    expect(await listedTemplateIds()).toContain(gone.templateId);
 
     const pull = await pullSince(beforeMs);
-    expect(pull.templates.find((t) => t.id === gone.templateId)?.deletedAtMs).toEqual(expect.any(Number));
+    expect(pull.templates.find((t) => t.id === gone.templateId)).toMatchObject({ id: gone.templateId });
     expect(pull.friends.find((f) => f.id === gone.friendId)?.deletedAtMs).toEqual(expect.any(Number));
   });
 

@@ -52,6 +52,7 @@ export const changeSchema = z.object({
   day: day.optional().describe('Local calendar day as UTC midnight divided by 86400000'),
   weekdays: weekdays.optional().describe('Sunday 0 through Saturday 6. Empty restores original cadence.'),
   templateId: id.optional(),
+  household: z.boolean().optional(),
   exerciseId: id.optional(),
   replacementId: id.optional(),
   remaining: z.boolean().optional(),

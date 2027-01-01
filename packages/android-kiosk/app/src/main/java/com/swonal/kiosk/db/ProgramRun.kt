@@ -52,7 +52,7 @@ data class ProgramChange(
     val userId: String, val programId: String, val action: String,
     val revision: Long? = null, val index: Int? = null, val day: Long? = null,
     val weekdays: List<Int> = emptyList(), val templateId: String? = null,
-    val exerciseId: String? = null, val replacementId: String? = null, val remaining: Boolean = false
+    val exerciseId: String? = null, val replacementId: String? = null, val remaining: Boolean = false, val household: Boolean = false
 )
 
 internal val TrainingProgram.state get() = run ?: ProgramRun(id, createdAtMs)
@@ -222,7 +222,8 @@ suspend fun SwonalDatabase.changeProgram(q: ProgramChange, authorized: () -> Boo
                     run = run.copy(skips=run.skips + (at to now))
                 }
                 "extra" -> {
-                    val tpl = listTemplatesUnlocked(c,q.userId).first { it.id == q.templateId }
+                    val tpl = listTemplatesUnlocked(c, if (q.household) null else q.userId).first { it.id == q.templateId }
+                    requireKnownExercisesUnlocked(c, tpl.blocks)
                     val n = run.nextExtraIndex()
                     val copyId = UUID.randomUUID().toString()
                     insertTemplateUnlocked(c,copyId,q.userId,tpl.name,tpl.description,tpl.blocksJson,

@@ -198,6 +198,51 @@ describe('Routine archive: REST, sync and MCP', () => {
     await prisma.workoutSession.create({ data: { userId: USER_ID, templateId: ids.newer, startedAt: new Date() } });
   });
 
+  it('shares base weeks without copying progression or losing history after an edit', async () => {
+    const a = (await prisma.user.create({ data: { name: 'Household A' } })).id;
+    const b = (await prisma.user.create({ data: { name: 'Household B' } })).id;
+    const t = await prisma.workoutTemplate.create({ data: { userId: a, name: 'Row', blocksJson: JSON.stringify([block(exerciseId)]) } });
+    const p = await (await post('/api/programs', { userId: a, name: 'Build', weeks: [[t.id,t.id]] })).json();
+    const session = await prisma.workoutSession.create({ data: {
+      userId: a, templateId: t.id, startedAt: new Date(), completedAt: new Date(),
+      setLogs: { create: [{ exerciseId, setNumber: 1, weightLb: 25, repsCompleted: 8, volumeLb: 200 }] },
+    } });
+    const read = async (id: string) => (await fetch(baseUrl+'/api/programs?userId='+id)).json();
+    const before = await read(a);
+    expect(before[0].completed).toBe(1);
+    const shared = await (await fetch(baseUrl+'/api/programs?household=1&userId='+b)).json();
+    expect(shared.find((v: ApiTemplate) => v.id === p.id)).toEqual({
+      id:p.id, name:'Build', description:'', level:'All levels', weeks:1, workouts:2, enrolled:false,
+    });
+    expect(await read(b)).toEqual([]);
+    const enroll = async () => (await post('/api/programs', { userId:b, householdId:p.id })).json();
+    const run = await enroll();
+    expect(run.completed).toBe(0);
+    expect((await enroll()).id).toBe(run.id);
+    expect(await read(b)).toHaveLength(1);
+    const linked = run.weeks[0][0];
+    expect(linked).not.toBe(t.id);
+    expect(run.weeks).toEqual([[linked,linked]]);
+    const updated = block(exerciseId);
+    updated.items[0].targetReps = 12;
+    const edit = await fetch(baseUrl+'/api/templates/'+t.id, { method:'PUT', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:'Row 2',unit:'LB',blocks:[updated]}) });
+    expect(edit.ok).toBe(true);
+    expect(await read(a)).toEqual(before);
+    expect((await prisma.setLog.findFirstOrThrow({where:{sessionId:session.id}})).repsCompleted).toBe(8);
+    await prisma.workoutSession.create({ data: {
+      userId: b, templateId: t.id, startedAt: new Date(), completedAt: new Date(),
+      setLogs: { create: [{ exerciseId, setNumber: 1, weightLb: 10, repsCompleted: 12, volumeLb: 120 }] },
+    } });
+    expect((await read(b))[0].completed).toBe(1);
+    expect(await read(a)).toEqual(before);
+    expect((await fetch(baseUrl+'/api/users/'+a,{method:'DELETE'})).ok).toBe(true);
+    const templates = await (await fetch(baseUrl+'/api/templates?userId='+b)).json();
+    expect(templates.find((v: ApiTemplate) => v.id === linked)).toMatchObject({
+      name:'Row 2', userId:b, blocks:[{items:[{targetReps:12}]}],
+    });
+  });
+
   afterAll(async () => {
     await prisma.appSetting.deleteMany({ where: { key: 'pending_queued_workout' } });
     await srv.close();

@@ -50,7 +50,7 @@ class LifterDeleteCascadeDbTest {
     private fun templateIds(db: SwonalDatabase) = runBlocking { db.listTemplates().map { it.id }.toSet() }
 
     @Test
-    fun `deleteUser flags only that lifter's routines and friends, and the next push carries them`() = runBlocking {
+    fun `deleteUser flags only that lifter's friends, and the next push carries them`() = runBlocking {
         val db = memoryDb()
         db.insertUser("u-keep")
         db.insertUser("u-gone")
@@ -59,7 +59,8 @@ class LifterDeleteCascadeDbTest {
 
         assertTrue(db.deleteUser("u-gone"))
 
-        for ((table, id) in listOf("workout_templates" to "t-u-gone", "friends" to "f-u-gone")) {
+        assertEquals(Row(null, 1, false), db.row("workout_templates", "t-u-gone"))
+        for ((table, id) in listOf("friends" to "f-u-gone")) {
             val r = db.row(table, id)!!
             assertNotNull(r.deletedAtMs, "$table row of the removed lifter is deleted")
             assertTrue(r.dirty, "$table row is marked for sync")
@@ -67,25 +68,25 @@ class LifterDeleteCascadeDbTest {
         }
         assertEquals(Row(null, 1, false), db.row("workout_templates", "t-u-keep"), "the other lifter's routine is untouched")
         assertEquals(Row(null, 1, false), db.row("friends", "f-u-keep"), "the other lifter's friend is untouched")
-        assertEquals(setOf("t-u-keep"), templateIds(db))
+        assertEquals(setOf("t-u-keep", "t-u-gone"), templateIds(db))
 
         val push = db.collectSyncPushRequest()
-        assertEquals(listOf("t-u-gone"), push.templates.map { it.id })
-        assertNotNull(push.templates.single().deletedAtMs)
+        assertTrue(push.templates.isEmpty())
+
         assertEquals(listOf("f-u-gone"), push.friends.map { it.id })
         assertNotNull(push.friends.single().deletedAtMs)
         db.close()
     }
 
     @Test
-    fun `the routine list hides a removed lifter's routines even before the sweep`() = runBlocking {
+    fun `the household list retains a removed lifter's routines even before the sweep`() = runBlocking {
         val db = memoryDb()
         db.insertUser("u-keep")
         db.insertUser("u-gone", deletedAtMs = 5)
         db.insertOwnedRows("u-keep")
         db.insertOwnedRows("u-gone")
 
-        assertEquals(setOf("t-u-keep"), templateIds(db))
+        assertEquals(setOf("t-u-keep", "t-u-gone"), templateIds(db))
         assertTrue(db.listTemplates("u-gone").isEmpty())
         assertNull(db.row("workout_templates", "t-u-gone")!!.deletedAtMs, "listing alone changes nothing")
         db.close()
@@ -99,11 +100,11 @@ class LifterDeleteCascadeDbTest {
         db.insertOwnedRows("u-keep")
         db.insertOwnedRows("u-gone")
 
-        assertEquals(2, db.sweepOrphanedLifterRows())
+        assertEquals(1, db.sweepOrphanedLifterRows())
         val tpl = db.row("workout_templates", "t-u-gone")!!
         val friend = db.row("friends", "f-u-gone")!!
-        assertNotNull(tpl.deletedAtMs)
-        assertTrue(tpl.dirty)
+        assertNull(tpl.deletedAtMs)
+        assertTrue(!tpl.dirty)
         assertNotNull(friend.deletedAtMs)
         assertTrue(friend.dirty)
         assertEquals(Row(null, 1, false), db.row("workout_templates", "t-u-keep"))
@@ -115,7 +116,7 @@ class LifterDeleteCascadeDbTest {
     }
 
     @Test
-    fun `opening the database sweeps routines a lifter removed by an older version left behind`() = runBlocking {
+    fun `opening the database keeps routines a lifter removed by an older version left behind`() = runBlocking {
         val dir = Files.createTempDirectory("swonal-orphan-sweep-").toFile()
         try {
             val path = dir.resolve("swonal.db").path
@@ -128,11 +129,11 @@ class LifterDeleteCascadeDbTest {
 
             val reopened = SwonalDatabase(path)
             val tpl = reopened.row("workout_templates", "t-u-gone")!!
-            assertNotNull(tpl.deletedAtMs)
-            assertTrue(tpl.dirty)
+            assertNull(tpl.deletedAtMs)
+            assertTrue(!tpl.dirty)
             assertNotNull(reopened.row("friends", "f-u-gone")!!.deletedAtMs)
             assertEquals(Row(null, 1, false), reopened.row("workout_templates", "t-u-keep"))
-            assertEquals(listOf("t-u-gone"), reopened.collectSyncPushRequest().templates.map { it.id })
+            assertTrue(reopened.collectSyncPushRequest().templates.isEmpty())
             reopened.close()
         } finally {
             dir.deleteRecursively()
@@ -140,7 +141,7 @@ class LifterDeleteCascadeDbTest {
     }
 
     @Test
-    fun `a pull bringing a lifter's deletion and their live routine ends with the routine deleted`() = runBlocking {
+    fun `a pull bringing a lifter's deletion and their live routine keeps the routine live`() = runBlocking {
         val db = memoryDb()
         db.insertUser("u-keep")
         db.insertUser("u-gone")
@@ -166,10 +167,10 @@ class LifterDeleteCascadeDbTest {
             )
         )
 
-        assertEquals(setOf("t-u-keep"), templateIds(db))
+        assertEquals(setOf("t-u-keep", "t-u-gone"), templateIds(db))
         val tpl = db.row("workout_templates", "t-u-gone")!!
-        assertNotNull(tpl.deletedAtMs, "the pulled routine is deleted, not just hidden")
-        assertTrue(tpl.dirty, "and goes back to the peer as deleted")
+        assertNull(tpl.deletedAtMs)
+        assertTrue(!tpl.dirty)
         assertNotNull(db.row("friends", "f-u-gone")!!.deletedAtMs)
         assertEquals(Row(null, 1, false), db.row("workout_templates", "t-u-keep"))
         db.close()
@@ -224,10 +225,10 @@ class LifterDeleteCascadeDbTest {
         assertEquals(0, db.sweepOrphanedLifterRows(), "a server may still keep this lifter")
         assertEquals(Row(null, 1, false), db.row("workout_templates", "t-u-gone"))
         assertEquals(Row(null, 1, false), db.row("friends", "f-u-gone"))
-        assertTrue(templateIds(db).isEmpty())
+        assertEquals(setOf("t-u-gone"), templateIds(db))
 
         db.exec("UPDATE users SET dirty_sync = 0 WHERE id = 'u-gone'")
-        assertEquals(2, db.sweepOrphanedLifterRows(), "swept once the deletion is pushed")
+        assertEquals(1, db.sweepOrphanedLifterRows(), "swept once the deletion is pushed")
         db.close()
     }
 
@@ -249,7 +250,7 @@ class LifterDeleteCascadeDbTest {
     }
 
     @Test
-    fun `the deletion of a routine stamped ahead of this clock still wins`() = runBlocking {
+    fun `profile deletion preserves routine timestamps ahead of this clock`() = runBlocking {
         val db = memoryDb()
         val ahead = System.currentTimeMillis() + 3_600_000
         db.insertUser("u-keep")
@@ -262,8 +263,8 @@ class LifterDeleteCascadeDbTest {
         assertTrue(db.deleteUser("u-gone"))
         db.sweepOrphanedLifterRows()
 
-        assertEquals(ahead + 1, db.row("workout_templates", "t-u-gone")!!.updatedAtMs)
-        assertEquals(ahead + 1, db.row("workout_templates", "t-u-old")!!.updatedAtMs)
+        assertEquals(ahead, db.row("workout_templates", "t-u-gone")!!.updatedAtMs)
+        assertEquals(ahead, db.row("workout_templates", "t-u-old")!!.updatedAtMs)
         db.close()
     }
 
@@ -300,11 +301,12 @@ class LifterDeleteCascadeDbTest {
     }
 
     @Test
-    fun `a removed lifter's training program is kept, and still restores with its deleted workouts`() = runBlocking {
+    fun `a removed lifter's training program is kept, and still restores with its shared workouts`() = runBlocking {
         val db = memoryDb()
         db.insertUser("u-keep")
         db.insertUser("u-gone")
         db.insertOwnedRows("u-gone")
+        db.exec("UPDATE workout_templates SET dirty_sync = 1")
         val program = db.createProgram(TrainingProgram("u-gone", "Block", listOf(listOf("t-u-gone"))))
         val before = db.dump("training_programs")
 
@@ -313,7 +315,7 @@ class LifterDeleteCascadeDbTest {
         assertEquals(before, db.dump("training_programs"))
         val push = db.collectSyncPushRequest()
         assertEquals(listOf(program.id), push.programs.map { it.id })
-        assertNotNull(push.templates.single { it.id == "t-u-gone" }.deletedAtMs)
+        assertNull(push.templates.single { it.id == "t-u-gone" }.deletedAtMs)
 
         // Onto an empty database, as a new kiosk or a restored server would get it.
         val other = memoryDb()

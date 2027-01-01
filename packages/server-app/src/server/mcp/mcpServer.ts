@@ -1,3 +1,4 @@
+import { resolveWorkouts } from '../services/householdWorkouts';
 import { createLibraryProgram, libraryProgramInput } from '../services/createLibraryProgram';
 import { changeSchema } from '../services/programRun';
 import { changeProgram } from '../services/programs';
@@ -514,9 +515,10 @@ export async function queueWorkoutForSession(params: {
     if (!user) {
       throw new Error(`User not found: ${params.userId}`);
     }
-    const template = await prisma.workoutTemplate.findFirst({
+    const stored = await prisma.workoutTemplate.findFirst({
       where: { id: params.templateId, deletedAt: null },
     });
+    const [template] = await resolveWorkouts(prisma, stored ? [stored] : []);
     if (!template) {
       throw new Error(`Workout template not found: ${params.templateId}`);
     }

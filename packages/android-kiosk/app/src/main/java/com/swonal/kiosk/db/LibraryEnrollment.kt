@@ -174,7 +174,7 @@ internal suspend fun SwonalDatabase.enrollLibraryProgram(userId: String, sourceI
         }
     }
 
-private fun templateExistsUnlocked(c: SQLiteConnection, id: String): Boolean =
+internal fun templateExistsUnlocked(c: SQLiteConnection, id: String): Boolean =
     c.prepare("SELECT 1 FROM workout_templates WHERE id = ?").useStmt { s ->
         s.bindText(1, id)
         s.step()

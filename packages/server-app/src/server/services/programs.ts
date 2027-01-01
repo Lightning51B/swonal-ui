@@ -1,3 +1,4 @@
+import { linkWorkouts, resolveWorkouts, isWorkoutLink, workoutLinkId } from './householdWorkouts';
 import { resolveRunWindows, activeAt, changeSchema, closeRun, openRun, newRun, runSchema, weekdays, type Run } from './programRun';
 import { stableId, matchesLibrarySlot } from './programIds';
 import { isDeepStrictEqual } from 'node:util';
@@ -204,9 +205,12 @@ export async function insertProgram(tx: Prisma.TransactionClient, record: Progra
   return true;
 }
 
-export async function createProgram(input: z.infer<typeof programInput>) {
+export async function createProgram(input: z.infer<typeof programInput>, household = false) {
   const record = { ...programInput.parse(input), id: randomUUID(), createdAtMs: Date.now() };
-  await prisma.$transaction((tx) => insertProgram(tx, record));
+  await prisma.$transaction(async (tx) => {
+    if (household) record.weeks = await linkWorkouts(tx, record.userId, record.weeks);
+    await insertProgram(tx, record);
+  });
   return (await listPrograms(record.userId)).find((p) => p.id === record.id)!;
 }
 
@@ -328,7 +332,8 @@ export async function listPrograms(userId: string, db: Prisma.TransactionClient 
     for (const [n, session] of sessions.entries()) {
       const slot = history.length;
       const matches = session.userId === userId
-        ? session.templateId === days[slot]
+        ? session.templateId === days[slot] || (slot < days.length && isWorkoutLink(days[slot]) &&
+            session.templateId !== null && workoutLinkId(userId, session.templateId) === days[slot])
         : slot < days.length && run.libraryId && !run.overrides[slot] && matchesLibrarySlot(
           partnerTemplates, stableId('swonal:program:' + session.userId + ':' + run.libraryId), slot + 1, session.templateId);
       if (owners[n] === i && matches) {
@@ -499,9 +504,10 @@ export async function changeProgram(input: unknown) {
         run.skips[at] = now;
       }
       if (action === 'extra') {
-        const template = await tx.workoutTemplate.findFirst({
-          where: { id: q.templateId ?? '', userId: q.userId, deletedAt: null },
+        const saved = await tx.workoutTemplate.findFirst({
+          where: { id: q.templateId ?? '', userId: q.household ? undefined : q.userId, deletedAt: null },
         });
+        const [template] = await resolveWorkouts(tx, saved ? [saved] : []);
         if (!template) throw new InvalidProgram('Unknown routine.');
         let n = 0;
         while (n in run.extras || n in run.extraTemplates) n++;
@@ -541,9 +547,11 @@ export async function changeProgram(input: unknown) {
         for (let i = at; i < (q.remaining ? days.length : at + 1); i++) {
           const source = days[i];
           if (!copies.has(source)) {
-            const tpl = await tx.workoutTemplate.findFirstOrThrow({
+            const saved = await tx.workoutTemplate.findFirstOrThrow({
               where: { id: source, userId: q.userId, deletedAt: null },
             });
+            const [tpl] = await resolveWorkouts(tx, [saved]);
+            if (!tpl) throw new InvalidProgram('Workout unavailable.');
             const blocks = JSON.parse(tpl.blocksJson);
             let changed = false;
             for (const block of blocks)
@@ -578,4 +586,49 @@ export async function changeProgram(input: unknown) {
     await saveRun(tx, id, run);
   });
   return (await listPrograms(q.userId)).find((p) => p.id === id)!;
+}
+
+// The immutable base weeks define a series. Repeats share its root, while
+// substitutions, skips, extra days and session clocks belong only to the run.
+async function householdSeries(tx: Prisma.TransactionClient, userId: string) {
+  const rows = await tx.trainingProgram.findMany({ include: withDays, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  const definitions = new Map<string, Program>();
+  const enrolled = new Set<string>();
+  for (const row of rows) {
+    const run = unpackRun(row);
+    if (run.libraryId) continue;
+    if (row.userId === userId) enrolled.add(run.root);
+    if (!definitions.has(run.root) || row.id === run.root) definitions.set(run.root, unpackProgram(row));
+  }
+  return { definitions, enrolled };
+}
+
+export async function householdPrograms(userId: string) {
+  const { definitions, enrolled } = await householdSeries(prisma, userId);
+  return [...definitions].map(([id, p]) => ({
+    id, name: p.name, level: p.level ?? 'All levels', description: p.description ?? '',
+    weeks: p.weeks.length, workouts: p.weeks.flat().length, enrolled: enrolled.has(id),
+  }));
+}
+
+export async function enrollHouseholdProgram(input: unknown) {
+  const { userId, householdId } = z.object({ userId: key, householdId: programRecord.shape.id }).parse(input);
+  const id = await prisma.$transaction(async tx => {
+    const { definitions, enrolled } = await householdSeries(tx, userId);
+    const source = definitions.get(householdId);
+    if (!source || !(await tx.user.count({ where: { id: userId, deletedAt: null } })))
+      throw new InvalidProgram('Program or lifter unavailable.');
+    if (enrolled.has(householdId)) {
+      const existing = (await listPrograms(userId, tx)).find(p => p.run.root === householdId);
+      if (!existing) throw new InvalidProgram('Enrollment unavailable.');
+      return existing.id;
+    }
+    const now = Date.now();
+    const id = stableId(JSON.stringify(['enrollment', userId, householdId]));
+    const record = { ...source, userId, id: await isProgramDeleted(tx, id, userId) ? randomUUID() : id,
+      createdAtMs: now, weeks: await linkWorkouts(tx, userId, source.weeks), run: newRun(householdId, now) };
+    await insertProgram(tx, record);
+    return record.id;
+  });
+  return (await listPrograms(userId)).find(p => p.id === id)!;
 }

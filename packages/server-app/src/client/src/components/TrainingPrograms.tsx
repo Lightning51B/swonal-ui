@@ -1,4 +1,4 @@
-import { readCurrentTemplate } from '../utils/workoutStart';
+import { isWorkoutLink, readCurrentTemplate } from '../utils/workoutStart';
 import { useProgramShelf } from './useProgramShelf';
 import { CompanionLibrary } from './CompanionLibrary';
 import { CatalogImport, CatalogWorkouts } from './CatalogImport';
@@ -6,6 +6,10 @@ import { ChevronRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { calendarDays, dayMs, localDay, type ProgramHistory } from '../utils/programCalendar';
 import type { Exercise, WorkoutTemplate } from '../types';
+
+type HouseholdProgram = {
+  id: string; name: string; level: string; weeks: number; workouts: number; enrolled: boolean;
+};
 
 type Plan = {
   id: string;
@@ -276,7 +280,7 @@ function RunControls({
             className={control}
             type="button"
             disabled={!extra}
-            onClick={() => change('extra', { day: date, templateId: extra })}
+            onClick={() => change('extra', { day: date, templateId: extra, household: true })}
           >
             Add on {stamp(date)}
           </button>
@@ -539,9 +543,44 @@ export function TrainingPrograms({
   const preparing = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => preparing.current?.abort(), []);
   const [reload, refresh] = useState(0);
-  const routines = templates.filter((t) => t.userId === userId);
+  const routines = templates.filter(t => t.userId === userId);
+  const definitions = templates.filter(t => !isWorkoutLink(t.id));
+  const [shared,setShared] = useState<HouseholdProgram[]>([]);
+  const [sharedError,setSharedError] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setShared([]);
+    setSharedError(false);
+    fetch('/api/programs?household=1&userId=' + encodeURIComponent(userId), {
+      signal: controller.signal, cache: 'no-store',
+    }).then(async response => {
+      if (!response.ok) throw Error();
+      const rows: HouseholdProgram[] = await response.json();
+      if (!controller.signal.aborted) setShared(rows.filter(p => typeof p.enrolled === 'boolean'));
+    }).catch(() => { if (!controller.signal.aborted) setSharedError(true); });
+    return () => controller.abort();
+  }, [userId,reload,templates]);
+
+  async function enroll(id: string) {
+    if (pending || busy || companion === 'locked') return;
+    const current = beginSelection();
+    setPending(true);
+    setError('');
+    try {
+      const response = await fetch('/api/programs', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({userId,householdId:id}),
+      });
+      if (!response.ok) throw Error();
+      const result = await fetch('/api/templates?archived=include&userId=' + encodeURIComponent(userId), { cache:'no-store' });
+      if (!result.ok) throw Error();
+      const updated = await result.json();
+      if (current()) { setCopies(updated); refresh(n=>n+1); }
+    } catch {
+      if (current()) setError('Could not refresh enrollment. Retry to check your calendar.');
+    } finally { setPending(false); }
+  }
   const names = new Map(exercises.map((e) => [e.id, e.name]));
-  const byId = new Map(routines.map((t) => [t.id, t]));
+  const byId = new Map([...definitions, ...routines].map((t) => [t.id, t]));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -727,7 +766,7 @@ export function TrainingPrograms({
         <ReferenceSchedule
           plan={p}
           beginSelection={beginSelection}
-          routines={routines}
+          routines={definitions}
           userId={userId}
           busy={busy || pending}
           onEnroll={() => {
@@ -780,6 +819,16 @@ export function TrainingPrograms({
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
+      {!editing && !workouts && <>
+        <h3 className="font-bold">Household programs</h3>
+        {sharedError && <button className={control} onClick={()=>refresh(n=>n+1)}>Retry household programs</button>}
+        {!sharedError && !shared.length && <p>Create a program from saved workouts to share it here.</p>}
+        {shared.map(p=><div key={p.id} className="flex items-center justify-between gap-3 elevated-pill p-3 rounded-xl">
+          <span>{p.name}<small className="block">{p.weeks} wk · {p.workouts} workouts · {p.level}</small></span>
+          <button type="button" className={control} disabled={pending || busy || p.enrolled || companion==='locked'}
+            onClick={()=>void enroll(p.id)}>{p.enrolled ? 'Enrolled' : 'Enroll'}</button>
+        </div>)}
+      </>}
       {!editing && <>
         <CatalogImport server={server} disabled={pending || busy} onImported={() => {
           setExpanded('');
@@ -834,7 +883,7 @@ export function TrainingPrograms({
               const response = await fetch('/api/programs', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...fields, userId, weeks, weekdays: preferred }),
+                body: JSON.stringify({ ...fields, userId, weeks, weekdays: preferred, household: true }),
               });
               if (!response.ok) throw new Error();
               setEditing(false);
@@ -873,7 +922,7 @@ export function TrainingPrograms({
             ))}
           </select>
           <Weekdays value={preferred} onChange={setPreferred} />
-          {!routines.length && <p>Save a routine for this lifter first.</p>}
+          {!definitions.length && <p>Save a workout first.</p>}
           {weeks.map((week, i) => (
             <div key={i} className="space-y-2">
               <div className="flex items-center justify-between">
@@ -913,7 +962,7 @@ export function TrainingPrograms({
                   <option disabled value="">
                     + Add workout
                   </option>
-                  {routines.map((t) => (
+                  {definitions.map((t) => (
                     <option value={t.id} key={t.id}>
                       {t.name}
                       {t.archivedAt ? ' (archived)' : ''}

@@ -1,3 +1,4 @@
+import { resolveWorkouts } from './householdWorkouts';
 import type { WorkoutTemplate } from '@prisma/client';
 import { prisma } from '../db';
 import { LIVE_SESSION } from './historyEdits';
@@ -116,15 +117,14 @@ export async function listWorkoutTemplates(opts: {
     where: {
       deletedAt: null,
       // Only routines of a live lifter, even before the orphan sweep has run.
-      ...LIVE_OWNER,
-      ...(opts.userId ? { userId: opts.userId } : {}),
+      ...(opts.userId ? { ...LIVE_OWNER, userId: opts.userId } : {}),
       ...(archived === 'exclude' ? { archivedAt: null } : {}),
       ...(archived === 'only' ? { archivedAt: { not: null } } : {}),
     },
     orderBy: { createdAt: 'desc' },
   });
   const last = await lastCompletedByTemplate(rows.map((r) => r.id));
-  const withLast = rows.map((r) => ({ ...r, lastCompletedAt: last.get(r.id) ?? null }));
+  const withLast = (await resolveWorkouts(prisma, rows)).map((r) => ({ ...r, lastCompletedAt: last.get(r.id) ?? null }));
   return sortRoutines(withLast, opts.sort ?? 'newest');
 }
 

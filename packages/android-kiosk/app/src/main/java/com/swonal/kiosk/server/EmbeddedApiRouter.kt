@@ -13,6 +13,8 @@ import com.swonal.kiosk.db.enrollLibraryProgram
 import com.swonal.kiosk.db.changeProgram
 import com.swonal.kiosk.db.deleteProgram
 import com.swonal.kiosk.db.ProgramChange
+import com.swonal.kiosk.db.householdPrograms
+import com.swonal.kiosk.db.enrollHouseholdProgram
 import com.swonal.kiosk.db.listPrograms
 import com.swonal.kiosk.db.RestoreBundleDto
 import com.swonal.kiosk.db.SyncPullResponse
@@ -847,19 +849,26 @@ class EmbeddedApiRouter(
         }
         require(segs.size == 2)
         if (m == Method.GET) {
-            val plans = engine.db.listPrograms(requireNotNull(queryParam(session, "userId")))
+            val userId = requireNotNull(queryParam(session, "userId"))
+            if (queryParam(session, "household") == "1") {
+                return jsonOk(SwonalJson.encodeToString(engine.db.householdPrograms(userId)))
+            }
+            val plans = engine.db.listPrograms(userId)
             return jsonOk(SwonalJson.encodeToString(ListSerializer(TrainingProgram.serializer()), plans))
         }
         require(m == Method.POST)
         if (!programWritesAllowed()) throw ProgramWriteDenied()
         val body = parseJsonBody(session)
         val sourceId = body["libraryId"]?.jsonPrimitive?.contentOrNull
-        val plan = if ("action" in body) {
+        val plan = if ("householdId" in body) {
+            engine.db.enrollHouseholdProgram(requireNotNull(body["userId"]?.jsonPrimitive?.contentOrNull),
+                requireNotNull(body["householdId"]?.jsonPrimitive?.contentOrNull), ::programWritesAllowed)
+        } else if ("action" in body) {
             engine.db.changeProgram(SwonalJson.decodeFromJsonElement(ProgramChange.serializer(), body), ::programWritesAllowed)
         } else if (sourceId != null) {
             val userId = requireNotNull(body["userId"]?.jsonPrimitive?.contentOrNull)
             engine.db.enrollLibraryProgram(userId, sourceId, (body["weekdays"] as? JsonArray)?.map { requireNotNull(it.jsonPrimitive.intOrNull) }.orEmpty(), ::programWritesAllowed)
-        } else engine.db.createProgram(SwonalJson.decodeFromJsonElement(TrainingProgram.serializer(), body), ::programWritesAllowed)
+        } else engine.db.createProgram(SwonalJson.decodeFromJsonElement(TrainingProgram.serializer(), body), body["household"]?.jsonPrimitive?.contentOrNull == "true", ::programWritesAllowed)
         repo.notifyDirtySync()
         repo.refreshAppState()
         server.broadcastWsEvent("templates_updated")

@@ -44,6 +44,12 @@ Call `create_library_program` on the Swonal MCP server. The program is available
 - Choose reps or seconds. One-side steps expand to both sides. Rest follows each complete set. Cable loads use the lifter’s own settings and weight history. Optional `weightPercentage` ranges from 1 to 100. Use standard, eccentric, chains, smart_flex, spotter, burnout or a supported curve and assist combination.
 - Optional weekdays (Sunday 0 through Saturday 6) set the recommended spacing. Enrollment remains a separate action. Use the returned `libraryId` with `enroll_library_program` only when requested. Repeating an identical request returns the existing ID and `created: false`.
 
+## Household definitions and enrollment
+
+Use `GET /api/programs?household=1&userId=…` to list custom program series and the selected profile’s enrollment status. Post `{"userId":"…","householdId":"…"}` to `/api/programs` to enroll. Use `household: true` when creating a custom program from another profile’s saved workouts. Existing calls without that option retain owner checks. The ordinary programs endpoint still returns only the selected profile’s runs.
+
+The original base weeks and series root supply the definition. No historical IDs are rewritten. A linked workout is an archived per-lifter template with a deterministic UUID. Both engines resolve the current source when reading it. Restore and sync must include the original definitions as well as personal templates. If a source is missing, the linked workout stays unavailable until it arrives. Older versions see the enrollment snapshot and cannot follow subsequent edits. Upgrade all paired clients to use live definitions.
+
 ## Create a personal program through MCP
 
 On the optional server, use `list_workout_templates` for the lifter or create missing routines with `create_custom_workout`. Pass the resulting IDs to `create_training_program`. For example, replace the illustrative IDs in this two-week plan with real IDs.

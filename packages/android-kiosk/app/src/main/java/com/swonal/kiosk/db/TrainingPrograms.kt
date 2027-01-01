@@ -195,7 +195,7 @@ internal fun readPrograms(c: SQLiteConnection, userId: String? = null, dirtyOnly
     return plans
 }
 
-suspend fun SwonalDatabase.createProgram(input: TrainingProgram, authorized: () -> Boolean = { true }): TrainingProgram = withTx { c ->
+suspend fun SwonalDatabase.createProgram(input: TrainingProgram, household: Boolean = false, authorized: () -> Boolean = { true }): TrainingProgram = withTx { c ->
     requireProgramWrite(authorized)
     val id = UUID.randomUUID().toString()
     val now = System.currentTimeMillis()
@@ -203,9 +203,10 @@ suspend fun SwonalDatabase.createProgram(input: TrainingProgram, authorized: () 
         completed = 0, cadence = emptyList(), history = emptyList(), name = input.name.trim(), description = input.description.trim())
     plan.validate()
     require(listUsersUnlocked(c).any { it.id == plan.userId })
+    val saved = if (household) plan.copy(weeks = linkWorkouts(c, plan.userId, plan.weeks)) else plan
     val ids = listTemplatesUnlocked(c, plan.userId).map { it.id }.toSet()
-    require(plan.weeks.flatten().all { it in ids }) { "Choose saved workouts belonging to this lifter." }
-    insertProgram(c, plan, true)
+    require(saved.weeks.flatten().all { it in ids }) { "Choose saved workouts belonging to this lifter." }
+    insertProgram(c, saved, true)
     val created = listProgramsUnlocked(c, input.userId).single { it.id == id }
     requireProgramWrite(authorized)
     created
@@ -289,8 +290,11 @@ internal fun listProgramsUnlocked(c: SQLiteConnection, userId: String): List<Tra
                     val owner = s.getText(7)
                     val run = runs[i]
                     // Work In recognizes the owner's original and replacement library slot IDs.
-                    index == i && if (owner == userId) days[i].getOrNull(slot) == s.getText(0)
-                        else slot < days[i].size && run.libraryId != null && slot !in run.overrides &&
+                    index == i && if (owner == userId) {
+                        val expected = days[i].getOrNull(slot)
+                        val actual = s.getText(0)
+                        expected == actual || (expected != null && isWorkoutLink(expected) && workoutLinkId(userId, actual) == expected)
+                    } else slot < days[i].size && run.libraryId != null && slot !in run.overrides &&
                             s.getText(0) in librarySlotIds(c, libraryPlanId(owner,run.libraryId), slot + 1)
                 }
             }

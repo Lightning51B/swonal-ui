@@ -1,3 +1,4 @@
+import { isWorkoutLink } from '../utils/workoutStart';
 import { requiresProgramTargets, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../../routineCompatibility';
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
@@ -227,7 +228,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
   const [coachTestResult, setCoachTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [coachTesting, setCoachTesting] = useState(false);
 
-  // Saved Workout Programs (Per-Lifter)
+  const definitions = templates.filter(t => !isWorkoutLink(t.id));
   const [selectedUserProgramFilter, setSelectedUserProgramFilter] = useState<string>('ALL');
   const [programActionMsg, setProgramActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [expandedProgramId, setExpandedProgramId] = useState<string | null>(null);
@@ -1347,7 +1348,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                   onSortChange={setProgramSort}
                   archivedView={showArchivedPrograms}
                   onArchivedViewChange={setShowArchivedPrograms}
-                  archivedCount={templates.filter(isArchived).length}
+                  archivedCount={definitions.filter(isArchived).length}
                 />
               </div>
             </div>
@@ -1385,10 +1386,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                     : undefined
                 }
               >
-                All Lifters ({templates.filter((t) => isArchived(t) === showArchivedPrograms).length})
+                All Lifters ({definitions.filter((t) => isArchived(t) === showArchivedPrograms).length})
               </button>
               {users.map((u) => {
-                const userCount = templates.filter(
+                const userCount = definitions.filter(
                   (t) => t.userId === u.id && isArchived(t) === showArchivedPrograms
                 ).length;
                 const isSelected = selectedUserProgramFilter === u.id;
@@ -1427,8 +1428,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
             {(() => {
               const filtered = visibleRoutines(
                 selectedUserProgramFilter === 'ALL'
-                  ? templates
-                  : templates.filter((t) => t.userId === selectedUserProgramFilter),
+                  ? definitions
+                  : definitions.filter((t) => t.userId === selectedUserProgramFilter),
                 { archivedView: showArchivedPrograms, sort: programSort }
               );
 
@@ -1518,7 +1519,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                                   </span>
                                 </>
                               )}
-                              {tmpl.lastCompletedAt && (
+                              {tmpl.userId === activeUser?.id && tmpl.lastCompletedAt && (
                                 <>
                                   <span>•</span>
                                   <span>
@@ -1538,8 +1539,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => void handleQueueProgram(tmpl.id, tmpl.name, tmpl.userId)}
-                              disabled={queueingProgramId !== null}
+                              onClick={() => activeUser && void handleQueueProgram(tmpl.id, tmpl.name, activeUser.id)}
+                              disabled={!activeUser || queueingProgramId !== null}
                               className="min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-opacity hover:opacity-90 disabled:opacity-50"
                               style={{ backgroundColor: 'var(--accent-primary)', color: accentTextColor }}
                               title="Queue workout directly on Tonal Kiosk screen"

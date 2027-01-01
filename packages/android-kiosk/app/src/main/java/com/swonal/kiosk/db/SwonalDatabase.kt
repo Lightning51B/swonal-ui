@@ -1012,8 +1012,8 @@ class SwonalDatabase(
     }
 
     /**
-     * Removes the lifter, with their saved routines and friends (as the server's delete does). All
-     * are soft-deleted and marked for sync, so a peer can't bring the routines back.
+     * Removes the lifter, with their friends (as the server's delete does). All
+     * are soft-deleted and marked for sync, so a peer can't bring the friends back.
      */
     suspend fun deleteUser(userId: String): Boolean = withTx { c ->
         val count = queryLongUnlocked(c, "SELECT COUNT(*) FROM users WHERE deleted_at_ms IS NULL")
@@ -1040,12 +1040,12 @@ class SwonalDatabase(
     }
 
     /**
-     * Soft-deletes live routines and friends whose lifter is deleted, marked for sync; returns how
+     * Soft-deletes live friends whose lifter is deleted, marked for sync; returns how
      * many. Catches what [deleteUser] didn't flag: rows left by older versions, and a pull that brings
-     * a lifter's deletion with (or without) their routines. Idempotent; runs at open and after a pull.
+     * a lifter's deletion with (or without) their friends. Idempotent; runs at open and after a pull.
      *
      * Only for a deletion with nothing left to push (`dirty_sync = 0`): a server may hold a newer edit
-     * that keeps the lifter, and their routines must not be deleted there before that is known. Until
+     * that keeps the lifter, and their friends must not be deleted there before that is known. Until
      * then the list hides them; a server removes its own copies when it applies the deletion.
      */
     internal fun sweepOrphanedLifterRowsUnlocked(c: SQLiteConnection, nowMs: Long = System.currentTimeMillis()): Int {
@@ -1517,9 +1517,10 @@ class SwonalDatabase(
         val sql = buildString {
             append("SELECT $TEMPLATE_COLUMNS, $LAST_COMPLETED_COLUMN ")
             append("FROM workout_templates wt WHERE wt.deleted_at_ms IS NULL")
-            // Not a removed lifter's, even before the orphan sweep has run.
-            append(" AND wt.user_id NOT IN (SELECT id FROM users WHERE deleted_at_ms IS NOT NULL)")
-            if (!userId.isNullOrBlank()) append(" AND wt.user_id = ?")
+            if (!userId.isNullOrBlank()) {
+                append(" AND wt.user_id = ?")
+                append(" AND wt.user_id NOT IN (SELECT id FROM users WHERE deleted_at_ms IS NOT NULL)")
+            }
             append(" ORDER BY wt.created_at DESC")
         }
         val out = mutableListOf<WorkoutTemplate>()
@@ -1529,7 +1530,7 @@ class SwonalDatabase(
                 out += readTemplateFromRow(s).copy(lastCompletedAt = getNullableText(s, TEMPLATE_COLUMN_COUNT))
             }
         }
-        return out
+        return resolveWorkouts(c, out)
     }
 
     /**
@@ -1543,7 +1544,7 @@ class SwonalDatabase(
         ).useStmt { s ->
             s.bindText(1, templateId)
             if (s.step()) readTemplateFromRow(s).copy(lastCompletedAt = getNullableText(s, TEMPLATE_COLUMN_COUNT)) else null
-        }
+        }?.let { row -> if (isWorkoutLink(row.id)) resolveWorkouts(c, listOf(row)).singleOrNull() else row }
 
     /** A live routine, archived or not (an archived routine can still be started and queued). */
     suspend fun getTemplateById(templateId: String): WorkoutTemplate? = withDb { c ->
@@ -2782,7 +2783,7 @@ class SwonalDatabase(
         const val TEMPLATE_COLUMN_COUNT = 9
 
         /** Soft-deletable tables whose rows belong to one lifter and go when the lifter is removed. */
-        val LIFTER_OWNED_TABLES = listOf("workout_templates", "friends")
+        val LIFTER_OWNED_TABLES = listOf("friends")
     }
 
     /**

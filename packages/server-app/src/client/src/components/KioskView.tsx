@@ -1,5 +1,5 @@
 import { isTimedOnly } from '../utils/setPlan';
-import { closeLoadedLibrary } from '../utils/workoutStart';
+import { isWorkoutLink, closeLoadedLibrary } from '../utils/workoutStart';
 import { ProgramInterval } from './ProgramInterval';
 import { WorkInControl } from './WorkInControl';
 import { ProfileSwitcher } from './ProfileSwitcher';
@@ -320,7 +320,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     setLibraryOpen(true);
     libraryDialogRef.current?.showModal();
   };
-  const [routineUserFilter, setRoutineUserFilter] = useState<string>('ACTIVE');
+  const [routineUserFilter, setRoutineUserFilter] = useState<string>('ALL');
   const [routineSort, setRoutineSort] = useRoutineSort();
   const [showArchivedRoutines, setShowArchivedRoutines] = useState(false);
   const [routineArchiveError, setRoutineArchiveError] = useState<string | null>(null);
@@ -1108,9 +1108,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
   // Library routines: the lifter filter, then the main list or the Archived view, sorted.
   const lifterTemplates = useMemo(() => {
-    if (routineUserFilter === 'ALL') return templates;
+    const definitions = templates.filter(t => !isWorkoutLink(t.id));
+    if (routineUserFilter === 'ALL') return definitions;
     const targetUserId = routineUserFilter === 'ACTIVE' ? activeUser?.id : routineUserFilter;
-    return templates.filter((t) => t.userId === targetUserId);
+    return definitions.filter((t) => t.userId === targetUserId);
   }, [templates, routineUserFilter, activeUser?.id]);
   const listedTemplates = useMemo(
     () => visibleRoutines(lifterTemplates, { archivedView: showArchivedRoutines, sort: routineSort }),
@@ -2847,7 +2848,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                 <option value="ACTIVE">
                   {activeUser ? `${activeUser.name} Only` : 'Active Lifter'}
                 </option>
-                <option value="ALL">All Lifters</option>
+                <option value="ALL">Household</option>
                 {users
                   .filter((u) => u.id !== activeUser?.id)
                   .map((u) => (
@@ -2923,7 +2924,8 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     <button
                       type="button"
                       onClick={() => {
-                        void startWorkoutTemplate(tpl);
+                        if (!activeUser) return;
+                        void startWorkoutTemplate({ ...tpl, userId: activeUser.id, definitionUserId: tpl.userId });
                         libraryDialogRef.current?.close();
                       }}
                       disabled={swonal.busy !== null}

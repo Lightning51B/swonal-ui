@@ -20,7 +20,7 @@ export function shouldQueueAfterStart(result: 'started' | 'failed' | 'superseded
 export async function readCurrentTemplate(userId: string, id: string, signal: AbortSignal,
   displayed?: WorkoutTemplate): Promise<WorkoutTemplate> {
   const before = revision;
-  const response = await fetch('/api/templates?archived=include&userId=' + encodeURIComponent(userId), {
+  const response = await fetch('/api/templates?archived=include', {
     signal, cache: 'no-store',
   });
   if (!response.ok) throw new Error('Could not verify workout');
@@ -91,3 +91,6 @@ export async function verifyWorkoutRevision(owner: string, template: Pick<Workou
 export function canLogRoutineSet(installed: string | null, rendered: string | null, shared: string | null) {
   return !!installed && installed === rendered && installed === shared;
 }
+
+// Archived execution links stay available to calendars, outside the editable library.
+export const isWorkoutLink = (id: string) => /^daba51ed-[0-9a-f]{4}-3[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);

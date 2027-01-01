@@ -37,6 +37,9 @@ import com.swonal.kiosk.db.standaloneWorkout
 import com.swonal.kiosk.db.TrainingProgram
 import com.swonal.kiosk.db.createProgram
 import com.swonal.kiosk.db.currentProgramTemplate
+import com.swonal.kiosk.db.enrollHouseholdProgram
+import com.swonal.kiosk.db.householdPrograms
+import com.swonal.kiosk.db.isWorkoutLink
 import com.swonal.kiosk.db.enrollLibraryProgram
 import com.swonal.kiosk.db.libraryPlanId
 import com.swonal.kiosk.db.history.strengthReportFor
@@ -171,7 +174,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
 
     private val programFilters = Array(8) { "" }
     private var selectedTab = 0 // 0 = Routines, 1 = Exercises, 2 = Programs
-    private var selectedLifterFilter: String = "ACTIVE" // "ACTIVE", "ALL", or specific userId
+    private var selectedLifterFilter: String = "ALL" // "ACTIVE", "ALL", or specific userId
     private var showArchived = false
     private var searchQuery = ""
     private var selectedMuscle = "ALL"
@@ -517,8 +520,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             settings.actions("Add standalone workout" to {
                 choices.removeAllViews()
                 choices.addView(makeSectionLabel("Saved routines · ${date(selected)}"))
-                for(t in templates.values.filter { it.archivedAt==null }) choices.programRow(makePillButton(t.name) {
-                    change("extra",request.copy(day=selected,templateId=t.id))
+                for(t in repo.uiStateFlow.value.templates.filter { it.archivedAt == null && !isWorkoutLink(it.id) }) choices.programRow(makePillButton(t.name) {
+                    change("extra",request.copy(day=selected,templateId=t.id,household=true))
                 })
             }, "Replace exercise" to {
                 choices.removeAllViews()
@@ -820,7 +823,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
     private fun createProgramButton() = makePillButton(getString(R.string.create_program)) {
             val ui = repo.uiStateFlow.value
             if (!ui.authRequired && ui.activeUser?.id == shelfUser && !repo.isWeightCurrentlyEngaged()) {
-                val routines = ui.templates.filter { it.userId == shelfUser }.associateBy { it.id }
+                val routines = ui.templates.filterNot { isWorkoutLink(it.id) }.associateBy { it.id }
                 closeCatalog()
                 buildProgram(shelfUser, routines)
             }
@@ -831,6 +834,62 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         row.addView(primary, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(8) })
         row.addView(createProgramButton(), LinearLayout.LayoutParams(0, dp(52), 1f))
         host.programRow(row)
+        host.programRow(makePillButton("Household programs") { showHousehold(host) })
+    }
+
+    private fun showHousehold(host: LinearLayout) {
+        val user = shelfUser
+        val r = repo
+        if (!r.canEditProgramForActiveLifter(user)) return
+        closeCatalog()
+        host.removeAllViews()
+        val back = makePillButton("← Program library") { loadLibrary(host) }
+        host.programRow(back)
+        host.addView(makeSectionLabel("Household programs"))
+        fun current() = isResumed && back.isShown && r.canEditProgramForActiveLifter(user)
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val programs = r.localEngine.db.householdPrograms(user)
+                r.uiStateFlow.first { !it.authChecking || it.activeUser?.id != user || it.authRequired }
+                if (!current()) return@launch
+                if (programs.isEmpty()) host.addView(makeSectionLabel("Create a program from saved workouts to share it here."))
+                for (p in programs) {
+                    host.addView(makeCardHeading(p.name, "${p.weeks} wk · ${p.workouts} workouts · ${p.level}"))
+                    val button = makePillButton(if (p.enrolled) "Enrolled" else "Enroll") {}
+                    button.isEnabled = !p.enrolled
+                    button.setOnClickListener {
+                        if (current()) enrollHousehold(host, user, p.id, button)
+                    }
+                    host.programRow(button)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (current()) host.programRow(makePillButton("Retry household programs") { showHousehold(host) })
+            }
+        }
+    }
+
+    private fun enrollHousehold(host: LinearLayout, user: String, id: String, button: View) {
+        val r = repo
+        button.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                withContext(NonCancellable) {
+                    r.localEngine.db.enrollHouseholdProgram(user, id) {
+                        r.canEditProgramForActiveLifter(user)
+                    }
+                    r.notifyDirtySync()
+                    r.refreshAppState()
+                    r.emitLocalBroadcast("templates_updated")
+                }
+                if (isResumed && button.isShown) showHousehold(host)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (isResumed && button.isShown) {
+                    Toast.makeText(requireContext(),"Check the program workouts and try again.",Toast.LENGTH_LONG).show()
+                }
+            } finally { if (isAdded) button.isEnabled = true }
+        }
     }
 
     private fun showWorkouts(host: LinearLayout) {
@@ -986,6 +1045,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             setTextColor(palette.textPrimary)
             typeface = SwonalFonts.sansExtraBold(context)
         }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(makePillButton("Household") { if (ready()) showHousehold(host) }, LinearLayout.LayoutParams(-2, dp(50)))
         header.addView(makePillButton("Workouts") {
             if (ready()) {
                 closeCatalog()
@@ -1478,7 +1538,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val state = repo.uiStateFlow.value
         val userId = state.activeUser?.id ?: return
         if (state.authRequired || repo.isWeightCurrentlyEngaged()) return
-        val routines = state.templates.filter { it.userId == userId }.associateBy { it.id }
+        val routines = state.templates.filterNot { isWorkoutLink(it.id) }.associateBy { it.id }
         val chosen = mutableMapOf<String, String>()
         val host = contentContainer
         host.removeAllViews()
@@ -1601,7 +1661,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     withContext(NonCancellable) {
-                        r.localEngine.db.createProgram(plan) {
+                        r.localEngine.db.createProgram(plan, household = true) {
                             r.canEditProgramForActiveLifter(userId)
                         }
                         r.notifyDirtySync()
@@ -1848,7 +1908,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             ).apply { marginEnd = dp(8) }
         }
         val filterRow = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
-        val filters = mutableListOf("ACTIVE" to "Active Lifter", "ALL" to "All Lifters")
+        val filters = mutableListOf("ACTIVE" to "Active Lifter", "ALL" to "Household")
         ui.users.forEach { u -> filters += u.id to u.name }
 
         filters.forEach { (key, label) ->
@@ -1875,7 +1935,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         })
         contentContainer.addView(topControls)
 
-        val lifterTemplates = ui.templates.filter { tpl ->
+        val lifterTemplates = ui.templates.filterNot { isWorkoutLink(it.id) }.filter { tpl ->
             when (selectedLifterFilter) {
                 "ALL" -> true
                 "ACTIVE" -> activeUserId == null || tpl.userId == activeUserId
@@ -1902,7 +1962,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         // Today's scheduled routines stay on top in the main list; the chosen sort orders the rest
         // (sortedByDescending is stable).
         val todayDow = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) - 1 // 0=Sun..6=Sat
-        val sortedFiltered = if (showArchived) filtered else filtered.sortedByDescending { tpl -> todayDow in tpl.scheduleDays }
+        val sortedFiltered = if (showArchived) filtered else filtered.sortedByDescending { tpl -> tpl.userId == activeUserId && todayDow in tpl.scheduleDays }
 
         sortedFiltered.chunked(2).forEach { pair ->
             val row = LinearLayout(requireContext()).apply {
@@ -1942,7 +2002,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
         val todayDow = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) - 1
         val isArchived = tpl.archivedAt != null
         // An archived routine keeps its schedule (for when it's restored) but isn't today's.
-        val isScheduledToday = !isArchived && todayDow in tpl.scheduleDays
+        val isScheduledToday = !isArchived && tpl.userId == ui.activeUser?.id && todayDow in tpl.scheduleDays
 
         return LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
@@ -2100,7 +2160,7 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
                     }
                 })
             }
-            addView(scheduleRow)
+            if (tpl.userId == ui.activeUser?.id) addView(scheduleRow)
 
             addView(View(requireContext()).apply {
                 layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
@@ -2137,7 +2197,8 @@ class WorkoutLibraryDialog : BaseSwonalDialog() {
             })
             // "Start Today" (not "Start Today's Routine") so the label fits beside Edit and Archive.
             actionRow.addView(makeAccentButton(if (isScheduledToday) "Start Today" else "Start Routine") {
-                repo.startWorkoutTemplate(tpl)
+                val user = repo.uiStateFlow.value.activeUser?.id ?: return@makeAccentButton
+                repo.startWorkoutTemplate(tpl.copy(userId = user))
                 dismiss()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)

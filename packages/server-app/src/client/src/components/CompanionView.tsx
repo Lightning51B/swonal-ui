@@ -1,3 +1,4 @@
+import { isWorkoutLink } from '../utils/workoutStart';
 import { isTimedOnly } from '../utils/setPlan';
 import { shouldQueueAfterStart } from '../utils/workoutStart';
 import { requiresProgramTargets, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../../routineCompatibility';
@@ -317,14 +318,15 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
   const [isMockMode, setIsMockMode] = useState(false);
   const [showArmInfo, setShowArmInfo] = useState(false);
   const [showRpeInfo, setShowRpeInfo] = useState(false);
-  const [routineUserFilter, setRoutineUserFilter] = useState<string>('ACTIVE');
+  const [routineUserFilter, setRoutineUserFilter] = useState<string>('ALL');
   const [routineSort, setRoutineSort] = useRoutineSort();
   const [showArchivedRoutines, setShowArchivedRoutines] = useState(false);
   // The lifter filter's routines, then the shown ones: main list or Archived view, sorted.
   const lifterTemplates = useMemo(() => {
-    if (routineUserFilter === 'ALL') return templates;
+    const definitions = templates.filter(t => !isWorkoutLink(t.id));
+    if (routineUserFilter === 'ALL') return definitions;
     const targetUserId = routineUserFilter === 'ACTIVE' ? activeUser?.id : routineUserFilter;
-    return templates.filter((t) => t.userId === targetUserId);
+    return definitions.filter((t) => t.userId === targetUserId);
   }, [templates, routineUserFilter, activeUser?.id]);
   const archivedRoutineCount = lifterTemplates.filter(isArchived).length;
   const listedTemplates = useMemo(
@@ -2644,7 +2646,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                   <option value="ACTIVE">
                     {activeUser ? `${activeUser.name} Only` : 'Active Lifter'}
                   </option>
-                  <option value="ALL">All Lifters</option>
+                  <option value="ALL">Household</option>
                   {users
                     .filter((u) => u.id !== activeUser?.id)
                     .map((u) => (
@@ -2704,10 +2706,11 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                               showToast('This workout has incomplete per-set targets. Refresh the program before starting.');
                               return;
                             }
-                            const current = beginSelection(tpl.userId, true);
-                            void startWorkoutTemplate(tpl, isSyncHub).then(result => {
+                            if (!activeUser) return;
+                            const current = beginSelection(activeUser.id, true);
+                            void startWorkoutTemplate({...tpl,userId:activeUser.id,definitionUserId:tpl.userId}, isSyncHub).then(result => {
                               if (current() && shouldQueueAfterStart(result, requiresProgramTargets(tpl.blocks))) {
-                                return queueTemplateToTonal(tpl.id, tpl.name, tpl.userId);
+                                return queueTemplateToTonal(tpl.id, tpl.name, activeUser.id);
                               }
                             });
                           }}
@@ -2794,7 +2797,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                     <option value="ACTIVE">
                       {activeUser ? `${activeUser.name} Only` : 'Active Lifter'}
                     </option>
-                    <option value="ALL">All Lifters</option>
+                    <option value="ALL">Household</option>
                     {users
                       .filter((u) => u.id !== activeUser?.id)
                       .map((u) => (

@@ -661,13 +661,9 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
      * Tapping cycles Default -> HANDLES -> BAR -> ROPE -> Default. "Default" shows what the item will
      * use right now (the lifter's default, else the exercise's own), so the choice is never hidden.
      */
-    /**
-     * The default a "Default" pick resolves to when this routine runs: its owner's (a routine runs
-     * for the lifter it belongs to), or the active lifter's for a new routine, which saves as theirs.
-     */
     private fun routineOwnerDefault(): String? {
         val ui = repo.uiStateFlow.value
-        val owner = editingTemplateId?.let { tid -> ui.templates.firstOrNull { it.id == tid }?.userId } ?: ui.activeUser?.id
+        val owner = ui.activeUser?.id
         return owner?.let { ui.preferredAccessories[it] }
     }
 

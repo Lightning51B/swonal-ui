@@ -1,3 +1,4 @@
+import { resolveWorkouts } from '../services/householdWorkouts';
 import { snapshotProgramLibrary } from '../services/backupService';
 import { requiresProgramTargetsJson, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../routineCompatibility';
 import express, { Response, Router } from 'express';
@@ -9,7 +10,7 @@ import { importCatalog, programWorkouts } from '../services/programImport';
 import { enrollLibraryProgram, standaloneWorkout } from '../services/libraryEnrollment';
 import { editSchema, programShelf } from '../services/programShelf';
 import { readProgramLibrary } from '../services/programLibrary';
-import { changeProgram, createProgram, deleteProgram, InvalidProgram, listPrograms, programInput, programClock } from '../services/programs';
+import { householdPrograms, enrollHouseholdProgram, changeProgram, createProgram, deleteProgram, InvalidProgram, listPrograms, programInput, programClock } from '../services/programs';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -545,10 +546,6 @@ const PUBLIC_USER_SELECT = {
           where: { id: req.params.id },
           data: { deletedAt: now },
         }),
-        prisma.workoutTemplate.updateMany({
-          where: { userId: req.params.id, deletedAt: null },
-          data: { deletedAt: now },
-        }),
         prisma.friend.updateMany({
           where: { userId: req.params.id, deletedAt: null },
           data: { deletedAt: now },
@@ -889,13 +886,15 @@ const PUBLIC_USER_SELECT = {
 
   router.get('/programs', async (req, res, next) => {
     try {
-      res.json(await listPrograms(programInput.shape.userId.parse(req.query.userId)));
+      const userId = programInput.shape.userId.parse(req.query.userId);
+      res.json(req.query.household === '1' ? await householdPrograms(userId) : await listPrograms(userId));
     } catch (err) { next(err); }
   });
 
   router.post('/programs', async (req, res, next) => {
     try {
-      const program = req.body?.action ? await changeProgram(req.body) : req.body?.libraryId != null ? await enrollLibraryProgram(req.body) : await createProgram(req.body);
+      const program = req.body?.householdId != null ? await enrollHouseholdProgram(req.body) :
+        req.body?.action ? await changeProgram(req.body) : req.body?.libraryId != null ? await enrollLibraryProgram(req.body) : await createProgram(req.body, req.body?.household === true);
       bridge.broadcastToClients({ type: 'templates_updated' });
       res.status(201).json(program);
     } catch (err) {
@@ -1128,9 +1127,10 @@ const PUBLIC_USER_SELECT = {
       }
       const supportsTargets = req.get('X-Swonal-Program-Targets') === '1';
       const session = await prisma.$transaction(async tx => {
-        if (parsed.templateId && !supportsTargets) {
-          const template = await tx.workoutTemplate.findUnique({ where: { id: parsed.templateId } });
-          if (template && requiresProgramTargetsJson(template.blocksJson)) return null;
+        if (parsed.templateId) {
+          const stored = await tx.workoutTemplate.findUnique({ where: { id: parsed.templateId } });
+          const [template] = await resolveWorkouts(tx, stored ? [stored] : []);
+          if (stored && (!template || (!supportsTargets && requiresProgramTargetsJson(template.blocksJson)))) return null;
         }
         const programClocks = parsed.templateId ? await programClock(tx) : null;
         return tx.workoutSession.create({

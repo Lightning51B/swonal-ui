@@ -1,6 +1,16 @@
 # Training programs
 
-A program belongs to one lifter. Each training day points to a saved routine, including its blocks, exercises and weight settings. The same routine can appear on multiple days. Changes you make to that routine apply the next time you use it. Archive a routine to hide it from the main list while keeping it usable in programs. Deleting it makes that day unavailable.
+## Household programs and workouts
+
+Select the profile that will train. In the trainer’s program library, choose **Household**. In Companion, open **Builder → Household programs**. Choose **Enroll** to start a personal calendar. Creating a custom program also enrolls the current lifter. Enrolling again returns that lifter’s existing run. Use the calendar to resume or repeat it.
+
+Existing custom programs appear automatically. Repeats share one entry. Identically named programs created independently stay separate. Saved workouts and movements are available across the household. An author filter only changes which workouts are shown. A workout starts for the active lifter. Editing the original workout changes subsequent starts for everyone using it. Explicit weight targets and workout notes are shared, so use AUTO for individualized loads. Keep personal information out of shared descriptions.
+
+Schedules, substitutions, extras, skips, logged sets and progress belong to the individual run. Editing a definition leaves sessions already underway and completed logs intact. Archiving a workout hides it from the main list. Deleting a workout makes it unavailable to everyone.
+
+## Personal calendar
+
+Each enrollment belongs to one lifter. Each training day points to a saved routine, including its blocks, exercises and weight settings. The same routine can appear on multiple days. Changes you make to that routine apply the next time you use it. Archive a routine to hide it from the main list while keeping it usable in programs. Deleting it makes that day unavailable.
 
 ## Start from the library
 

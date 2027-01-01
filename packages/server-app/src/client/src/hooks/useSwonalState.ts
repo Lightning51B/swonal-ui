@@ -2450,7 +2450,7 @@ export function useSwonalState() {
 
   const startWorkoutTemplate = useCallback(
     async (
-      template: Pick<WorkoutTemplate, 'id' | 'name' | 'blocks'> & { userId?: string },
+      template: Pick<WorkoutTemplate, 'id' | 'name' | 'blocks'> & { userId?: string; definitionUserId?: string },
       replaceQueueOnHub = false
     ): Promise<WorkoutStartOutcome> => {
       if (requiresProgramTargets(template.blocks) && !programsAvailable) {
@@ -2507,7 +2507,7 @@ export function useSwonalState() {
       }
       try {
         if (templateSeq !== workoutRevision() && seq === workoutStartSeqRef.current) {
-          verifiedRevision = await verifyWorkoutRevision(targetUserId, template, exercises, () =>
+          verifiedRevision = await verifyWorkoutRevision(template.definitionUserId ?? targetUserId, template, exercises, () =>
             seq === workoutStartSeqRef.current && switchSeq === switchUserSeqRef.current &&
             wsRef.current?.readyState === WebSocket.OPEN &&
             startOwnerMatches(targetUserId, chosenLifterRef.current, lifterChangeSeqRef.current - lifterSeq, false));
