@@ -6,9 +6,7 @@ import { createSwonalServer, SwonalServerHandle } from '../src/server/index';
 import { createCustomWorkoutTemplate, getUserWorkouts, queueWorkoutForSession } from '../src/server/mcp/mcpServer';
 import { sweepOrphanedLifterRows } from '../src/server/services/lifterRows';
 
-// Removing a lifter takes their saved routines and friends along: the web delete, a deletion pushed by
-// a kiosk, rows older versions left live (swept at start), and every routine list in the meantime.
-describe('a removed lifter takes their routines and friends along', () => {
+describe('removed lifters leave household routines available', () => {
   let srv: SwonalServerHandle;
   let baseUrl: string;
   let seq = 0;
@@ -58,6 +56,28 @@ describe('a removed lifter takes their routines and friends along', () => {
       friends: Array<{ id: string; deletedAtMs: number | null }>;
     };
   }
+
+  it('ignores repeated legacy cascade echoes but accepts an explicit household deletion', async () => {
+    const gone = await lifterWithRows('legacy', true);
+    const stamp = Date.now() + 10000;
+    const send = async (householdDeletion?: boolean) => {
+      const response = await fetch(baseUrl + '/api/sync/push', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: 'legacy', pushedAtMs: stamp, templates: [{
+          id: gone.templateId, userId: gone.userId, name: 'Old', blocksJson: '[]',
+          updatedAtMs: stamp, deletedAtMs: stamp, householdDeletion,
+        }] }),
+      });
+      expect(response.status).toBe(200);
+    };
+    await send();
+    await send();
+    expect(await listedTemplateIds()).toContain(gone.templateId);
+    await send(true);
+    expect(await listedTemplateIds()).not.toContain(gone.templateId);
+    expect((await pullSince(0)).templates.find(t => t.id === gone.templateId))
+      .toMatchObject({ householdDeletion: true });
+  });
 
   it('a pushed lifter deletion retains shared routines and removes friends', async () => {
     const kept = await lifterWithRows('kept');

@@ -199,7 +199,9 @@ data class StoredTemplateSyncRecord(
      */
     val archivedAtMs: Long? = ARCHIVED_UNKNOWN,
     /** JSON backups store native prescriptions separately so legacy readers see an empty routine. */
-    val nativeBlocksJson: String? = null
+    val nativeBlocksJson: String? = null,
+    /** An upgraded sender distinguishes a workout deletion from a legacy profile cascade. */
+    val householdDeletion: Boolean = false
 ) {
     companion object {
         /** "The sender didn't say": the server also reads a negative value as absent. */

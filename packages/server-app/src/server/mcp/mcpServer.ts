@@ -1,4 +1,4 @@
-import { resolveWorkouts } from '../services/householdWorkouts';
+import { isWorkoutLink, resolveWorkouts } from '../services/householdWorkouts';
 import { createLibraryProgram, libraryProgramInput } from '../services/createLibraryProgram';
 import { changeSchema } from '../services/programRun';
 import { changeProgram } from '../services/programs';
@@ -431,6 +431,7 @@ export async function updateCustomWorkoutTemplate(params: {
   programTargets?: boolean;
 }) {
   return prisma.$transaction(async tx => {
+    if (isWorkoutLink(params.templateId)) throw new ProgramTargetsEditError("Edit the original household workout.");
     const existing = await tx.workoutTemplate.findFirst({
       where: { id: params.templateId, deletedAt: null },
       include: { user: true },

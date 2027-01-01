@@ -1656,6 +1656,7 @@ class SwonalDatabase(
         scheduleDays: List<Int>? = null,
         requireKnownExercises: Boolean = false
     ): WorkoutTemplate? = withTx { c ->
+        if (isWorkoutLink(templateId)) return@withTx null
         if (requireKnownExercises && blocks != null) requireKnownExercisesUnlocked(c, blocks)
         val existing = liveTemplateUnlocked(c, templateId) ?: return@withTx null
 
@@ -1777,6 +1778,7 @@ class SwonalDatabase(
      * routine doesn't exist or was deleted.
      */
     suspend fun setTemplateArchived(templateId: String, archived: Boolean): WorkoutTemplate? = withTx { c ->
+        if (isWorkoutLink(templateId)) return@withTx null
         val existing = liveTemplateUnlocked(c, templateId) ?: return@withTx null
         if ((existing.archivedAt != null) == archived) return@withTx existing
         val nowMs = System.currentTimeMillis()
@@ -1794,6 +1796,7 @@ class SwonalDatabase(
     }
 
     suspend fun deleteTemplate(templateId: String): Boolean = withTx { c ->
+        if (isWorkoutLink(templateId)) return@withTx false
         val nowMs = System.currentTimeMillis()
         c.prepare("UPDATE workout_templates SET deleted_at_ms = ?, updated_at_ms = ?, dirty_sync = 1 WHERE id = ? AND deleted_at_ms IS NULL")
             .useStmt { s ->

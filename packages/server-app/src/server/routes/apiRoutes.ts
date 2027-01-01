@@ -1,4 +1,4 @@
-import { resolveWorkouts } from '../services/householdWorkouts';
+import { isWorkoutLink, resolveWorkouts } from '../services/householdWorkouts';
 import { snapshotProgramLibrary } from '../services/backupService';
 import { requiresProgramTargetsJson, PROGRAM_TARGETS_TRAINER_NOTICE } from '../../routineCompatibility';
 import express, { Response, Router } from 'express';
@@ -1000,6 +1000,10 @@ const PUBLIC_USER_SELECT = {
   });
 
   router.delete('/templates/:id', async (req, res, next) => {
+    if (isWorkoutLink(req.params.id)) {
+      res.status(409).json({ error: 'Delete the original household workout instead.' });
+      return;
+    }
     try {
       const existing = await prisma.workoutTemplate.findFirst({
         where: { id: req.params.id, deletedAt: null },

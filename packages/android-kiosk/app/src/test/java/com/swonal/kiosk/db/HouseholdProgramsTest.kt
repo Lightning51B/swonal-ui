@@ -16,9 +16,21 @@ class HouseholdProgramsTest {
             val plan = db.createProgram(TrainingProgram(b, "Push", listOf(listOf(workout.id))), household = true)
             val third = db.enrollHouseholdProgram(c, plan.id)
             assertEquals(workout.id, db.enrollHouseholdProgram(a, plan.id).weeks.single().single())
+            val link = third.weeks.single().single()
+            assertEquals(null, db.updateTemplate(link, name = "Hidden edit"))
+            assertEquals(null, db.setTemplateArchived(link, false))
+            assertFalse(db.deleteTemplate(link))
             db.updateTemplate(workout.id, name = "Chest press")
+            assertTrue(db.deleteUser(a))
+            val deleted = db.collectSyncPushRequest().templates.single { it.id == workout.id }.copy(
+                updatedAtMs = System.currentTimeMillis() + 1000, deletedAtMs = System.currentTimeMillis()
+            )
+            repeat(2) {
+                db.applyPulledSync(SyncPullResponse(serverTimeMs = deleted.updatedAtMs, templates = listOf(deleted)))
+            }
             assertEquals("Chest press", db.getTemplateById(third.weeks.single().single())?.name)
-            db.deleteTemplate(workout.id)
+            db.applyPulledSync(SyncPullResponse(serverTimeMs = deleted.updatedAtMs,
+                templates = listOf(deleted.copy(householdDeletion = true))))
             assertEquals(null, db.getTemplateById(third.weeks.single().single()))
         }
     }

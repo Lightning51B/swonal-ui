@@ -1,4 +1,4 @@
-import { resolveWorkouts } from './householdWorkouts';
+import { isWorkoutLink, resolveWorkouts } from './householdWorkouts';
 import type { WorkoutTemplate } from '@prisma/client';
 import { prisma } from '../db';
 import { LIVE_SESSION } from './historyEdits';
@@ -135,6 +135,7 @@ export async function listWorkoutTemplates(opts: {
  * routine doesn't exist or was deleted.
  */
 export async function setTemplateArchived(templateId: string, archived: boolean): Promise<WorkoutTemplate | null> {
+  if (isWorkoutLink(templateId)) return null;
   const existing = await prisma.workoutTemplate.findFirst({ where: { id: templateId, deletedAt: null } });
   if (!existing) return null;
   if (archived === (existing.archivedAt !== null)) return existing;

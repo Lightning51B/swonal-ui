@@ -16,7 +16,7 @@ internal fun workoutLinkId(user: String, source: String): String {
     return LINK_PREFIX + UUID.nameUUIDFromBytes(key.toByteArray()).toString().drop(LINK_PREFIX.length)
 }
 
-private fun sourceIds(c: SQLiteConnection, rows: List<WorkoutTemplate>): Map<String,String> {
+internal fun sourceIds(c: SQLiteConnection, rows: List<WorkoutTemplate>): Map<String,String> {
     val links = rows.filter { isWorkoutLink(it.id) }
     if (links.isEmpty()) return emptyMap()
     val ids = links.map { it.id }.toSet()

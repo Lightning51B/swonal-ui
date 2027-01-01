@@ -183,6 +183,7 @@ function syncedCatalogFields(
 }
 
 const SyncTemplateSchema = z.object({
+  householdDeletion: z.boolean().optional(),
   id: z.string().min(1).max(120),
   userId: z.string().min(1).max(120),
   name: z.string().min(1).max(120),
@@ -689,6 +690,12 @@ export async function applySyncBundle(
             (!supportsProgramTargets && (requiresProgramTargetsJson(cleanBlocks) ||
               (existing && requiresProgramTargetsJson(existing.blocksJson))))) {
           rejectedTemplates.push({ id: tpl.id, name: tpl.name, unknownExerciseIds: [] });
+          continue;
+        }
+        // A pre-household kiosk sweeps live workouts automatically after seeing a deleted
+        // profile. Never let that echo remove a shared definition on this server.
+        if (!isRestore && tpl.deletedAtMs && !tpl.householdDeletion && existing && !existing.deletedAt &&
+            await tx.user.count({ where: { id: tpl.userId, deletedAt: { not: null } } })) {
           continue;
         }
         const scheduleStr = JSON.stringify(tpl.scheduleDays);
@@ -1363,6 +1370,7 @@ export async function buildPullPayload(
         updatedAt: t.updatedAt.toISOString(),
         updatedAtMs: t.updatedAt.getTime(),
         deletedAtMs: incompatible && !portableBackup ? t.updatedAt.getTime() : t.deletedAt ? t.deletedAt.getTime() : null,
+        ...(t.deletedAt ? { householdDeletion: true } : {}),
         archivedAtMs: t.archivedAt ? t.archivedAt.getTime() : null,
       };
     }),

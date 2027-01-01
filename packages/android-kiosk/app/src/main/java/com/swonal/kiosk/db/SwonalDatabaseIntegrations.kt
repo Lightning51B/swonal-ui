@@ -480,7 +480,7 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
                 description = getNullableText(s, 3), blocksJson = s.getText(4), scheduleDays = days,
                 createdAt = s.getText(6), updatedAt = s.getText(7),
                 updatedAtMs = s.getLong(8), deletedAtMs = getNullableLong(s, 9),
-                archivedAtMs = getNullableLong(s, 10)
+                archivedAtMs = getNullableLong(s, 10), householdDeletion = !s.isNull(9)
             )
         }
     }
@@ -1021,7 +1021,15 @@ suspend fun SwonalDatabase.applyPulledSync(
     if (preferRemoteOnInitialImport && remoteHasProfiles) {
         // A locally programmed routine is in use even before its first session. Keep missing
         // dependencies for the first push, including clean seed routines used by a new plan.
+        // A shared source may only be referenced indirectly through a personal workout link.
+        val sources = sourceIds(c, listTemplatesUnlocked(c)).values.toSet()
         val remoteTemplates = pull.templates.map { it.id }.toSet()
+        for (id in sources) {
+            c.prepare("UPDATE workout_templates SET dirty_sync = 1 WHERE id = ?").useStmt { s ->
+                s.bindText(1, id)
+                s.step()
+            }
+        }
         val remoteUsers = pull.users.map { it.id }.toSet()
         for (plan in readPrograms(c)) {
             if (plan.userId !in remoteUsers) {
@@ -1270,6 +1278,18 @@ suspend fun SwonalDatabase.applyPulledSync(
     // 3. Templates (LWW by updatedAtMs). archived_at_ms follows the winner too, unless the sender
     // predates archiving (field absent = ARCHIVED_UNKNOWN, ?12 = 0): then the local value stays.
     for (t in pull.templates) {
+        // Legacy servers sweep workouts on profile deletion, even on later unrelated pushes.
+        // Preserve a live local definition. An explicit restore retains its own tombstones.
+        if (!fromBackup && t.deletedAtMs != null && !t.householdDeletion) {
+            val cascade = c.prepare(
+                "SELECT 1 FROM workout_templates w JOIN users u ON u.id = w.user_id " +
+                    "WHERE w.id = ? AND w.deleted_at_ms IS NULL AND u.deleted_at_ms IS NOT NULL"
+            ).useStmt { s ->
+                s.bindText(1, t.id)
+                s.step()
+            }
+            if (cascade) continue
+        }
         val daysJson = SwonalJson.encodeToString(t.scheduleDays.filter { it in 0..6 }.distinct().sorted())
         val archivedKnown = t.archivedAtMs == null || t.archivedAtMs >= 0
         c.prepare(

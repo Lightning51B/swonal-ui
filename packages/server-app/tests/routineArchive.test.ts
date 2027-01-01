@@ -222,6 +222,11 @@ describe('Routine archive: REST, sync and MCP', () => {
     expect(await read(b)).toHaveLength(1);
     const linked = run.weeks[0][0];
     expect(linked).not.toBe(t.id);
+    const url = baseUrl + '/api/templates/' + linked;
+    expect((await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Hidden edit' }) })).status).toBe(409);
+    expect((await fetch(url, { method: 'DELETE' })).status).toBe(409);
+    expect((await post('/api/templates/' + linked + '/unarchive')).status).toBe(404);
     expect(run.weeks).toEqual([[linked,linked]]);
     const updated = block(exerciseId);
     updated.items[0].targetReps = 12;
