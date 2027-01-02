@@ -2,6 +2,15 @@
 
 Short, human-readable release notes for Swonal UI. Each version section below is automatically published to GitHub Releases and displayed inside the Android Kiosk **App Update** dialog.
 
+## [2.65.1](https://github.com/brombomb/swonal-ui/compare/v2.65.0...v2.65.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **kiosk:** connect a watch reliably and keep it paired ([#488](https://github.com/brombomb/swonal-ui/issues/488)) ([438752b](https://github.com/brombomb/swonal-ui/commit/438752b66eb3c7fd9896eee626877da0164a32ec))
+* **kiosk:** keep the bar after a daemon restart when the server echoes it ([#524](https://github.com/brombomb/swonal-ui/issues/524)) ([16b484d](https://github.com/brombomb/swonal-ui/commit/16b484daf76b8639888ebff863858331f9f3333a))
+* show the cables' real speed on the workout screen ([#523](https://github.com/brombomb/swonal-ui/issues/523)) ([281c502](https://github.com/brombomb/swonal-ui/commit/281c502bcb4fb3638d573a1aaab0fc53051ce1f7))
+
 ## [2.65.0](https://github.com/brombomb/swonal-ui/compare/v2.64.0...v2.65.0) (2027-01-01)
 
 
