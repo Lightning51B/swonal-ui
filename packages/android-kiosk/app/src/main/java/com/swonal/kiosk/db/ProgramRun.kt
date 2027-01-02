@@ -308,15 +308,19 @@ internal suspend fun SwonalDatabase.interruptedSession(plan: TrainingProgram): S
         val index = plans.indexOfFirst { it.id == plan.id }
         if (index < 0 || runs[index].status != "active" || plans[index].completed != plan.completed ||
             plans[index].nextActiveTemplateId() != templateId) return@withDb null
+        val source = if (isWorkoutLink(templateId)) {
+            sourceIds(c, mapOf(templateId to plan.userId))[templateId] ?: return@withDb null
+        } else templateId
         // A fast peer can finish a previous run after the local restart in
         // wall time. Only a completion in this run can supersede its prefix.
         val lastCompletion = c.prepare("""
             SELECT started_at, program_clocks, completed_at FROM workout_sessions
-            WHERE user_id=? AND template_id=? AND completed_at IS NOT NULL AND deleted_at_ms IS NULL
+            WHERE user_id=? AND template_id IN (?, ?) AND completed_at IS NOT NULL AND deleted_at_ms IS NULL
             ORDER BY completed_at DESC
         """.trimIndent()).useStmt {
             it.bindText(1, plan.userId)
             it.bindText(2, templateId)
+            it.bindText(3, source)
             while (it.step()) {
                 val started = IsoTime.parseUtcMs(it.getText(0))
                 val clocks = if (it.isNull(1)) null else it.getText(1)
@@ -327,7 +331,7 @@ internal suspend fun SwonalDatabase.interruptedSession(plan: TrainingProgram): S
         }
         c.prepare("""
             SELECT w.id,w.started_at,w.program_clocks FROM workout_sessions w
-            WHERE w.user_id=? AND w.template_id=? AND w.completed_at IS NULL
+            WHERE w.user_id=? AND w.template_id IN (?, ?) AND w.completed_at IS NULL
               AND w.deleted_at_ms IS NULL AND w.prepared=0
               AND EXISTS (SELECT 1 FROM set_logs l WHERE l.session_id=w.id AND l.deleted_at_ms IS NULL)
               AND NOT EXISTS (SELECT 1 FROM set_logs l WHERE l.session_id=w.id AND l.user_id<>w.user_id)
@@ -335,6 +339,7 @@ internal suspend fun SwonalDatabase.interruptedSession(plan: TrainingProgram): S
         """.trimIndent()).useStmt {
             it.bindText(1,plan.userId)
             it.bindText(2,templateId)
+            it.bindText(3, source)
             while (it.step()) {
                 val started = IsoTime.parseUtcMs(it.getText(1))
                 if (started <= lastCompletion) break

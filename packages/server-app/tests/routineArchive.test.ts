@@ -103,18 +103,21 @@ describe('Routine sort orders (server and web share them)', () => {
 
   it('a completed session moves its routine\'s lastCompletedAt forward right away', () => {
     const list = [
-      { id: 'a', lastCompletedAt: '2026-12-01T10:00:00.000Z' },
-      { id: 'b', lastCompletedAt: null },
+      { userId: 'a', id: 'a', lastCompletedAt: '2026-12-01T10:00:00.000Z' },
+      { userId: 'a', id: 'b', lastCompletedAt: null },
     ];
-    const done = applyCompletedSession(list, { templateId: 'b', completedAt: '2026-12-05T10:00:00.000Z' });
+    const done = applyCompletedSession(list, { userId: 'a', templateId: 'b', completedAt: '2026-12-05T10:00:00.000Z' });
     expect(done.map((t) => t.lastCompletedAt)).toEqual(['2026-12-01T10:00:00.000Z', '2026-12-05T10:00:00.000Z']);
     // So "Recently done" puts it first.
     const named = done.map((t) => ({ ...t, name: t.id, createdAt: '2026-11-01T00:00:00.000Z' }));
     expect(names(clientSortRoutines(named, 'recent'))).toEqual(['b', 'a']);
     // An older completion, a free lift (no routine) or no completion time changes nothing.
-    expect(applyCompletedSession(list, { templateId: 'a', completedAt: '2026-11-01T10:00:00.000Z' })).toBe(list);
-    expect(applyCompletedSession(list, { templateId: null, completedAt: '2026-12-05T10:00:00.000Z' })).toBe(list);
-    expect(applyCompletedSession(list, { templateId: 'b', completedAt: null })).toBe(list);
+    expect(applyCompletedSession(list, { userId: 'a', templateId: 'a', completedAt: '2026-11-01T10:00:00.000Z' })).toBe(list);
+    expect(applyCompletedSession(list, { userId: 'a', templateId: null, completedAt: '2026-12-05T10:00:00.000Z' })).toBe(list);
+    expect(applyCompletedSession(list, { userId: 'a', templateId: 'b', completedAt: null })).toBe(list);
+    expect(applyCompletedSession(list, {
+      userId: 'other', templateId: 'b', completedAt: '2026-12-05T10:00:00.000Z',
+    })).toBe(list);
     expect(applyCompletedSession(list, null)).toBe(list);
   });
 
@@ -197,6 +200,23 @@ describe('Routine archive: REST, sync and MCP', () => {
     }
     // A session that was never finished doesn't count as "done".
     await prisma.workoutSession.create({ data: { userId: USER_ID, templateId: ids.newer, startedAt: new Date() } });
+  });
+
+  it('keeps another lifter’s completion out of the author’s last done date', async () => {
+    const other = await prisma.user.create({ data: { name: 'Guest' } });
+    const session = await prisma.workoutSession.create({
+      data: { userId: other.id, templateId: ids.newer, completedAt: new Date() },
+    });
+    try {
+      expect((await list()).find((t) => t.id === ids.newer)?.lastCompletedAt).toBeNull();
+      const archived = await post('/api/templates/' + ids.newer + '/archive');
+      expect(archived.status).toBe(200);
+      expect((await archived.json()).lastCompletedAt).toBeNull();
+    } finally {
+      await post('/api/templates/' + ids.newer + '/unarchive');
+      await prisma.workoutSession.delete({ where: { id: session.id } });
+      await prisma.user.delete({ where: { id: other.id } });
+    }
   });
 
   it('shares base weeks without copying progression or losing history after an edit', async () => {

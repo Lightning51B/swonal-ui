@@ -16,11 +16,16 @@ internal fun workoutLinkId(user: String, source: String): String {
     return LINK_PREFIX + UUID.nameUUIDFromBytes(key.toByteArray()).toString().drop(LINK_PREFIX.length)
 }
 
-internal fun sourceIds(c: SQLiteConnection, rows: List<WorkoutTemplate>): Map<String,String> {
-    val links = rows.filter { isWorkoutLink(it.id) }
-    if (links.isEmpty()) return emptyMap()
-    val ids = links.map { it.id }.toSet()
-    val owners = links.map { it.userId }.distinct()
+internal fun matchesProgramWorkout(user: String, expected: String?, actual: String?): Boolean =
+    expected != null && actual != null && (expected == actual ||
+        (isWorkoutLink(expected) && !isWorkoutLink(actual) && workoutLinkId(user, actual) == expected))
+
+internal fun sourceIds(c: SQLiteConnection, rows: List<WorkoutTemplate>): Map<String, String> =
+    sourceIds(c, rows.filter { isWorkoutLink(it.id) }.associate { it.id to it.userId })
+
+internal fun sourceIds(c: SQLiteConnection, linkOwners: Map<String, String>): Map<String, String> {
+    if (linkOwners.isEmpty()) return emptyMap()
+    val owners = linkOwners.values.distinct()
     val sources = mutableMapOf<String, String>()
     c.prepare("SELECT id FROM workout_templates WHERE deleted_at_ms IS NULL").useStmt { s ->
         while (s.step()) {
@@ -28,7 +33,7 @@ internal fun sourceIds(c: SQLiteConnection, rows: List<WorkoutTemplate>): Map<St
             if (isWorkoutLink(source)) continue
             for (owner in owners) {
                 val key = workoutLinkId(owner, source)
-                if (key in ids) sources[key] = source
+                if (linkOwners[key] == owner) sources[key] = source
             }
         }
     }

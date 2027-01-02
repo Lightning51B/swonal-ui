@@ -2781,7 +2781,7 @@ class SwonalDatabase(
          * A workout deleted in History doesn't count.
          */
         private const val LAST_COMPLETED_COLUMN =
-            "(SELECT MAX(ws.completed_at) FROM workout_sessions ws WHERE ws.template_id = wt.id AND ws.completed_at IS NOT NULL " +
+            "(SELECT MAX(ws.completed_at) FROM workout_sessions ws WHERE ws.template_id = wt.id AND ws.user_id = wt.user_id AND ws.completed_at IS NOT NULL " +
                 "AND ws.deleted_at_ms IS NULL)"
 
         /** Number of columns in [TEMPLATE_COLUMNS]. */

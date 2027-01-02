@@ -4,6 +4,8 @@ import com.swonal.kiosk.model.SafetyEvent
 import android.content.Context
 import android.content.SharedPreferences
 import com.swonal.kiosk.audio.SwonalSoundEngine
+import com.swonal.kiosk.db.TrainingProgram
+import com.swonal.kiosk.db.createProgram
 import com.swonal.kiosk.db.collectSyncPushRequest
 import com.swonal.kiosk.db.markAllLocalDataDirtyForInitialPush
 import com.swonal.kiosk.db.markProgramLinkedSessionsDirty
@@ -11345,7 +11347,12 @@ class StepChangeWeightOffTest {
     }
 
     @Test
-    fun `an AUTO set resumed on Side 2 in the same run keeps its Side 1's safety cutout`() = withRepo {
+    fun `an AUTO set resumed on Side 2 in the same run keeps its Side 1's safety cutout`() = checkSideResume(false)
+
+    @Test
+    fun `resuming a shared source through its enrollment link keeps the safety cutout`() = checkSideResume(true)
+
+    private fun checkSideResume(shared: Boolean) = withRepo {
         startRepo()
         val alex = userId("Alex")
         val bench = repo.uiStateFlow.value.exercises.first { it.name == "Bench Press" }
@@ -11353,11 +11360,16 @@ class StepChangeWeightOffTest {
         withTimeout(5_000) { while (!repo.localEngine.getAutoAdjustWeights(alex)) delay(20) }
         // A saved routine: only such a session can be resumed
         val template = repo.localEngine.createTemplate(
-            alex, "Sides", null,
+            if (shared) userId("Bea") else alex, "Sides", null,
             listOf(WorkoutBlock(items = listOf(
                 WorkoutBlockItem(bench.id, sets = 2, targetReps = 10, targetWeightLb = 45.0, autoWeight = true, perSide = true)
             )))
         )
+        val resumeTemplate = if (shared) {
+            val db = repo.localEngine.db
+            val plan = db.createProgram(TrainingProgram(alex, "Shared", listOf(listOf(template.id))), household = true)
+            requireNotNull(db.getTemplateById(plan.weeks.single().single()))
+        } else template
         fun lift(reps: Int, cutout: Boolean = false) {
             fun frame(on: Boolean, count: Int = 0) = repo.handleLocalTelemetryFrame(
                 TelemetryFrame(weightEnabled = on, repCount = count, targetWeightLb = 20.0, accessory = "HANDLES")
@@ -11370,7 +11382,7 @@ class StepChangeWeightOffTest {
         }
         val off = AtomicBoolean(false)
         whileDaemonStreamsLive(off) {
-            repo.startWorkoutTemplate(template)
+            repo.startWorkoutTemplate(template.copy(userId = alex))
             withTimeout(5_000) { while (repo.uiStateFlow.value.routineSteps.isEmpty()) delay(20) }
         }
         lift(reps = 4, cutout = true)
@@ -11383,7 +11395,7 @@ class StepChangeWeightOffTest {
             repo.selectFreeExercise(repo.uiStateFlow.value.exercises.first { it.id != bench.id })
             withTimeout(5_000) { while (repo.uiStateFlow.value.routineSteps.isNotEmpty()) delay(20) }
             repo.mirrorSessionStateForTest()
-            repo.startWorkoutTemplate(template, resumeId = sessionId)
+            repo.startWorkoutTemplate(resumeTemplate, resumeId = sessionId)
             withTimeout(5_000) { while (repo.uiStateFlow.value.routineSteps.isEmpty()) delay(20) }
         }
         assertEquals(1, repo.uiStateFlow.value.currentStepIdx)

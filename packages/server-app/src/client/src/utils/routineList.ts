@@ -110,16 +110,16 @@ export async function archiveRoutine(
  * session's completedAt (when later), so "Recently done" and "Last done" are right without waiting
  * for the next full refresh. Same list back when nothing changes.
  */
-export function applyCompletedSession<T extends Pick<WorkoutTemplate, 'id' | 'lastCompletedAt'>>(
+export function applyCompletedSession<T extends Pick<WorkoutTemplate, 'id' | 'userId' | 'lastCompletedAt'>>(
   templates: T[],
-  session: Pick<WorkoutSession, 'templateId' | 'completedAt'> | null | undefined
+  session: Pick<WorkoutSession, 'templateId' | 'userId' | 'completedAt'> | null | undefined
 ): T[] {
   const templateId = session?.templateId;
   const doneMs = ms(session?.completedAt);
   if (!templateId || Number.isNaN(doneMs)) return templates;
   let changed = false;
   const next = templates.map((t) => {
-    if (t.id !== templateId) return t;
+    if (t.id !== templateId || t.userId !== session?.userId) return t;
     const prevMs = ms(t.lastCompletedAt);
     if (!Number.isNaN(prevMs) && prevMs >= doneMs) return t;
     changed = true;

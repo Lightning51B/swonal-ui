@@ -599,6 +599,21 @@ internal suspend fun SwonalDatabase.queueProgramClockReplay(base: String): Boole
         }
     }
     if (queued || plans.isNotEmpty()) {
+        // A link stores its enrollment snapshot. Replay the current original before collecting exercises.
+        val links = mutableMapOf<String, String>()
+        c.prepare("SELECT id, user_id FROM workout_templates WHERE dirty_sync=1 AND deleted_at_ms IS NULL").useStmt { s ->
+            while (s.step()) {
+                val id = s.getText(0)
+                if (isWorkoutLink(id)) links[id] = s.getText(1)
+            }
+        }
+        c.prepare("UPDATE workout_templates SET dirty_sync=1 WHERE id=?").useStmt { stmt ->
+            for (id in sourceIds(c, links).values.toSet()) {
+                stmt.bindText(1, id)
+                stmt.step()
+                stmt.reset()
+            }
+        }
         c.execSQL("UPDATE exercises SET dirty_sync=1 WHERE id IN (SELECT exercise_id FROM set_logs WHERE dirty_sync=1)")
         c.prepare("SELECT COALESCE(native_blocks_json, blocks_json) FROM workout_templates WHERE dirty_sync=1").useStmt { rows ->
             c.prepare("UPDATE exercises SET dirty_sync=1 WHERE id=?").useStmt { stmt ->

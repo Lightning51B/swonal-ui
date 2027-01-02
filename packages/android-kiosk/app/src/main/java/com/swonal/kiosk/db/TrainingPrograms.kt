@@ -291,9 +291,7 @@ internal fun listProgramsUnlocked(c: SQLiteConnection, userId: String): List<Tra
                     val run = runs[i]
                     // Work In recognizes the owner's original and replacement library slot IDs.
                     index == i && if (owner == userId) {
-                        val expected = days[i].getOrNull(slot)
-                        val actual = s.getText(0)
-                        expected == actual || (expected != null && isWorkoutLink(expected) && workoutLinkId(userId, actual) == expected)
+                        matchesProgramWorkout(userId, days[i].getOrNull(slot), s.getText(0))
                     } else slot < days[i].size && run.libraryId != null && slot !in run.overrides &&
                             s.getText(0) in librarySlotIds(c, libraryPlanId(owner,run.libraryId), slot + 1)
                 }

@@ -2,6 +2,7 @@ package com.swonal.kiosk.net
 
 import android.os.SystemClock
 import com.swonal.kiosk.db.shelf
+import com.swonal.kiosk.db.matchesProgramWorkout
 import com.swonal.kiosk.db.ShelfEdit
 import com.swonal.kiosk.audio.SwonalSoundEngine
 import com.swonal.kiosk.db.ExerciseCatalog
@@ -11896,7 +11897,7 @@ class SwonalRepository(
                 val session=localEngine.db.getSessionWithLogs(resumeId)
                 val logs=session?.setLogs.orEmpty()
                 if(!mayResume() || session==null || session.completedAt!=null || session.userId!=uid ||
-                    session.templateId!=templateId || logs.isEmpty() || logs.size>=steps.size ||
+                    !matchesProgramWorkout(uid, templateId, session.templateId) || logs.isEmpty() || logs.size>=steps.size ||
                     logs.withIndex().any { (i,l) -> l.stepIndex!=i || l.exerciseId!=steps[i].exerciseId || l.side!=steps[i].side ||
                         (l.userId.isNotEmpty() && l.userId!=uid) }) {
                     _effectsFlow.tryEmit(KioskEffect.ShowMessage("Cannot resume this session. Check the routine and trainer connection."))

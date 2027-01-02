@@ -1039,7 +1039,7 @@ const PUBLIC_USER_SELECT = {
         }
         bridge.broadcastToClients({ type: 'templates_updated' });
         // With lastCompletedAt, like the list and the kiosk's embedded API.
-        const lastCompleted = await lastCompletedByTemplate([updated.id]);
+        const lastCompleted = await lastCompletedByTemplate([updated]);
         res.json({
           ...updated,
           blocks: JSON.parse(updated.blocksJson),

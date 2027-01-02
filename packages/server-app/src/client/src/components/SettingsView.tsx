@@ -228,7 +228,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ swonal, onAuthLock }
   const [coachTestResult, setCoachTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [coachTesting, setCoachTesting] = useState(false);
 
-  const definitions = templates.filter(t => !isWorkoutLink(t.id));
+  const definitions = templates.filter(t => !isWorkoutLink(t.id))
+    .map(t => t.userId === activeUser?.id ? t : { ...t, lastCompletedAt: null });
   const [selectedUserProgramFilter, setSelectedUserProgramFilter] = useState<string>('ALL');
   const [programActionMsg, setProgramActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [expandedProgramId, setExpandedProgramId] = useState<string | null>(null);

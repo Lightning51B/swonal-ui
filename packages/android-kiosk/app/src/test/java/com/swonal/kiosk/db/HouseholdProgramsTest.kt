@@ -7,6 +7,60 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class HouseholdProgramsTest {
+    @Test fun rollbackReplaysCurrentSourceAndItsNewExercise() = runBlocking {
+        SwonalDatabase(":memory:").use { db ->
+            val owner = db.createUser("Owner").id
+            val user = db.createUser("Member").id
+            val source = db.createTemplate(owner, "Row", null, emptyList())
+            val plan = db.createProgram(TrainingProgram(user, "Shared", listOf(listOf(source.id))), household = true)
+            val link = plan.weeks.single().single()
+            val replacement = db.createExercise("New row", "Back")
+            db.updateTemplate(source.id, blocks = listOf(WorkoutBlock(items = listOf(WorkoutBlockItem(replacement.id)))))
+            val session = db.createSession(user, link)
+            db.markSessionCompleted(session.id)
+            db.markPushedClean(db.collectSyncPushRequest())
+            assertTrue(db.collectSyncPushRequest().templates.isEmpty())
+            repeat(2) {
+                assertTrue(db.queueProgramClockReplay("rollback"))
+                val replay = db.collectSyncPushRequest()
+                assertTrue(replay.templates.map { it.id }.containsAll(listOf(link, source.id)))
+                assertTrue(replay.exercises.any { it.id == replacement.id })
+                assertTrue(replay.lifterProfiles.any { it.id == owner })
+                assertTrue(replay.sessions.any { it.id == session.id })
+            }
+        }
+    }
+
+    @Test fun interruptedSourceAndLinkShareTheCompletionCutoffForRepeatedSlots() = runBlocking {
+        SwonalDatabase(":memory:").use { db ->
+            val owner = db.createUser("Owner").id
+            val user = db.createUser("Member").id
+            val exercise = db.createExercise("Shared row", "Back")
+            val source = db.createTemplate(owner, "Row", null, emptyList())
+            val plan = db.createProgram(TrainingProgram(user, "Repeat", listOf(listOf(source.id, source.id))), household = true)
+            val link = plan.weeks.single().first()
+            suspend fun start(lifter: String, id: String): String {
+                val session = db.createSession(lifter, id)
+                db.insertSetAndEvaluatePr(session.id, lifter, exercise.id, 1, "standard", 0, 10.0, 8, 80.0, null, 15.0)
+                return session.id
+            }
+            start(owner, source.id)
+            assertNull(db.interruptedSession(plan))
+            val interrupted = start(user, source.id)
+            assertEquals(interrupted, db.interruptedSession(plan))
+            val finished = start(user, source.id)
+            db.markSessionCompleted(finished)
+            val next = db.listPrograms(user).single()
+            assertEquals(1, next.completed)
+            assertNull(db.interruptedSession(next))
+            assertNull(db.getTemplateById(source.id)?.lastCompletedAt)
+            assertNull(db.listTemplates(owner).single().lastCompletedAt)
+            kotlinx.coroutines.delay(10)
+            val active = start(user, link)
+            assertEquals(active, db.interruptedSession(next))
+        }
+    }
+
     @Test fun anotherHouseholdMemberCanEnrollFromAnAlreadyLinkedWorkout() = runBlocking {
         SwonalDatabase(":memory:").use { db ->
             val a = db.createUser("Alex").id

@@ -39,18 +39,19 @@ export function parseArchivedFilter(raw: unknown, fallback: ArchivedFilter): Arc
   return (ARCHIVED_FILTERS as readonly string[]).includes(v) ? (v as ArchivedFilter) : null;
 }
 
-/** When each routine was last finished: the latest completedAt of a session that used it. */
-export async function lastCompletedByTemplate(templateIds: string[]): Promise<Map<string, Date>> {
+/** Only expose the author's own completion on a definition. Other lifters have separate histories. */
+export async function lastCompletedByTemplate(templates: Pick<WorkoutTemplate, 'id' | 'userId'>[]): Promise<Map<string, Date>> {
   const out = new Map<string, Date>();
-  if (templateIds.length === 0) return out;
+  if (!templates.length) return out;
+  const owners = new Map(templates.map(t => [t.id, t.userId]));
   const rows = await prisma.workoutSession.groupBy({
-    by: ['templateId'],
+    by: ['templateId', 'userId'],
     // A workout deleted in History doesn't count as the routine's last finish.
-    where: { templateId: { in: templateIds }, completedAt: { not: null }, ...LIVE_SESSION },
+    where: { templateId: { in: [...owners.keys()] }, completedAt: { not: null }, ...LIVE_SESSION },
     _max: { completedAt: true },
   });
   for (const row of rows) {
-    if (row.templateId && row._max.completedAt) out.set(row.templateId, row._max.completedAt);
+    if (row.templateId && owners.get(row.templateId) === row.userId && row._max.completedAt) out.set(row.templateId, row._max.completedAt);
   }
   return out;
 }
@@ -123,7 +124,7 @@ export async function listWorkoutTemplates(opts: {
     },
     orderBy: { createdAt: 'desc' },
   });
-  const last = await lastCompletedByTemplate(rows.map((r) => r.id));
+  const last = await lastCompletedByTemplate(rows);
   const withLast = (await resolveWorkouts(prisma, rows)).map((r) => ({ ...r, lastCompletedAt: last.get(r.id) ?? null }));
   return sortRoutines(withLast, opts.sort ?? 'newest');
 }
