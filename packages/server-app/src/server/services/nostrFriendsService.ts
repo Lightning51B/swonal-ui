@@ -10,6 +10,7 @@ import {
 import { SimplePool, useWebSocketImplementation as usePoolWebSocket } from 'nostr-tools/pool';
 import { useWebSocketImplementation as useRelayWebSocket } from 'nostr-tools/relay';
 import { prisma } from '../db';
+import { isWorkoutLink } from './householdWorkouts';
 import { loggedSetCount } from '../setPlan';
 import { clampAssistedReps } from '../setVolume';
 import { isBlocksShape } from './exerciseValidation';
@@ -498,9 +499,10 @@ export async function publishRoutine(
   userId: string,
   templateId: string
 ): Promise<NostrEvent> {
-  const template = await prisma.workoutTemplate.findUnique({
-    where: { id: templateId },
-    include: { user: { select: { name: true } } },
+  // Enrollment snapshots can contain notes removed from the original after enrollment.
+  if (isWorkoutLink(templateId)) throw new Error('Share the original household workout instead.');
+  const template = await prisma.workoutTemplate.findFirst({
+    where: { id: templateId, deletedAt: null },
   });
   if (!template) {
     throw new Error(`Workout template not found: ${templateId}`);

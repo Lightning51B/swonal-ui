@@ -4,6 +4,7 @@ import { DEFAULT_USERS } from '../prisma/seed';
 import { prisma } from '../src/server/db';
 import { createSwonalServer, SwonalServerHandle } from '../src/server/index';
 import { closePool, publishRoutine } from '../src/server/services/nostrFriendsService';
+import { workoutLinkId } from '../src/server/services/householdWorkouts';
 import { pickExerciseByName } from '../src/server/services/sharedRoutineExercises';
 
 function block(...exerciseIds: string[]) {
@@ -82,6 +83,33 @@ describe('Shared routines resolve exercises by name across installs', () => {
       b.items.map((i) => i.exerciseId)
     );
   }
+
+  it('rejects sharing enrollment snapshots after the source is edited or deleted', async () => {
+    const userId = DEFAULT_USERS.USER_TWO_ID;
+    const original = await prisma.workoutTemplate.create({
+      data: { userId: DEFAULT_USERS.USER_ONE_ID, name: 'Press', description: 'Removed note',
+        blocksJson: JSON.stringify([block(exA.id)]) },
+    });
+    const id = workoutLinkId(userId, original.id);
+    createdTemplateIds.push(original.id, id);
+    await prisma.workoutTemplate.create({
+      data: { id, userId, name: original.name, description: original.description,
+        blocksJson: original.blocksJson, archivedAt: new Date() },
+    });
+    const before = await prisma.friendActivity.count();
+    const share = (key: string) =>
+      fetch(`${baseUrl}/api/friends/share-routine/${userId}/${key}`, { method: 'POST' });
+    await prisma.workoutTemplate.update({
+      where: { id: original.id }, data: { description: null, blocksJson: JSON.stringify([block(exB.id)]) },
+    });
+    const edited = await share(id);
+    expect(edited.status).toBe(400);
+    expect(await edited.json()).toEqual({ error: 'Share the original household workout instead.' });
+    await prisma.workoutTemplate.update({ where: { id: original.id }, data: { deletedAt: new Date() } });
+    expect((await share(id)).status).toBe(400);
+    expect((await share(original.id)).status).toBe(400);
+    expect(await prisma.friendActivity.count()).toBe(before);
+  });
 
   it('publishRoutine includes name, muscle group and accessory for each exercise, keeping the ids', async () => {
     const tpl = await prisma.workoutTemplate.create({
