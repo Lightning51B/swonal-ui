@@ -21,9 +21,10 @@ export function createEngageHold(showHolding: (holding: boolean) => void) {
   return { begin, cancel };
 }
 
-/** Only a live reading received after this cutout can release the acknowledgment guard. */
+/** Recent off reports are a prerequisite for manual verification. Repeated frames can carry
+ * the same board sample, so they cannot confirm disengagement on their own. */
 export function watchCutout(
-  subscribe: (listener: (frame: OwedLoadFrame) => void) => () => void,
+  subscribe: (listener: (frame: OwedLoadFrame & { motor_state?: unknown }) => void) => () => void,
   ready: (value: boolean) => void,
 ) {
   let expires = 0;
@@ -34,7 +35,8 @@ export function watchCutout(
     expires = 0;
   }
   const unsubscribe = subscribe(frame => {
-    if (frame.snapshot || frame.link_lost || frame.weight_enabled !== false) {
+    if (frame.snapshot || frame.link_lost || frame.weight_enabled !== false ||
+        (frame.motor_state != null && frame.motor_state !== 'IDLE_WEIGHT_OFF')) {
       invalidate();
       return;
     }

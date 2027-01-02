@@ -634,17 +634,21 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     showInitialBootstrapState, telemetry.weight_enabled, swonal.safetyEvent,
   ]);
 
-  const [offConfirmed, setOffConfirmed] = useState(false);
+  const [offReported, setOffReported] = useState(false);
+  const [verifiedCutout, setVerifiedCutout] = useState<typeof swonal.safetyEvent>(null);
   const cutout = useRef<ReturnType<typeof watchCutout> | null>(null);
   useLayoutEffect(() => {
-    if (!swonal.safetyEvent || isSyncHub || !wsConnected || !daemonConnected) return;
-    const guard = watchCutout(subscribeCutoutReadings, setOffConfirmed);
+    if (!swonal.safetyEvent || isSyncHub || !wsConnected) return;
+    const guard = watchCutout(subscribeCutoutReadings, reported => {
+      setOffReported(reported);
+      if (!reported) setVerifiedCutout(null);
+    });
     cutout.current = guard;
     return () => {
       cutout.current = null;
       guard.dispose();
     };
-  }, [swonal.safetyEvent, isSyncHub, wsConnected, daemonConnected, subscribeCutoutReadings]);
+  }, [swonal.safetyEvent, isSyncHub, wsConnected, subscribeCutoutReadings]);
 
   const toggleWeight = useCallback(() => swonal.safetyEvent ? false : sendToggleWeight(),
     [swonal.safetyEvent, sendToggleWeight]);
@@ -2127,7 +2131,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
               aria-live="polite"
               className="surface-card rounded-3xl p-6 text-center space-y-4 mt-4"
             >
-              {!isSyncHub && telemetry.weight_enabled ? (
+              {!isSyncHub && telemetry.weight_enabled && tab !== 'remote' && !swonal.safetyEvent ? (
                 <button
                   type="button"
                   onClick={() => setWeightEnabled(false)}
@@ -2353,16 +2357,22 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
               {swonal.safetyEvent && (
                 <div role="alert" className="rounded-2xl border border-red-400 p-4 space-y-3">
                   <p className="font-bold break-words">Safety cutout · {swonal.safetyEvent.reason}</p>
-                  {offConfirmed ? (
+                  <p>Companion cannot confirm the weight is off. Use WEIGHT OFF and check the trainer.</p>
+                  {offReported && !telemetry.weight_enabled && (
                     <>
-                      <p>Check your setup before engaging again.</p>
-                      <button type="button" className="elevated-pill rounded-full px-5 py-3 font-bold"
-                        onClick={() => { if (cutout.current?.canAcknowledge()) swonal.clearSafetyEvent(); }}>
+                      <label className="flex gap-3 items-center py-2">
+                        <input type="checkbox" checked={verifiedCutout === swonal.safetyEvent}
+                          onChange={event => setVerifiedCutout(event.target.checked ? swonal.safetyEvent : null)}/>
+                        I verified at the trainer that the weight is off
+                      </label>
+                      <button type="button" className="elevated-pill rounded-full px-5 py-3 font-bold disabled:opacity-50"
+                        disabled={verifiedCutout !== swonal.safetyEvent}
+                        onClick={() => {
+                          if (verifiedCutout === swonal.safetyEvent && cutout.current?.canAcknowledge()) swonal.clearSafetyEvent();
+                        }}>
                         Acknowledge
                       </button>
                     </>
-                  ) : (
-                    <p>Weight off is unconfirmed. Use WEIGHT OFF and check the trainer.</p>
                   )}
                 </div>
               )}
@@ -3899,7 +3909,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
         </main>
       </div>
 
-      {!isSyncHub && (swonal.safetyEvent || (
+      {!isSyncHub && (swonal.safetyEvent || tab === 'remote' || (
         !showInitialBootstrapState && activeUser && (tab === 'profiles' || tab === 'home' || destination)
       )) && (
         <footer className="relative shrink-0 z-10 px-4 py-2 border-t border-[var(--border-subtle)]">

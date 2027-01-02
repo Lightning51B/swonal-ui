@@ -43,22 +43,24 @@ it('gates both engage gestures on cutout while keeping stop and acknowledgment s
   expect(view).toContain('const canEngage = !telemetry.weight_enabled && !swonal.safetyEvent;');
   expect(view).toContain('if (canEngage) begin(toggleWeight)');
   expect(view).toMatch(/onDoubleClick=\{\(\) => \{\s*if \(canEngage\) \{\s*cancelHoldEngage\(\);\s*toggleWeight\(\)/);
-  expect(view).toContain('if (cutout.current?.canAcknowledge()) swonal.clearSafetyEvent()');
+  expect(view).toContain('if (verifiedCutout === swonal.safetyEvent && cutout.current?.canAcknowledge()) swonal.clearSafetyEvent()');
+  expect(view).toContain('disabled={verifiedCutout !== swonal.safetyEvent}');
+  expect(view).toContain("swonal.safetyEvent || tab === 'remote' ||");
   expect(view).toMatch(/!isSyncHub && \(swonal.safetyEvent \|\| [^;]+?<footer[^;]+?setWeightEnabled\(false\)\}>WEIGHT OFF/);
   expect(view).not.toContain('Acknowledging leaves the weight off');
   expect(view).toContain('disabled={!telemetry.weight_enabled && !!swonal.safetyEvent}');
 });
 
-it('requires a fresh off reading for each cutout and invalidates stale or disconnected readings', () => {
+it('requires a recent off report for manual verification of each cutout and invalidates stale or disconnected readings', () => {
   vi.useFakeTimers();
   const ready = vi.fn();
   const unsubscribe = vi.fn();
-  let receive!: (frame: OwedLoadFrame) => void;
+  let receive!: (frame: OwedLoadFrame & { motor_state?: string }) => void;
   const start = () => watchCutout(cb => { receive = cb; return unsubscribe; }, ready);
   const guard = start();
   const off = { weight_enabled: false };
   expect(guard.canAcknowledge()).toBe(false);
-  for (const invalid of [{ ...off, link_lost: true }, { ...off, snapshot: true }, { weight_enabled: true }, {}]) {
+  for (const invalid of [{ ...off, link_lost: true }, { ...off, snapshot: true }, { weight_enabled: true }, { ...off, motor_state: 'FAULT' }, {}]) {
     receive(off);
     expect(guard.canAcknowledge()).toBe(true);
     receive(invalid);
