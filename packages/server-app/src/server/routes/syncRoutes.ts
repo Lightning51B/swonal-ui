@@ -694,7 +694,7 @@ export async function applySyncBundle(
         }
         // A pre-household kiosk sweeps live workouts automatically after seeing a deleted
         // profile. Never let that echo remove a shared definition on this server.
-        if (!isRestore && tpl.deletedAtMs && !tpl.householdDeletion && existing && !existing.deletedAt &&
+        if (tpl.deletedAtMs && !tpl.householdDeletion && existing && !existing.deletedAt &&
             await tx.user.count({ where: { id: tpl.userId, deletedAt: { not: null } } })) {
           continue;
         }
@@ -728,6 +728,7 @@ export async function applySyncBundle(
               scheduleDays: scheduleStr,
               createdAt: toSafeDate(null, tpl.createdAt),
               deletedAt,
+              householdDeletedAt: tpl.householdDeletion ? deletedAt : null,
               archivedAt: archivedAt ?? null,
             },
           });
@@ -742,6 +743,7 @@ export async function applySyncBundle(
               blocksJson: cleanBlocks,
               scheduleDays: scheduleStr,
               deletedAt,
+              householdDeletedAt: tpl.householdDeletion ? deletedAt : null,
               ...(archivedAt !== undefined ? { archivedAt } : {}),
             },
           });
@@ -1370,7 +1372,7 @@ export async function buildPullPayload(
         updatedAt: t.updatedAt.toISOString(),
         updatedAtMs: t.updatedAt.getTime(),
         deletedAtMs: incompatible && !portableBackup ? t.updatedAt.getTime() : t.deletedAt ? t.deletedAt.getTime() : null,
-        ...(t.deletedAt ? { householdDeletion: true } : {}),
+        ...(t.deletedAt && t.householdDeletedAt?.getTime() === t.deletedAt.getTime() ? { householdDeletion: true } : {}),
         archivedAtMs: t.archivedAt ? t.archivedAt.getTime() : null,
       };
     }),

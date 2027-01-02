@@ -1013,9 +1013,10 @@ const PUBLIC_USER_SELECT = {
         res.status(404).json({ error: 'Template not found' });
         return;
       }
+      const deletedAt = new Date();
       await prisma.workoutTemplate.update({
         where: { id: req.params.id },
-        data: { deletedAt: new Date() },
+        data: { deletedAt, householdDeletedAt: deletedAt },
       });
       bridge.broadcastToClients({ type: 'templates_updated' });
       res.json({ status: 'deleted', id: req.params.id });

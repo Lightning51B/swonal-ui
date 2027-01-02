@@ -469,7 +469,7 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
 
     val templates = mutableListOf<StoredTemplateSyncRecord>()
     c.prepare(
-        "SELECT id, user_id, name, description, COALESCE(native_blocks_json, blocks_json), schedule_days_json, created_at, updated_at, updated_at_ms, deleted_at_ms, archived_at_ms FROM workout_templates WHERE dirty_sync = 1"
+        "SELECT id, user_id, name, description, COALESCE(native_blocks_json, blocks_json), schedule_days_json, created_at, updated_at, updated_at_ms, deleted_at_ms, archived_at_ms, household_deleted_at_ms FROM workout_templates WHERE dirty_sync = 1"
     ).useStmt { s ->
         while (s.step()) {
             val days = getNullableText(s, 5)?.let {
@@ -480,7 +480,8 @@ suspend fun SwonalDatabase.collectSyncPushRequest(deviceId: String = "tonal-kios
                 description = getNullableText(s, 3), blocksJson = s.getText(4), scheduleDays = days,
                 createdAt = s.getText(6), updatedAt = s.getText(7),
                 updatedAtMs = s.getLong(8), deletedAtMs = getNullableLong(s, 9),
-                archivedAtMs = getNullableLong(s, 10), householdDeletion = !s.isNull(9)
+                archivedAtMs = getNullableLong(s, 10),
+                householdDeletion = !s.isNull(9) && getNullableLong(s, 11) == s.getLong(9)
             )
         }
     }
@@ -1279,8 +1280,8 @@ suspend fun SwonalDatabase.applyPulledSync(
     // predates archiving (field absent = ARCHIVED_UNKNOWN, ?12 = 0): then the local value stays.
     for (t in pull.templates) {
         // Legacy servers sweep workouts on profile deletion, even on later unrelated pushes.
-        // Preserve a live local definition. An explicit restore retains its own tombstones.
-        if (!fromBackup && t.deletedAtMs != null && !t.householdDeletion) {
+        // Preserve a live local definition even when replaying a pre-upgrade backup.
+        if (t.deletedAtMs != null && !t.householdDeletion) {
             val cascade = c.prepare(
                 "SELECT 1 FROM workout_templates w JOIN users u ON u.id = w.user_id " +
                     "WHERE w.id = ? AND w.deleted_at_ms IS NULL AND u.deleted_at_ms IS NOT NULL"
@@ -1295,8 +1296,8 @@ suspend fun SwonalDatabase.applyPulledSync(
         c.prepare(
             """
             INSERT INTO workout_templates(
-                id, user_id, name, description, blocks_json, schedule_days_json, created_at, updated_at, updated_at_ms, deleted_at_ms, dirty_sync, archived_at_ms, native_blocks_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?13)
+                id, user_id, name, description, blocks_json, schedule_days_json, created_at, updated_at, updated_at_ms, deleted_at_ms, dirty_sync, archived_at_ms, native_blocks_json, household_deleted_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?13, ?14)
             ON CONFLICT(id) DO UPDATE SET
                 archived_at_ms = CASE WHEN $tplWins AND ?12 = 1 THEN excluded.archived_at_ms ELSE workout_templates.archived_at_ms END,
                 name = CASE WHEN $tplWins THEN excluded.name ELSE workout_templates.name END,
@@ -1305,6 +1306,7 @@ suspend fun SwonalDatabase.applyPulledSync(
                 native_blocks_json = CASE WHEN $tplWins THEN excluded.native_blocks_json ELSE workout_templates.native_blocks_json END,
                 schedule_days_json = CASE WHEN $tplWins THEN excluded.schedule_days_json ELSE workout_templates.schedule_days_json END,
                 updated_at = CASE WHEN $tplWins THEN excluded.updated_at ELSE workout_templates.updated_at END,
+                household_deleted_at_ms = CASE WHEN $tplWins THEN excluded.household_deleted_at_ms ELSE workout_templates.household_deleted_at_ms END,
                 deleted_at_ms = CASE WHEN $tplWins THEN excluded.deleted_at_ms ELSE workout_templates.deleted_at_ms END,
                 updated_at_ms = CASE WHEN $tplWins THEN excluded.updated_at_ms ELSE workout_templates.updated_at_ms END,
                 dirty_sync = CASE WHEN $tplWins THEN 0 ELSE workout_templates.dirty_sync END
@@ -1321,6 +1323,7 @@ suspend fun SwonalDatabase.applyPulledSync(
             s.bindLong(9, t.updatedAtMs); bindNullableLong(s, 10, t.deletedAtMs)
             bindNullableLong(s, 11, t.archivedAtMs?.takeIf { archivedKnown })
             s.bindInt(12, if (archivedKnown) 1 else 0)
+            bindNullableLong(s, 14, t.deletedAtMs?.takeIf { t.householdDeletion })
             s.step()
         }
     }
@@ -1572,14 +1575,15 @@ suspend fun SwonalDatabase.exportRestoreBundle(): RestoreBundleDto = withDb { c 
         }
     }
     val templates = mutableListOf<StoredTemplateSyncRecord>()
-    c.prepare("SELECT id, user_id, name, description, blocks_json, schedule_days_json, created_at, updated_at, updated_at_ms, deleted_at_ms, archived_at_ms, native_blocks_json FROM workout_templates").useStmt { s ->
+    c.prepare("SELECT id, user_id, name, description, blocks_json, schedule_days_json, created_at, updated_at, updated_at_ms, deleted_at_ms, archived_at_ms, native_blocks_json, household_deleted_at_ms FROM workout_templates").useStmt { s ->
         while (s.step()) {
             val days = getNullableText(s, 5)?.let { runCatching { SwonalJson.decodeFromString<List<Int>>(it) }.getOrDefault(emptyList()) }.orEmpty()
             templates += StoredTemplateSyncRecord(
                 id = s.getText(0), userId = s.getText(1), name = s.getText(2), description = getNullableText(s, 3),
                 blocksJson = s.getText(4), scheduleDays = days, createdAt = s.getText(6), updatedAt = s.getText(7),
                 updatedAtMs = s.getLong(8), deletedAtMs = getNullableLong(s, 9), archivedAtMs = getNullableLong(s, 10),
-                nativeBlocksJson = getNullableText(s, 11)
+                nativeBlocksJson = getNullableText(s, 11),
+                householdDeletion = !s.isNull(9) && getNullableLong(s, 12) == s.getLong(9)
             )
         }
     }

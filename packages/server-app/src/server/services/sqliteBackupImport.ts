@@ -409,6 +409,8 @@ async function readAndroidKioskDb(
         updatedAt: toIsoString(r.updated_at),
         updatedAtMs: toEpochMs(r.updated_at_ms),
         deletedAtMs: toNullableEpochMs(r.deleted_at_ms),
+        ...(r.household_deleted_at_ms != null && toNullableEpochMs(r.household_deleted_at_ms) === toNullableEpochMs(r.deleted_at_ms)
+          ? { householdDeletion: true } : {}),
         ...(cols.has('archived_at_ms') ? { archivedAtMs: toNullableEpochMs(r.archived_at_ms) } : {}),
       });
     }
@@ -636,6 +638,8 @@ async function readServerPrismaDb(
         updatedAt: toIsoString(r.updatedAt),
         updatedAtMs: toEpochMs(r.updatedAt),
         deletedAtMs: toNullableEpochMs(r.deletedAt),
+        ...(r.householdDeletedAt != null && toNullableEpochMs(r.householdDeletedAt) === toNullableEpochMs(r.deletedAt)
+          ? { householdDeletion: true } : {}),
         ...(cols.has('archivedAt') ? { archivedAtMs: toNullableEpochMs(r.archivedAt) } : {}),
       });
     }

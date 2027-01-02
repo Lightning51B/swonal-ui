@@ -325,6 +325,8 @@ class SwonalDatabase(
         // Existing installs: archived routines (NULL = not archived; hidden from the main list, not deleted).
         ensureColumnUnlocked(c, "workout_templates", "archived_at_ms", "INTEGER")
         ensureColumnUnlocked(c, "workout_templates", "native_blocks_json", "TEXT")
+        // A prior version may have queued a profile cascade. Never infer intent from deleted_at_ms.
+        ensureColumnUnlocked(c, "workout_templates", "household_deleted_at_ms", "INTEGER")
         migrateNativeTemplateBlocks(c)
         c.execSQL(
             """
@@ -1798,7 +1800,7 @@ class SwonalDatabase(
     suspend fun deleteTemplate(templateId: String): Boolean = withTx { c ->
         if (isWorkoutLink(templateId)) return@withTx false
         val nowMs = System.currentTimeMillis()
-        c.prepare("UPDATE workout_templates SET deleted_at_ms = ?, updated_at_ms = ?, dirty_sync = 1 WHERE id = ? AND deleted_at_ms IS NULL")
+        c.prepare("UPDATE workout_templates SET deleted_at_ms = ?1, household_deleted_at_ms = ?1, updated_at_ms = ?2, dirty_sync = 1 WHERE id = ?3 AND deleted_at_ms IS NULL")
             .useStmt { s ->
                 s.bindLong(1, nowMs)
                 s.bindLong(2, nowMs)

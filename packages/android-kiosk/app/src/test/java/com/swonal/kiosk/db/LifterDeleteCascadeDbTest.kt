@@ -9,10 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 
-/**
- * Removing a lifter takes their saved routines and friends with them, on every path: the kiosk's own
- * delete, rows left behind by older versions (swept at open), and a lifter's deletion arriving by pull.
- */
+/** Personal friends follow a removed lifter. Household workouts remain available. */
 class LifterDeleteCascadeDbTest {
 
     private data class Row(val deletedAtMs: Long?, val updatedAtMs: Long, val dirty: Boolean)
@@ -43,6 +40,54 @@ class LifterDeleteCascadeDbTest {
             "INSERT INTO friends(id, user_id, npub, pubkey_hex, display_name, created_at, updated_at, updated_at_ms) VALUES " +
                 "('f-$userId', '$userId', 'npub-$userId', 'hex-$userId', 'Friend of $userId', 'x', 'x', 1)"
         )
+    }
+
+    @Test
+    fun pendingLegacyCascadeSurvivesUpgradeWithoutAcquiringDeletionIntent() = runBlocking {
+        val dir = Files.createTempDirectory("household-upgrade-").toFile()
+        try {
+            val path = dir.resolve("legacy.db").path
+            SwonalDatabase(path).use { old ->
+                old.insertUser("gone", deletedAtMs = 10)
+                old.insertUser("keep")
+                old.insertOwnedRows("gone")
+                old.exec("ALTER TABLE workout_templates DROP COLUMN household_deleted_at_ms")
+                old.exec("UPDATE workout_templates SET deleted_at_ms=20, updated_at_ms=20, dirty_sync=1")
+            }
+            memoryDb().use { peer ->
+                peer.insertUser("gone", deletedAtMs = 10)
+                peer.insertUser("keep")
+                peer.insertOwnedRows("gone")
+                peer.exec("UPDATE workout_templates SET name='Edited', updated_at_ms=15")
+                val plan = peer.createProgram(TrainingProgram("keep", "Shared", listOf(listOf("t-gone"))), household = true)
+                val link = plan.weeks.single().single()
+                repeat(2) {
+                    SwonalDatabase(path).use { upgraded ->
+                        val pending = upgraded.collectSyncPushRequest().templates.single { it.id == "t-gone" }
+                        assertEquals(20L, pending.deletedAtMs)
+                        assertTrue(!pending.householdDeletion)
+                        val backup = upgraded.exportRestoreBundle().templates.single { it.id == pending.id }
+                        assertTrue(!backup.householdDeletion)
+                        peer.applyPulledSync(SyncPullResponse(serverTimeMs = 21, templates = listOf(pending)))
+                        peer.applyPulledSync(SyncPullResponse(serverTimeMs = 21, templates = listOf(backup)), fromBackup = true)
+                        assertEquals("Edited", peer.getTemplateById(link)?.name)
+                    }
+                }
+                assertTrue(peer.deleteTemplate("t-gone"))
+                val explicit = peer.collectSyncPushRequest().templates.single { it.id == "t-gone" }
+                assertTrue(explicit.householdDeletion)
+                SwonalDatabase(path).use { it.applyPulledSync(SyncPullResponse(serverTimeMs = 22, templates = listOf(explicit))) }
+                SwonalDatabase(path).use { upgraded ->
+                    assertTrue(upgraded.exportRestoreBundle().templates.single { it.id == "t-gone" }.householdDeletion)
+                    upgraded.markAllLocalDataDirtyForInitialPush()
+                    assertTrue(upgraded.collectSyncPushRequest().templates.single { it.id == "t-gone" }.householdDeletion)
+                    upgraded.exec("UPDATE workout_templates SET deleted_at_ms=99 WHERE id='t-gone'")
+                    assertTrue(!upgraded.collectSyncPushRequest().templates.single { it.id == "t-gone" }.householdDeletion)
+                }
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     private fun memoryDb() = SwonalDatabase(":memory:")

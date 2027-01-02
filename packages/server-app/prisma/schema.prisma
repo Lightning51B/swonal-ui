@@ -130,6 +130,8 @@ model WorkoutTemplate {
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @default(now()) @updatedAt
   deletedAt    DateTime?
+  // Only a matching timestamp identifies an intentional household deletion. Legacy sweeps leave this null.
+  householdDeletedAt DateTime?
   archivedAt   DateTime?        // Archived: hidden from the main routine list, still startable and restorable (not a delete)
   sessions     WorkoutSession[]
 }

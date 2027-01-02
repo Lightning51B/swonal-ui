@@ -257,7 +257,7 @@ export async function ensureHouseholdThemeTable(
 }
 
 /** WorkoutTemplate columns added after the first release, as `prisma db push` creates them (nullable). */
-const TEMPLATE_COLUMNS: ReadonlyArray<readonly [name: string, sqlType: string]> = [['archivedAt', 'DATETIME']];
+const TEMPLATE_COLUMNS: ReadonlyArray<readonly [name: string, sqlType: string]> = [['archivedAt', 'DATETIME'], ['householdDeletedAt', 'DATETIME']];
 
 /**
  * Adds any missing WorkoutTemplate column from [TEMPLATE_COLUMNS], like [ensureExerciseColumns]:

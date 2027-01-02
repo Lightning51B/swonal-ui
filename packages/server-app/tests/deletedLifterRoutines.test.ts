@@ -57,6 +57,24 @@ describe('removed lifters leave household routines available', () => {
     };
   }
 
+  it('does not certify a persisted legacy cascade on pull or retry after startup', async () => {
+    const old = await lifterWithRows('pending', true);
+    await prisma.workoutTemplate.update({ where: { id: old.templateId }, data: { deletedAt: new Date() } });
+    const restarted = await createSwonalServer({ port: 0, connectDaemonWs: false });
+    await restarted.close();
+    const pulled = async (id: string) => (await pullSince(0)).templates.find(t => t.id === id);
+    for (let retry = 0; retry < 2; retry++) {
+      const row = await pulled(old.templateId);
+      expect(row?.deletedAtMs).toEqual(expect.any(Number));
+      expect(row).not.toHaveProperty('householdDeletion');
+    }
+    const live = await lifterWithRows('explicit', true);
+    expect((await fetch(baseUrl + '/api/templates/' + live.templateId, { method: 'DELETE' })).status).toBe(200);
+    expect(await pulled(live.templateId)).toMatchObject({ householdDeletion: true });
+    await prisma.workoutTemplate.update({ where: { id: live.templateId }, data: { deletedAt: new Date(42) } });
+    expect(await pulled(live.templateId)).not.toHaveProperty('householdDeletion');
+  });
+
   it('ignores repeated legacy cascade echoes but accepts an explicit household deletion', async () => {
     const gone = await lifterWithRows('legacy', true);
     const stamp = Date.now() + 10000;

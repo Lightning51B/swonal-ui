@@ -1,3 +1,4 @@
+import { extractRestoreBundleFromSqlite } from '../src/server/services/sqliteBackupImport';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -614,6 +615,7 @@ describe('WorkoutTemplate.archivedAt added at startup (no prisma db push)', () =
     url = `file:${path.join(tmpDir, 'old.db')}`;
     runPrisma(['db', 'push', '--skip-generate'], { ...process.env, DATABASE_URL: url });
     db = new PrismaClient({ datasources: { db: { url } } });
+    await db.$executeRawUnsafe('ALTER TABLE "WorkoutTemplate" DROP COLUMN "householdDeletedAt"');
     await db.$executeRawUnsafe('ALTER TABLE "WorkoutTemplate" DROP COLUMN "archivedAt"');
     await db.$executeRawUnsafe('DROP INDEX "WorkoutSession_templateId_completedAt_idx"');
     await db.$executeRawUnsafe(`INSERT INTO "User" ("id", "name", "createdAt", "updatedAt") VALUES ('u1', 'Old', 1000, 1000)`);
@@ -627,8 +629,20 @@ describe('WorkoutTemplate.archivedAt added at startup (no prisma db push)', () =
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('adds the column as nullable, keeps the rows (not archived), and runs once', async () => {
-    expect(await ensureTemplateColumns(db, () => {})).toEqual(['archivedAt']);
+  it('adds nullable columns once and preserves legacy deletion intent through SQLite backups', async () => {
+    await db.$executeRawUnsafe(`UPDATE "User" SET "deletedAt"=1500 WHERE id='u1'`);
+    await db.$executeRawUnsafe(`UPDATE "WorkoutTemplate" SET "deletedAt"=2000, "updatedAt"=2000 WHERE id='t1'`);
+    expect(await ensureTemplateColumns(db, () => {})).toEqual(['archivedAt', 'householdDeletedAt']);
+    const readBackup = async () => {
+      await db.$disconnect();
+      const { bundle } = await extractRestoreBundleFromSqlite(fs.readFileSync(path.join(tmpDir, 'old.db')));
+      return bundle.templates.find(t => t.id === 't1');
+    };
+    expect((await readBackup())?.householdDeletion).toBeUndefined();
+    expect(await ensureTemplateColumns(db, () => {})).toEqual([]);
+    expect((await readBackup())?.householdDeletion).toBeUndefined();
+    await db.workoutTemplate.update({ where: { id: 't1' }, data: { householdDeletedAt: new Date(2000) } });
+    expect((await readBackup())?.householdDeletion).toBe(true);
     expect(await db.workoutTemplate.findUniqueOrThrow({ where: { id: 't1' } })).toMatchObject({
       name: 'Old routine',
       archivedAt: null,
