@@ -2,6 +2,15 @@
 
 Short, human-readable release notes for Swonal UI. Each version section below is automatically published to GitHub Releases and displayed inside the Android Kiosk **App Update** dialog.
 
+## [2.67.0](https://github.com/brombomb/swonal-ui/compare/v2.66.0...v2.67.0) (2027-01-02)
+
+
+### New Features
+
+* **kiosk:** layouts can show a widget only `when` it's useful ([#522](https://github.com/brombomb/swonal-ui/issues/522)) ([939ee4e](https://github.com/brombomb/swonal-ui/commit/939ee4eee3851fd8ecc0f48d05f7125ed887c290))
+* **kiosk:** optional rep bars card: each rep's lifting power, left and right ([#478](https://github.com/brombomb/swonal-ui/issues/478)) ([90dde9f](https://github.com/brombomb/swonal-ui/commit/90dde9f0d8dc70ecbed58fffea171e48974729bf))
+* **kiosk:** the cable bars show the lifter's own range ([#514](https://github.com/brombomb/swonal-ui/issues/514)) ([1a6facf](https://github.com/brombomb/swonal-ui/commit/1a6facf1b830524e008a2d7f4a1e3625c4a9909d))
+
 ## [2.66.0](https://github.com/brombomb/swonal-ui/compare/v2.65.1...v2.66.0) (2027-01-02)
 
 
