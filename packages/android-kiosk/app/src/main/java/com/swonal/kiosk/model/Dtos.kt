@@ -58,13 +58,17 @@ val SwonalJson = Json {
 
 @Serializable
 data class CableData(
+    /** Tenths of an inch. */
     val position: Double = 0.0,
+    /** No real speed: the daemon's stand-in that the cutoffs and rest zones are tuned on. Show [Units.cableSpeedInS]. */
     val velocity: Double = 0.0,
     /**
      * Not measured per cable: the board reports one applied weight, which each cable pulls in full. Since the daemon
      * fix this equals the frame's applied weight on both sides (weight off: 0); older daemons sent half of it.
      */
-    @SerialName("load_lb") val loadLb: Double = 0.0
+    @SerialName("load_lb") val loadLb: Double = 0.0,
+    /** How fast the cable really moves, out or in, in inches per second. Older daemons don't send it. */
+    @SerialName("speed_in_s") val speedInS: Double? = null
 )
 
 @Serializable
@@ -324,7 +328,12 @@ data class WorkoutBlockItem(
      * exercise: on for a "one-side" move ([ExerciseFields.SIDES_ONE_SIDE]), off otherwise. false opts a
      * one-side move out (one step per set); true opts any move in. See [Units.flattenTemplateBlocks].
      */
-    val perSide: Boolean? = null
+    val perSide: Boolean? = null,
+    /**
+     * "left" or "right" on an item made from a library program row for that side. Display only: it never
+     * splits, pairs or logs sets ([RoutineStep.side] does).
+     */
+    val programSide: String? = null
 )
 
 @Serializable
@@ -374,7 +383,9 @@ data class RoutineStep(
     /** 1 or 2 on the two steps of a per-side set ([WorkoutBlockItem.perSide]); null on any other step. */
     val side: Int? = null,
     /** Run-only choice for the lifter who reviewed this step. Never saved to the template. */
-    val previewAttachment: PreviewAttachment? = null
+    val previewAttachment: PreviewAttachment? = null,
+    /** "left" or "right" from a library program row ([WorkoutBlockItem.programSide]); display only. */
+    val programSide: String? = null
 ) {
     data class PreviewAttachment(val userId: String, val accessory: String)
 

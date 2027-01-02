@@ -15,8 +15,10 @@ class WorkoutLayoutTest {
         val layout = WorkoutLayout.DEFAULT
         assertTrue(layout.isDefault)
         WorkoutCard.values().forEach { card ->
-            assertEquals(CardMode.SHOWN, card.defaultMode, card.wire)
-            assertEquals(CardMode.SHOWN, layout.modeOf(card), card.wire)
+            // Rep bars is new: it starts hidden, so the default screen is unchanged
+            val expected = if (card == WorkoutCard.REP_BARS) CardMode.HIDDEN else CardMode.SHOWN
+            assertEquals(expected, card.defaultMode, card.wire)
+            assertEquals(expected, layout.modeOf(card), card.wire)
         }
         assertEquals("""{"v":1,"cards":{}}""", WorkoutLayoutCodec.encode(layout))
     }
@@ -24,7 +26,7 @@ class WorkoutLayoutTest {
     @Test
     fun `only the optional cards have a setting`() {
         assertEquals(
-            setOf("lastTime", "prLine", "symmetry", "velocity", "upNext", "routineProgress", "coach", "audio"),
+            setOf("lastTime", "prLine", "symmetry", "velocity", "repBars", "upNext", "routineProgress", "coach", "audio", "heartRate"),
             WorkoutCard.values().map { it.wire }.toSet()
         )
         WorkoutCard.values().forEach { card ->
@@ -39,7 +41,8 @@ class WorkoutLayoutTest {
     @Test
     fun `no mode makes a card bigger than today`() {
         WorkoutCard.values().forEach { card ->
-            card.modes.forEach { mode ->
+            // Rep bars swaps the telemetry row for a taller one; the dial still keeps its least size
+            if (card != WorkoutCard.REP_BARS) card.modes.forEach { mode ->
                 assertTrue(mode.footprint <= card.defaultMode.footprint, "${card.wire}: ${mode.wire}")
             }
             assertEquals(card.modes.size, card.modes.toSet().size, "${card.wire} lists a mode twice")
@@ -70,6 +73,18 @@ class WorkoutLayoutTest {
         }
         assertEquals(listOf(CardMode.BUTTON, CardMode.HIDDEN, CardMode.SHOWN, CardMode.BUTTON), seen)
         assertEquals(WorkoutLayout.DEFAULT, WorkoutLayout.DEFAULT.cycle(WorkoutCard.COACH).cycle(WorkoutCard.COACH))
+    }
+
+    @Test
+    fun `heart rate is a row, a top-bar button or hidden`() {
+        assertEquals(listOf("Shown", "Top-bar button", "Hidden"), WorkoutCard.HEART_RATE.modes.map { WorkoutCard.HEART_RATE.label(it) })
+        assertEquals("Speaker button", WorkoutCard.AUDIO.label(CardMode.BUTTON))
+        // A newer app's mode leaves the row as it is
+        val newer = """{"v":1,"cards":{"heartRate":{"mode":"dial"},"upNext":{"mode":"hidden"}}}"""
+        assertEquals(CardMode.SHOWN, WorkoutLayoutCodec.decode(newer).modeOf(WorkoutCard.HEART_RATE))
+        // A layout saved before the card existed keeps the row
+        val older = """{"v":1,"cards":{"upNext":{"mode":"hidden"}}}"""
+        assertEquals(CardMode.SHOWN, WorkoutLayoutCodec.decode(older).modeOf(WorkoutCard.HEART_RATE))
     }
 
     @Test

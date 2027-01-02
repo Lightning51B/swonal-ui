@@ -20,6 +20,7 @@ import com.swonal.kiosk.layout.ScreenPlan
 import com.swonal.kiosk.layout.TodayBox
 import com.swonal.kiosk.ui.views.LayoutBox
 import com.swonal.kiosk.ui.views.LayoutRowBox
+import com.swonal.kiosk.ui.views.RuleGate
 
 /**
  * Builds the rows of a [ScreenPlan] out of the views the activity already has: they move, so everything bound to them
@@ -359,6 +360,11 @@ internal class WorkoutScreenBuilder(private val binding: ActivityKioskBinding, p
                 }
                 take(binding.telemetryStrip)
             }
+            LayoutWidget.ARM_GRAPHS -> {
+                // Hidden on today's screen and where the layout leaves them out: hidden, they cost nothing per frame.
+                binding.armGraphs.visibility = if (widget in plan.omitted) View.GONE else View.VISIBLE
+                take(binding.armGraphs)
+            }
             LayoutWidget.HEART_RATE -> take(binding.btnHeartRatePill, height = wrap)
             LayoutWidget.COACH -> take(binding.inlineCoachRow) { marginStart = 0 }
             LayoutWidget.PROGRAM -> take(binding.programStrip, margins = noMargins())
@@ -373,7 +379,8 @@ internal class WorkoutScreenBuilder(private val binding: ActivityKioskBinding, p
                 box.setPadding(0, dp(7), 0, dp(7))
                 val row = binding.deviceVolumeRow
                 // The speaker-button popup borrows the row.
-                box.present = { row.parent === box && row.visibility != View.GONE }
+                // A layout's `when` puts a gate around the row.
+                box.present = { ((row.parent as? RuleGate) ?: row).parent === box && row.visibility != View.GONE }
             }
             // Only in the top bar's panel; in the bar itself the buttons stay where they are.
             LayoutWidget.MENU -> {

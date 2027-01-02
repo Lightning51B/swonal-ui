@@ -272,7 +272,107 @@ adb shell "cat /sys/bus/usb/devices/*/product"      # e.g. 500-0104_004 = part 5
 adb shell "su -c 'ls /data/data/com.riptlabs.mcb.service/app_tonal-clientlogs-stream-firehose-cache/KinesisRecorder/'"
 ```
 
-The stock motor service logs `MCB Device: <part>_rev<rev>  FW: <version>` at every start into that cache (base64-encoded JSON lines). It also contains your Tonal username and device serial numbers, so don't paste it anywhere public. Listening on `/dev/ttyACM0` instead only shows the firmware while the board is *unpaired*: the version announcement stops once the stock service (or the daemon) has paired with it. Reported so far: boards `500-0104_rev004` and `500-0104_rev006` with firmware `5.2.18.0`.
+The stock motor service logs `MCB Device: <part>_rev<rev>  FW: <version>` at every start into that cache (base64-encoded JSON lines). It also contains your Tonal username and device serial numbers, so don't paste it anywhere public. Listening on `/dev/ttyACM0` instead only shows the firmware while the board is *unpaired*: the version announcement stops once the stock service (or the daemon) has paired with it. Reported so far: boards `500-0104_rev004` and `500-0104_rev006` with firmware `5.2.18.0`. A `500-0104_rev004` that had missed updates had `5.2.13.0`.
+
+To print only the version history from that cache (oldest first, nothing else from the log):
+
+```bash
+MCB_LOG=$(mktemp)
+adb exec-out "su -c 'cat /data/data/com.riptlabs.mcb.service/app_tonal-clientlogs-stream-firehose-cache/KinesisRecorder/*'" > "$MCB_LOG"
+python3 - "$MCB_LOG" <<'PY'
+import base64, re, sys
+raw = open(sys.argv[1], "rb").read()
+pat = re.compile(rb"MCB Device:\s*([\w-]+)\s+FW:\s*([\d.]+)")
+last = None
+for chunk in re.finditer(rb"[A-Za-z0-9+/]{40,}={0,2}", raw):
+    data = chunk[0] + b"=" * (-len(chunk[0]) % 4)
+    try:
+        text = base64.b64decode(data)
+    except ValueError:
+        continue
+    for found in pat.findall(text):
+        if found != last:
+            print(found[0].decode(), found[1].decode())
+            last = found
+PY
+rm "$MCB_LOG"
+```
+
+The last line deletes the temporary copy, because it contains your username and serial numbers. If the script prints nothing, wait two minutes after the Tonal starts and try again.
+
+* **`5.2.18.0`:** disable the motor firmware updater too, then continue to Phase 3:
+  ```bash
+  adb shell "su -c 'pm disable com.tonal.mcb.client.firmwareclient'"
+  adb shell "su -c 'pm list packages -d'"          # confirm
+  ```
+* **Older:** stop here and follow step 3. Don't change the daemon's `expected_firmware` to get past the check.
+* **Newer:** stop here and open an issue. Swonal hasn't been tested with it.
+
+## **3\. If Your Motor Firmware Is Older Than `5.2.18.0`**
+
+> [!WARNING]
+> This worked on **one** Tonal V1 (board `500-0104_rev004`). Treat it as one data point. Don't cut the power while the system or the motor board is updating.
+
+The stock motor app (`com.riptlabs.mcb.service`) carries the motor firmware and updates the board itself. The **FW** number on Tonal's About screen is the version of that *app*, not of the board. On this Tonal the board followed the app:
+
+| About screen "FW" (motor app) | Motor board firmware |
+|---|---|
+| `4.10.30` | `5.2.13.0` |
+| `4.14.1` | `5.2.17.0` |
+| `4.16.2` | `5.2.18.0` |
+
+### Take Tonal's official update
+
+1. If you already disabled the updaters in step 1, enable them again **while you still have root**, and remove any router or DNS block:
+   ```bash
+   adb shell "su -c 'pm enable com.innocomm.otaupdate; pm enable com.tonal.apkupdater; pm enable com.tonal.fieldservice; pm enable com.tonal.mcb.client.firmwareclient'"
+   ```
+2. Write your **original** `boot.bin` back (Phase 1, step 4) and start the Tonal normally.
+3. Let the Tonal install its official update, then look at the About screen. This Tonal went from OS `rp34.1.1` to `rp35.0.5` and from FW `4.10.30` to `4.14.1`, then stayed on "Downloading" without reaching `4.16.2`.
+   * If its network check fails, look at your ad-blocking DNS. Blocking `launchdarkly.com` made the check fail here. Allowing it fixed the check, but not the stuck download.
+4. Block the Tonal's internet again.
+5. **Make a new backup in a new folder, then patch and flash the new `boot.bin`** (Phase 1, steps 3 to 5). The system update replaces `boot`, so never flash a `boot` image, original or patched, from before the update.
+   * The commands in Phase 1 all use `~/tonal-backup`. Repeating them unchanged would overwrite your original backup. Use a new folder, for example `~/tonal-backup-post-update`, in place of `~/tonal-backup` in **every** command: the dump, the size check and `gpt.txt`, the checksums, the second copy, the copy to `~/boot-to-patch.img`, and the restore if the patched boot fails.
+   * Keep the original folder, but don't restore from it on the updated system.
+6. Read the motor firmware again (step 2). If it is `5.2.18.0`, disable all four updaters again and go to Phase 3:
+   ```bash
+   adb shell "su -c 'pm disable com.innocomm.otaupdate; pm disable com.tonal.apkupdater; pm disable com.tonal.fieldservice; pm disable com.tonal.mcb.client.firmwareclient'"
+   adb shell "su -c 'pm list packages -d'"          # confirm all four are listed
+   ```
+
+### If the motor app update was downloaded but never installed
+
+Here the `4.16.2` update was already on the Tonal as an unfinished install.
+
+1. Look for it and copy it to your computer:
+   ```bash
+   adb shell "su -c 'ls -l /data/app/vmdl*.tmp/'"
+   adb exec-out "su -c 'cat /data/app/vmdl<number>.tmp/base.apk'" > staged.apk
+   adb shell "su -c 'md5sum /data/app/vmdl<number>.tmp/base.apk'"
+   md5sum staged.apk          # macOS: md5 staged.apk. Must match the line above
+   ```
+2. Check that it is complete, that it is the motor app, and that it has the same signer as the one already installed (`aapt` and `apksigner` come with the Android SDK build tools):
+   ```bash
+   unzip -tq staged.apk
+   aapt dump badging staged.apk | head -1      # expect com.riptlabs.mcb.service, versionName 4.16.2-hercules-release
+   adb shell pm path com.riptlabs.mcb.service  # prints package:<path>
+   adb pull <path> installed.apk
+   apksigner verify --print-certs staged.apk
+   apksigner verify --print-certs installed.apk
+   ```
+   The SHA-256 of the `4.16.2` file from this Tonal, to compare with yours:
+   `294be601111520c3086c55303fe8a8f1d8f3606512279edb1078c68a4ae6ccc3`
+
+   Stop if anything differs. Use only the file from your own Tonal: this repository doesn't distribute Tonal's software.
+3. Install it with the Tonal's internet still blocked:
+   ```bash
+   adb install -r staged.apk
+   ```
+   The motor switched off and on shortly afterwards. **Leave the Tonal powered on for at least 10 minutes.**
+4. Read the motor firmware again (step 2). The log here went from `5.2.17.0` to `255.255.255.255` (probably the board in the middle of its update) to `5.2.18.0`. If the last line isn't `5.2.18.0`, don't install Swonal.
+5. Disable all four updaters with the commands in step 6 of the previous section, and go to Phase 3. After the install, turn the Tonal off and on and check that `/health` shows `"firmware_version": "5.2.18.0"` with `"firmware_verified_by": "announcement"`.
+
+Don't uninstall the `4.16.2` motor app or factory-reset the Tonal afterwards. Either one brings back the older motor app from the system image, which may put its older firmware back on the board (not tested).
 
 # **Phase 3: Automated On-Device Swonal Installation (Recommended)**
 
@@ -296,6 +396,8 @@ adb -s <TONAL_LAN_IP>:5555 shell am start -n com.termux/.app.TermuxActivity
   --kiosk-apk /path/to/swonal-kiosk-vX.Y.Z.apk \
   --skip-apks
 ```
+
+**Termux needs internet for its first start.** If you blocked the Tonal's internet in Phase 2, it stays on "Installing bootstrap packages": lift the block until step 3 has finished (with the updaters disabled). If step 3 stops with `Unable to locate package python`, run `apt update` in Termux on the Tonal and run step 3 again.
 
 *(If Termux is already installed and bootstrapped on your Tonal, run a single pass without `--skip-librespot --skip-daemon`: `./scripts/install-device.sh --target <TONAL_LAN_IP>:5555 --kiosk-apk /path/to/swonal-kiosk-vX.Y.Z.apk`. Alternatively, copy the downloaded APK to `packages/device-assets/swonal-kiosk.apk` for automatic discovery without `--kiosk-apk`.)*
 

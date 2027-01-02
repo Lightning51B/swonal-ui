@@ -148,7 +148,7 @@ class WorkoutScreenLayoutXmlTest {
     fun `the rest timer takes the telemetry strip's place, never the dial's`() {
         val slot = byId("telemetrySlot")!!
         assertEquals("FrameLayout", slot.tagName)
-        assertEquals(listOf("telemetryStrip", "restTimerOverlay"), slot.children().map { it.id() })
+        assertEquals(listOf("armGraphs", "telemetryStrip", "repBarsView", "restTimerOverlay"), slot.children().map { it.id() })
         assertTrue("restTimerOverlay" !in byId("centerLoadStage")!!.descendantIds(), "the timer is over the load stage")
         // The slot always keeps the timer's height, so a rest never moves the dial, strip or no strip
         assertEquals("@dimen/kiosk_rest_timer_height", slot.getAttribute("android:minHeight"))
@@ -196,6 +196,8 @@ class WorkoutScreenLayoutXmlTest {
         val folding = Regex("""YIELDING_ROWS = intArrayOf\(([^)]*)\)""").find(source)!!.groupValues[1]
             .split(",").map { it.trim().removePrefix("R.id.") }
         val rows = byId("mainColumn")!!.children().map { it.id() }
+        // Holds the Rep bars card, taller than the strip it replaces: it has to give way to the dial
+        assertTrue("telemetrySlot" in folding)
         folding.forEach { id ->
             assertTrue(id in rows, "$id is not a row of the main column, so it can't fold")
             assertTrue("Banner" !in id, "$id is a warning")
@@ -228,7 +230,10 @@ class WorkoutScreenLayoutXmlTest {
         assertTrue("if (progress == null || mode == CardMode.HIDDEN) {" in card)
         assertTrue("return progress?.side" in card, "a hidden card must still tell the header the side")
         assertTrue("val sideStatus = renderRoutineProgress(ui)" in main)
-        assertTrue("binding.tvSidesTag.text = sideStatus?.tag ?: sidesTag" in main)
+        // The per-side status wins, then a program row's side, then the exercise's own tag
+        assertTrue("val headerTag = sideStatus?.tag ?: rowSideTag ?: sidesTag\n" in main)
+        assertTrue("val rowSideTag = SidesLabel.programTag(step?.programSide)\n" in main)
+        assertTrue("binding.tvSidesTag.text = headerTag ?: \"\"\n" in main)
         assertTrue("PerSide.SIDE_1_DONE_SHORT" in main)
     }
 
@@ -279,6 +284,42 @@ class WorkoutScreenLayoutXmlTest {
         // The other top-bar buttons are 40dp tall: the extra height must not grow the bar.
         val footprint = dp("android:layout_height") + dp("android:layout_marginTop") + dp("android:layout_marginBottom")
         assertTrue(footprint <= 40, "speaker button makes the top bar taller ($footprint dp)")
+    }
+
+    @Test
+    fun `the heart rate button is off by default, follows the lifter's name and has a fixed size`() {
+        val btn = byId("btnHeartRateTop") ?: error("no btnHeartRateTop")
+        val group = btn.parentNode as Element
+        assertEquals("topStatusBar", (group.parentNode as Element).id())
+        val inGroup = (0 until group.childNodes.length).mapNotNull { (group.childNodes.item(it) as? Element)?.id() }
+        assertEquals(listOf("profilePillsScroll", "btnHeartRateTop"), inGroup)
+        // The chips give way, never the button
+        assertEquals("true", byId("profilePillsScroll")!!.getAttribute("app:layout_constrainedWidth"))
+        assertEquals("gone", btn.getAttribute("android:visibility"))
+        fun dp(attr: String): Int = btn.getAttribute("android:$attr").ifEmpty { "0dp" }.removeSuffix("dp").toInt()
+        // 14 monospace characters at 17dp and smaller, and the bar keeps its height
+        assertTrue(dp("layout_width") >= 148)
+        assertEquals(40, dp("layout_height"))
+        // dp, not sp: the box is fixed, so a larger system font must not grow the text
+        assertTrue(btn.getAttribute("android:textSize").endsWith("dp"))
+        assertEquals("200dp", byId("tvPartnerLabel")!!.getAttribute("android:maxWidth"))
+    }
+
+    @Test
+    fun `the heart rate button opens what the row opens and follows the layout`() {
+        val activity = File("src/main/java/com/swonal/kiosk/ui/MainActivity.kt").readText()
+        assertTrue("binding.btnHeartRatePill.setOnClickListener(openHeartRate)" in activity)
+        assertTrue("binding.btnHeartRateTop.setOnClickListener(openHeartRate)" in activity)
+        val click = activity.substringAfter("val openHeartRate").substringBefore("binding.btnHeartRatePill.setOnClickListener")
+        // With the weight on it stops there: the dialog must not open over the workout.
+        val engaged = click.substringAfter("isWeightCurrentlyEngaged()", "").substringBefore("HeartRateDialog")
+        assertTrue("return@OnClickListener" in engaged)
+        val apply = activity.substringAfter("private fun applyWorkoutLayout(").substringBefore("\n    }")
+        assertTrue("btnHeartRatePill.visibility = if (heartRate == CardMode.SHOWN) View.VISIBLE else View.GONE" in apply)
+        assertTrue("btnHeartRateTop.visibility = if (heartRate == CardMode.BUTTON) View.VISIBLE else View.GONE" in apply)
+        // Room for it: Phone goes icon-only (and keeps a spoken name)
+        assertTrue("tvCompanionQr.visibility = if (heartButton) View.GONE else View.VISIBLE" in apply)
+        assertEquals("Phone", byId("btnCompanionQr")!!.getAttribute("android:contentDescription"))
     }
 
     @Test

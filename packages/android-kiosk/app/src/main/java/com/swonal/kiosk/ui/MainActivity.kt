@@ -15,6 +15,9 @@ import android.graphics.drawable.LayerDrawable
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -61,9 +64,12 @@ import com.swonal.kiosk.model.AssistedRepTracker
 import com.swonal.kiosk.model.AutoCompleteSetTimer
 import com.swonal.kiosk.model.ArmAlignmentStatus
 import com.swonal.kiosk.model.ArmPositions
+import com.swonal.kiosk.model.Exercise
 import com.swonal.kiosk.model.ArmDemoSwap
 import com.swonal.kiosk.model.ArmsAsk
 import com.swonal.kiosk.model.armsInPlace
+import com.swonal.kiosk.layout.WhenRules
+import com.swonal.kiosk.ui.views.RuleGate
 import com.swonal.kiosk.model.ArmSetupDiagram
 import com.swonal.kiosk.model.ArmSetupDiagramState
 import com.swonal.kiosk.model.OffTonal
@@ -71,6 +77,7 @@ import com.swonal.kiosk.model.CoachSuggestedAction
 import com.swonal.kiosk.model.ColorMath
 import com.swonal.kiosk.model.ModeCombos
 import com.swonal.kiosk.model.PerSide
+import com.swonal.kiosk.model.SideCue
 import com.swonal.kiosk.model.RoutineProgress
 import com.swonal.kiosk.model.SideStatus
 import com.swonal.kiosk.model.SymmetryStatus
@@ -78,7 +85,9 @@ import com.swonal.kiosk.model.TelemetryFrame
 import com.swonal.kiosk.model.Units
 import com.swonal.kiosk.model.VbtMetrics
 import com.swonal.kiosk.model.CardMode
+import com.swonal.kiosk.model.TelemetryRow
 import com.swonal.kiosk.model.WorkoutCard
+import com.swonal.kiosk.heartrate.HeartRateButtonContent
 import com.swonal.kiosk.model.WorkoutLayout
 import com.swonal.kiosk.model.WeightOffGate
 import com.swonal.kiosk.model.WorkoutLayoutGate
@@ -136,6 +145,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** How often the arm diagram's shared space is checked between telemetry frames. */
@@ -279,6 +289,7 @@ class MainActivity : AppCompatActivity() {
     /** Whether the AI coach bar can show ([KioskUiState.coachConfigured]), held like [layoutGate]. */
     private val coachBarGate = WeightOffGate(false)
     private var layoutShowsSymmetry = true
+    private val armTrace = com.swonal.kiosk.model.ArmTrace()
     private var layoutShowsVelocity = true
     private var lastTimeText: String? = null
     private var audioPopup: AudioControlsPopup? = null
@@ -290,6 +301,12 @@ class MainActivity : AppCompatActivity() {
     private var completeSetCountdownBg: LayerDrawable? = null
     private var lastAutoCompleteActive: Boolean = false
     private var lastAutoCompleteLabel: String = ""
+    /** The log button's label while no countdown runs, and what [renderSideCue] was last drawn for: both from one state. */
+    private var completeSetLabel = COMPLETE_SET_LABEL
+    private var shownSide: Int? = null
+    private var shownSideStatus: SideStatus? = null
+    /** Whether either telemetry source showed the weight on when [renderSideCue] last ran. */
+    private var sideCueEngaged = false
 
     private var profilePickerPending = false
 
@@ -497,8 +514,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        app.bleHeartRateMonitor.onKioskPaused()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        app.bleHeartRateMonitor.onKioskResumed()
         applyImmersiveFullscreen()
         com.swonal.kiosk.util.ScreenBrightnessControl.applyToWindow(window, app.prefs.screenBrightnessPct)
         // Put the lifter's DEVICE volume (and mute, or Silent Mode's 0) back: something outside Swonal
@@ -641,6 +664,7 @@ class MainActivity : AppCompatActivity() {
         }
         releaseFormDemoVideo()
         armDemoSwap.restartWait()
+        screen.gates?.rules?.restartWait()
         // The quiet wait starts over too: a layout must not change just as a lifter comes back.
         rebuildQuietTime.reset()
         screen.armDemo?.show(false)
@@ -1177,6 +1201,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvTrackTitle.typeface = sansExtraBold
         binding.tvActiveSpeaker.typeface = sansBold
         binding.tvSymmetryHeader.typeface = sansBlack
+        binding.armGraphs.setTypeface(sansBold)
         binding.tvVelocityHeader.typeface = sansBlack
         listOf(
             binding.btnModeStandard,
@@ -1441,15 +1466,17 @@ class MainActivity : AppCompatActivity() {
         binding.btnModifierPlus.setOnClickListener { repo.stepModifierPct(5) }
 
         // Heart Rate & Wearables
-        binding.btnHeartRatePill.setOnClickListener {
+        val openHeartRate = View.OnClickListener {
             if (repo.isWeightCurrentlyEngaged()) {
                 Toast.makeText(this, "Turn weight off before opening Heart Rate settings", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
+                return@OnClickListener
             }
             showDialogOnce(com.swonal.kiosk.ui.dialogs.HeartRateDialog.TAG) {
                 com.swonal.kiosk.ui.dialogs.HeartRateDialog.newInstance()
             }
         }
+        binding.btnHeartRatePill.setOnClickListener(openHeartRate)
+        binding.btnHeartRateTop.setOnClickListener(openHeartRate)
 
         // Voice Coach
         binding.btnOpenCoachModal.setOnClickListener {
@@ -1616,6 +1643,7 @@ class MainActivity : AppCompatActivity() {
         PressFeedback.attach(
             binding.btnPartnerMode,
             binding.btnAudioControls,
+            binding.btnHeartRateTop,
             binding.btnCompanionQr,
             binding.btnSwocial,
             binding.btnHistory,
@@ -1735,7 +1763,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateDeviceMuteTouchTarget() {
         val button = binding.btnDeviceMute
-        val host = binding.deviceVolumeRow.parent as? ViewGroup
+        // Past the gate of a layout's `when`, which is only as large as the row itself.
+        val row = binding.deviceVolumeRow
+        val host = ((row.parent as? RuleGate) ?: row).parent as? ViewGroup
         if (host !== deviceMuteTouchHost) {
             // The row moved (dock to popup or back): no stale delegate left behind pointing at it.
             deviceMuteTouchHost?.let { old ->
@@ -1911,10 +1941,11 @@ class MainActivity : AppCompatActivity() {
 
                 // The arm diagram's space: its one-second wait, readings going stale and the screen going to sleep
                 // happen without a telemetry frame or a state change.
-                if (screen.armDemo != null) {
+                if (screen.armDemo != null || screen.gates != null) {
                     launch {
                         while (true) {
                             updateArmDemo()
+                            updateWhenRules()
                             delay(ARM_DEMO_CHECK_MS)
                         }
                     }
@@ -1924,8 +1955,10 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     repo.telemetryFlow.collect { frame ->
                         renderTelemetryHotPath(frame, repo.uiStateFlow.value)
+                        updateArmGraphs(frame)
                         val engagedNow = frame.weightEnabled || repo.isWeightCurrentlyEngaged()
                         onWeightObserved(engagedNow)
+                        if (repo.isWeightCurrentlyEngaged() != sideCueEngaged) renderSideCue()
                         if (engagedNow) {
                             profileMenu?.dismiss()
         quickPrefsMenu?.dismiss()
@@ -1949,6 +1982,7 @@ class MainActivity : AppCompatActivity() {
                     repo.localDaemon.localTelemetry.collect { frame ->
                         val engagedNow = frame.weightEnabled || repo.isWeightCurrentlyEngaged()
                         onWeightObserved(engagedNow)
+                        if (repo.isWeightCurrentlyEngaged() != sideCueEngaged) renderSideCue()
                         if (engagedNow) {
                             profileMenu?.dismiss()
         quickPrefsMenu?.dismiss()
@@ -1976,7 +2010,16 @@ class MainActivity : AppCompatActivity() {
 
                 // 1b. −1 / +1 follow the held set count (kept after weight off, when the V1 board zeroes
                 // its counter). A StateFlow, so this only runs when the count changes.
-                launch { repo.setRepCountFlow.collect { renderRepAdjust() } }
+                launch { repo.setRepCountFlow.collect {
+                    renderRepAdjust()
+                    renderSideCue()
+                } }
+                launch {
+                    repo.cableScaleFlow.collect {
+                        binding.leftCableBar.setScale(it.leftZero, it.span)
+                        binding.rightCableBar.setScale(it.rightZero, it.span)
+                    }
+                }
 
                 // 1b*. COMPLETED REPS: the count's full reps, and beside them the reps an assist made lighter
                 // ("+3 Burnout"). The repository publishes the correction first, so the label never names
@@ -2032,7 +2075,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 launch {
-                    repo.uiStateFlow.map { it.activeUser?.id }.distinctUntilChanged().collect {
+                    // The number of lifters too: the top-bar button is shorter with more than one
+                    repo.uiStateFlow.map { it.activeUser?.id to it.users.size }.distinctUntilChanged().collect {
                         renderHeartRatePill(visibleHeartRate(repo.liveHeartRateFlow.value), app.bleHeartRateMonitor.status.value)
                     }
                 }
@@ -2054,6 +2098,9 @@ class MainActivity : AppCompatActivity() {
                             if (frame != null) repo.trainerCamera.expire(frame)
                         }
                 }
+
+                // Rep bars card: the repository works the reps out, the view draws them
+                launch { repo.repBarsFlow.collect { binding.repBarsView.update(it) } }
 
                 // 2. High-Frequency 30Hz VBT & Symmetry Metrics
                 launch {
@@ -2422,26 +2469,29 @@ class MainActivity : AppCompatActivity() {
             binding.tvWeightCenterInfo.text = centerInfo
         }
 
-        // Kiosk-wide VBT & Symmetry switch, then the lifter's layout (both halves hidden = no strip)
-        val showTelemetry = ui.telemetryDisplayMode == TelemetryDisplayMode.ALWAYS &&
-            (layoutShowsSymmetry || layoutShowsVelocity)
-        // The rest timer takes its spot, except once the weight is on again (the timer still counts). On today's
-        // screen that spot is the strip's, which it only gives back to a strip that shows.
-        val showRest = screen.restRule.showsTimer(ui.restSecondsRemaining > 0, frame.weightEnabled, showTelemetry)
+        // Kiosk-wide VBT & Symmetry switch, then the lifter's layout (both halves hidden = no strip);
+        // Rep bars takes the strip's place
+        val row = TelemetryRow.of(shownLayout, ui.telemetryDisplayMode == TelemetryDisplayMode.ALWAYS)
+        // The rest timer takes the row's spot, except once the weight is on again (the timer still counts). On today's
+        // screen that spot is the row's, which it only gives back to a row that shows.
+        val showRest = screen.restRule.showsTimer(ui.restSecondsRemaining > 0, frame.weightEnabled, row != TelemetryRow.NONE)
         val restVis = if (showRest) View.VISIBLE else View.GONE
         if (binding.restTimerOverlay.visibility != restVis) binding.restTimerOverlay.visibility = restVis
-        // INVISIBLE keeps the strip's height, so the dial below stays put
-        val stripMakesWay = screen.restRule.stripMakesWay(showRest)
-        val targetVis = if (!showTelemetry) View.GONE else if (stripMakesWay) View.INVISIBLE else View.VISIBLE
+        // INVISIBLE keeps the row's height, so the dial below stays put
+        val shown = if (screen.restRule.stripMakesWay(showRest)) View.INVISIBLE else View.VISIBLE
+        val targetVis = if (row == TelemetryRow.SYMMETRY_VELOCITY) shown else View.GONE
         if (binding.telemetryStrip.visibility != targetVis) {
             binding.telemetryStrip.visibility = targetVis
             if (targetVis == View.VISIBLE) {
                 renderVbtHotPath(app.repository.vbtFlow.value, ui)
             }
         }
+        val barsVis = if (row == TelemetryRow.REP_BARS) shown else View.GONE
+        if (binding.repBarsView.visibility != barsVis) binding.repBarsView.visibility = barsVis
 
         renderArmAlignmentBadgeIfChanged(frame, ui)
         updateArmDemo()
+        updateWhenRules()
         renderAccessoryButtonsIfChanged(frame.accessory)
         renderDynamicModeButtonsIfChanged(
             frame.profileMode,
@@ -2486,14 +2536,14 @@ class MainActivity : AppCompatActivity() {
             binding.btnCompleteSet.background = if (active) completeSetCountdownBg else completeSetIdleBg
             binding.btnCancelAutoComplete.visibility = if (active) View.VISIBLE else View.GONE
             if (!active) {
-                binding.btnCompleteSet.text = COMPLETE_SET_LABEL
+                binding.btnCompleteSet.text = completeSetLabel
                 lastAutoCompleteLabel = ""
             }
         }
         if (cd == null) return
         val now = AutoCompleteSetTimer.nowMs()
         completeSetCountdownBg?.setLevel((cd.elapsedFraction(now) * 10000f).roundToInt())
-        val label = "Logging set in ${cd.secondsRemaining(now)}s"
+        val label = SideCue.countdownLabel(ui.currentStep?.side ?: ui.freeLiftSideShown, cd.secondsRemaining(now))
         if (label != lastAutoCompleteLabel) {
             lastAutoCompleteLabel = label
             binding.btnCompleteSet.text = label
@@ -2578,7 +2628,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val velStr = Units.formatVelocityValue(vbt.currentVelocityCmSec, unit)
+        val velStr = Units.formatVelocityValue(vbt.currentSpeedInS, unit)
         if (velStr != lastVelCurrentStr) {
             lastVelCurrentStr = velStr
             binding.tvVelocityCurrent.text = velStr
@@ -2588,7 +2638,7 @@ class MainActivity : AppCompatActivity() {
             lastVelUnitStr = velUnit
             binding.tvVelocityUnit.text = velUnit
         }
-        val peakStr = "Peak ${Units.formatVelocity(vbt.peakSetVelocityCmSec, unit)}"
+        val peakStr = "Peak ${Units.formatVelocity(vbt.peakSetSpeedInS, unit)}"
         if (peakStr != lastVelPeakStr) {
             lastVelPeakStr = peakStr
             binding.tvVelocityPeak.text = peakStr
@@ -2717,9 +2767,12 @@ class MainActivity : AppCompatActivity() {
         binding.tvMuscleGroup.text = ex?.muscleGroup ?: ""
         val sides = SidesLabel.sidesOf(ex)
         val sidesTag = SidesLabel.tag(sides)
-        binding.tvSidesTag.text = sideStatus?.tag ?: sidesTag ?: ""
+        // A library program's left or right row names its side in the same tag.
+        val rowSideTag = SidesLabel.programTag(step?.programSide)
+        val headerTag = sideStatus?.tag ?: rowSideTag ?: sidesTag
+        binding.tvSidesTag.text = headerTag ?: ""
         binding.tvSidesTag.contentDescription = sideStatus?.description
-        binding.tvSidesTag.visibility = if (sideStatus != null || sidesTag != null) View.VISIBLE else View.GONE
+        binding.tvSidesTag.visibility = if (headerTag != null) View.VISIBLE else View.GONE
         binding.tvExerciseTitle.text = ex?.name ?: if (exerciseMissing) MISSING_EXERCISE_TITLE else "Select Movement"
         val awaitingSwitch = !exerciseMissing && sideStatus?.awaitingSwitch == true
         // The instruction takes as many lines as the set line it replaces, so nothing below moves or resizes.
@@ -2728,7 +2781,7 @@ class MainActivity : AppCompatActivity() {
         } else if (!shownAwaitingSwitch) {
             binding.tvExerciseSubtitle.minLines = binding.tvExerciseSubtitle.lineCount.coerceIn(1, 2)
         }
-        val perSide = sideStatus != null
+        val perSide = sideStatus != null || rowSideTag != null
         if (perSide != shownPerSide || awaitingSwitch != shownAwaitingSwitch) {
             shownPerSide = perSide
             shownAwaitingSwitch = awaitingSwitch
@@ -2845,6 +2898,10 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnFinishWorkout.visibility =
             if (ui.sessionState.activeSessionId != null) View.VISIBLE else View.GONE
+        // First the label, which the end of a countdown puts back
+        shownSide = ui.currentStep?.side ?: ui.freeLiftSideShown
+        shownSideStatus = sideStatus
+        renderSideCue()
         renderAutoCompleteCountdown(ui)
 
         val nextStep = ui.nextStep
@@ -2856,9 +2913,10 @@ class MainActivity : AppCompatActivity() {
             val nextSides = SidesLabel.sidesOf(nextEx)
             // The sides word, or a per-side step's side, goes in the heading: the one-line meta is cut off at the end. Compact shows
             // the title line only (no heading), so the word goes at the start of that line instead.
-            binding.tvUpNextLabel.text = SidesLabel.upNextLabel(nextSides, nextStep.side)
+            binding.tvUpNextLabel.text = SidesLabel.upNextLabel(nextSides, nextStep.side, nextStep.programSide)
             binding.tvUpNextTitle.text =
-                if (upNextMode == CardMode.COMPACT) SidesLabel.compactUpNextTitle(nextEx.name, nextSides, nextStep.side) else nextEx.name
+                if (upNextMode == CardMode.COMPACT) SidesLabel.compactUpNextTitle(nextEx.name, nextSides, nextStep.side, nextStep.programSide)
+                else nextEx.name
             binding.tvUpNextMeta.visibility = if (upNextMode == CardMode.SHOWN) View.VISIBLE else View.GONE
             binding.tvUpNextMeta.text =
                 "${nextEx.accessory} • ${ArmPositionSets.targetCoords(nextEx)} • ${nextStep.targetLabel()}"
@@ -2922,6 +2980,17 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
+    /** The arm graphs' next frame. Only in a layout that has them: any other screen does no work for them. */
+    private fun updateArmGraphs(frame: TelemetryFrame) {
+        if (binding.armGraphs.visibility != View.VISIBLE) return
+        val repo = app.repository
+        val moved = armTrace.onFrame(
+            frame, frame.weightEnabled && !frame.snapshot && !frame.linkLost, repo.setRepCountFlow.value,
+            repo.uiStateFlow.value.activeExercise, SystemClock.elapsedRealtime(), corrected = repo.setRepAdjustmentFlow.value != 0
+        )
+        if (moved) binding.armGraphs.show(armTrace)
+    }
+
     /**
      * Per telemetry frame: closes the audio popup while the weight is on, applies a held layout (or
      * coach bar change) once live telemetry confirms the weight off ([com.swonal.kiosk.net.SwonalRepository.workoutScreenMayChange]).
@@ -2956,6 +3025,18 @@ class MainActivity : AppCompatActivity() {
             if (layout.modeOf(WorkoutCard.UP_NEXT) == CardMode.SHOWN) View.VISIBLE else View.GONE
         binding.prBadgePill.visibility = if (layout.isHidden(WorkoutCard.PR_LINE)) View.GONE else View.VISIBLE
         if (!layout.offersVoiceToggle && inlineVoiceActive) stopInlineVoiceControl()
+        val heartRate = layout.modeOf(WorkoutCard.HEART_RATE)
+        binding.btnHeartRatePill.visibility = if (heartRate == CardMode.SHOWN) View.VISIBLE else View.GONE
+        binding.btnHeartRateTop.visibility = if (heartRate == CardMode.BUTTON) View.VISIBLE else View.GONE
+        // The coach bar's gap is only there while the row is beside it.
+        binding.inlineCoachRow.layoutParams = (binding.inlineCoachRow.layoutParams as ViewGroup.MarginLayoutParams).apply {
+            marginStart = if (heartRate == CardMode.SHOWN) (8 * resources.displayMetrics.density).toInt() else 0
+        }
+        // The extra button takes its room from the two widest neighbours, so the lifter chips aren't clipped.
+        val heartButton = heartRate == CardMode.BUTTON
+        binding.tvCompanionQr.visibility = if (heartButton) View.GONE else View.VISIBLE
+        val calendarPadding = ((if (heartButton) 4 else 12) * resources.displayMetrics.density).toInt()
+        binding.btnCalendar.setPadding(calendarPadding, 0, calendarPadding, 0)
         renderLastTime()
     }
 
@@ -3190,13 +3271,7 @@ class MainActivity : AppCompatActivity() {
         val frame = repo.telemetryFlow.value
         val ex = ui.activeExercise
         val live = !frame.snapshot && !frame.linkLost && repo.armReadingsLive()
-        val arms = when {
-            ex == null -> ArmsAsk.NOT_RIGHT
-            OffTonal.isOffTonal(ex) -> ArmsAsk.NOTHING
-            // Both can still be the last exercise's: the screen takes a new one in over more than one call.
-            live && lastArmAlignmentExerciseId == ex.id && armsInPlace(lastArmAlignment, ex.sides) -> ArmsAsk.RIGHT
-            else -> ArmsAsk.NOT_RIGHT
-        }
+        val arms = armsAsk(ex, live)
         val url = armDemoUrl?.takeIf { it != armDemoFailedUrl && armDemoMediaKey.startsWith("${ex?.id}|") }
         val available = url != null && ui.showDemoPip && !screenSleepController.isBlanked && cell.onScreen
         val showDemo = armDemoSwap.showsDemo(
@@ -3209,6 +3284,34 @@ class MainActivity : AppCompatActivity() {
             releaseFormDemoVideo()
             clearArmDemoPicture()
         }
+    }
+
+    /** What the arms still have to do for [ex]; [live]: the reading is a live one. */
+    private fun armsAsk(ex: Exercise?, live: Boolean): ArmsAsk = when {
+        ex == null -> ArmsAsk.NOT_RIGHT
+        OffTonal.isOffTonal(ex) -> ArmsAsk.NOTHING
+        // Both can still be the last exercise's: the screen takes a new one in over more than one call.
+        live && lastArmAlignmentExerciseId == ex.id && armsInPlace(lastArmAlignment, ex.sides) -> ArmsAsk.RIGHT
+        else -> ArmsAsk.NOT_RIGHT
+    }
+
+    /**
+     * Hides and shows the widgets a layout gave a `when`, keeping their room. Only what is drawn: nothing here reaches
+     * the motor. Cheap enough for every telemetry frame.
+     */
+    private fun updateWhenRules() {
+        val gates = screen.gates ?: return
+        val repo = app.repository
+        val ui = repo.uiStateFlow.value
+        val frame = repo.telemetryFlow.value
+        val ex = ui.activeExercise
+        val live = !frame.snapshot && !frame.linkLost && repo.armReadingsLive()
+        gates.show(
+            gates.rules.shown(
+                ui.activeUser?.id, ex?.id, armsAsk(ex, live), WhenRules.armUnlocked(live, frame.armPositions),
+                WhenRules.isEvenLift(ex), SystemClock.elapsedRealtime()
+            )
+        )
     }
 
     /** Not the last move's picture while the next one loads: also not one still on its way. */
@@ -3550,6 +3653,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * On a one-side move, the side on the log button and the load dial ([SideCue]); nothing else moves. The
+     * button keeps the usual label's width, so the deck doesn't shift when the side changes.
+     */
+    private fun renderSideCue() {
+        val status = shownSideStatus
+        val side = shownSide
+        val awaitingSwitch = status?.awaitingSwitch == true
+        // The dial goes by the frame it shows; the local daemon may already read the weight on
+        sideCueEngaged = app.repository.isWeightCurrentlyEngaged()
+        binding.loadDialView.setSideNote(
+            SideCue.dialNote(side, awaitingSwitch, status?.currentDone == true, app.repository.setRepCountFlow.value)
+                .takeUnless { sideCueEngaged }
+        )
+        val button = binding.btnCompleteSet
+        val label = SideCue.logLabel(side, awaitingSwitch)
+        if (label != null) {
+            val usualWidth = ceil(button.paint.measureText(COMPLETE_SET_LABEL)).toInt() +
+                button.paddingLeft + button.paddingRight
+            if (button.minWidth < usualWidth) button.minWidth = usualWidth
+        }
+        completeSetLabel = label ?: COMPLETE_SET_LABEL
+        if (!lastAutoCompleteActive && button.text.toString() != completeSetLabel) button.text = completeSetLabel
+    }
+
+    /**
      * The routine progress card: block, round and moves while a routine runs, as the lifter's layout shows it.
      * Returns the current step's side on a per-side step, for the header, whether the card shows or not.
      */
@@ -3609,8 +3737,10 @@ class MainActivity : AppCompatActivity() {
         binding.leftCableBar.applyPalette(p)
         binding.rightCableBar.applyPalette(p)
         binding.symmetrySliderView.applyPalette(p)
+        binding.armGraphs.applyPalette(p)
         binding.armSetupDiagram.applyPalette(p)
         binding.velocityGaugeView.applyPalette(p)
+        binding.repBarsView.applyPalette(p)
         binding.routineProgressStrip.applyPalette(p)
 
         // Surface Cards + Material Elevations (gives Light Mode crisp diffused depth)
@@ -4515,34 +4645,76 @@ class MainActivity : AppCompatActivity() {
         } else {
             accentHex = null
             text = when (ble.connection) {
-                com.swonal.kiosk.heartrate.HeartRateConnection.SCANNING -> "♥ Scanning for wearable…"
-                com.swonal.kiosk.heartrate.HeartRateConnection.CONNECTING -> "♥ Connecting to ${ble.sensorName ?: "wearable"}…"
-                com.swonal.kiosk.heartrate.HeartRateConnection.BONDING -> "♥ Confirm pairing on ${ble.sensorName ?: "watch"}…"
+                com.swonal.kiosk.heartrate.HeartRateConnection.SCANNING ->
+                    if (ble.attempt > 0 && ble.sensorName != null) "♥ Looking for ${ble.sensorName}…" else "♥ Scanning for wearable…"
+                com.swonal.kiosk.heartrate.HeartRateConnection.CONNECTING ->
+                    "♥ Connecting to ${ble.sensorName ?: "wearable"}…" +
+                        if (ble.attempt > 1) " (${ble.attempt}/${ble.maxAttempts})" else ""
+                com.swonal.kiosk.heartrate.HeartRateConnection.BONDING -> "♥ Pair on the Tonal and on ${ble.sensorName ?: "the watch"}…"
                 com.swonal.kiosk.heartrate.HeartRateConnection.STREAMING -> "♥ ${ble.sensorName ?: "Wearable"} · Waiting for BPM"
-                com.swonal.kiosk.heartrate.HeartRateConnection.IDLE -> "♥ Heart Rate · Connect Wearable"
+                com.swonal.kiosk.heartrate.HeartRateConnection.IDLE ->
+                    ble.stripNote?.let { "♥ $it" } ?: "♥ Heart Rate · Connect Wearable"
             }
         }
         if (binding.btnHeartRatePill.text?.toString() != text) {
             binding.btnHeartRatePill.text = text
+        }
+        val compact = app.repository.uiStateFlow.value.users.size > 1
+        renderHeartRateButton(HeartRateButtonContent.of(live, ble, compact), accentHex, p)
+        val width = ((if (compact) HEART_BUTTON_COMPACT_DP else HEART_BUTTON_DP) * d).toInt()
+        if (binding.btnHeartRateTop.layoutParams.width != width) {
+            binding.btnHeartRateTop.layoutParams = binding.btnHeartRateTop.layoutParams.apply { this.width = width }
         }
         // The corners too: a held style can change them with the colors unchanged.
         val tagKey = "${accentHex ?: "idle"}_${p.bgElevated}_${p.textPrimary}_${p.corners}"
         if (binding.btnHeartRatePill.tag != tagKey) {
             binding.btnHeartRatePill.tag = tagKey
             if (accentHex != null) {
-                val zoneColor = android.graphics.Color.parseColor(accentHex)
-                val bg = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = p.cornerRadiusPx(12f, d)
-                    setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(zoneColor, 36))
-                    setStroke((1.5f * d).toInt().coerceAtLeast(1), zoneColor)
-                }
-                binding.btnHeartRatePill.background = bg
+                binding.btnHeartRatePill.background = heartRateZoneDrawable(accentHex, p)
                 binding.btnHeartRatePill.setTextColor(p.textPrimary)
             } else {
                 binding.btnHeartRatePill.background = p.elevatedPillDrawable(d, 12f, interactive = true)
                 binding.btnHeartRatePill.setTextColor(p.textMuted)
             }
         }
+    }
+
+    private fun heartRateZoneDrawable(accentHex: String, p: SwonalPalette): GradientDrawable {
+        val d = resources.displayMetrics.density
+        val zoneColor = android.graphics.Color.parseColor(accentHex)
+        return GradientDrawable().apply {
+            cornerRadius = p.cornerRadiusPx(12f, d)
+            setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(zoneColor, 36))
+            setStroke((1.5f * d).toInt().coerceAtLeast(1), zoneColor)
+        }
+    }
+
+    private fun renderHeartRateButton(content: HeartRateButtonContent, accentHex: String?, p: SwonalPalette) {
+        val button = binding.btnHeartRateTop
+        val d = resources.displayMetrics.density
+        if (button.text?.toString() != content.text) {
+            // All but the BPM is smaller, so the number reads from a few steps away.
+            button.text = SpannableString(content.text).apply {
+                setSpan(RelativeSizeSpan(HEART_BUTTON_SMALL), content.smallFrom, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        if (button.contentDescription?.toString() != content.description) button.contentDescription = content.description
+        val tagKey = "${accentHex}_${content.alert}_${p.bgElevated}_${p.textPrimary}_${p.warningText}_${p.corners}"
+        if (button.tag == tagKey) return
+        button.tag = tagKey
+        val bg = when {
+            accentHex != null -> heartRateZoneDrawable(accentHex, p)
+            content.alert -> p.warningPillDrawable(d, 12f, interactive = true)
+            else -> p.elevatedPillDrawable(d, 12f, interactive = true)
+        }
+        button.background = bg
+        button.setTextColor(
+            when {
+                accentHex != null -> p.textPrimary
+                content.alert -> p.warningText
+                else -> p.textMuted
+            }
+        )
     }
 
     fun openSpotifyPairDialog(userId: String? = null) {
@@ -4573,6 +4745,9 @@ class MainActivity : AppCompatActivity() {
         const val COMPLETE_SET_LABEL = "Complete & Log Set"
         /** How often the Auto-Complete countdown label/drain is redrawn while it shows. */
         const val AUTO_COMPLETE_REFRESH_MS = 100L
+        const val HEART_BUTTON_SMALL = 0.73f
+        const val HEART_BUTTON_DP = 148
+        const val HEART_BUTTON_COMPACT_DP = 94
     }
 }
 

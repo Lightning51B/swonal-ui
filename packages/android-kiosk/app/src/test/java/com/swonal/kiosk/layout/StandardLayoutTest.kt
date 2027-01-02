@@ -82,8 +82,8 @@ class StandardLayoutTest {
             // A widget's other views are in the same strip of the column as its main one.
             fun strip(id: String) = (sequenceOf(view(id)) + view(id).parents()).first { it.parentNode === column }
             rows.flatMap { it.items }.map { (it as LayoutItem.Widget).widget }.forEach { widget ->
-                // The speaker button is audio's other version, up in the top bar.
-                val drawn = widget.views - "btnAudioControls"
+                // The speaker and heart rate buttons are other versions of their widgets, up in the top bar.
+                val drawn = widget.views - "btnAudioControls" - "btnHeartRateTop"
                 assertEquals(1, drawn.map(::strip).distinct().size, "${widget.id} is split over the column")
             }
         }
@@ -138,9 +138,9 @@ class StandardLayoutTest {
     }
 
     @Test
-    fun `every widget is on the standard screen`() {
+    fun `every widget is on the standard screen, but the arm graphs, which no built-in layout has`() {
         val placed = LayoutMoment.values().flatMap { standard.guided.at(it).onScreen }.toSet()
-        assertEquals(LayoutWidget.values().toSet(), placed)
+        assertEquals(LayoutWidget.values().toSet() - LayoutWidget.ARM_GRAPHS, placed)
     }
 
     @Test
@@ -162,7 +162,8 @@ class StandardLayoutTest {
         val orphans = inColumn.filter { it.children().isEmpty() }
             .filter { e -> (sequenceOf(e) + e.parents()).none { it.id() in claimed } }
             .map { it.id().ifEmpty { it.tagName } }
-        assertEquals(listOf("deckDivider", "telemetryDivider"), orphans, "views no widget owns")
+        // The rep bars are no widget yet: they take the place of balance and speed when the lifter shows them.
+        assertEquals(listOf("deckDivider", "telemetryDivider", "repBarsView"), orphans, "views no widget owns")
     }
 
     @Test
@@ -195,7 +196,7 @@ class StandardLayoutTest {
     @Test
     fun `each show or hide setting belongs to one optional widget that owns its views`() {
         val byCard = LayoutWidget.values().filter { it.card != null }.groupBy { it.card!! }
-        assertEquals(WorkoutCard.values().toSet(), byCard.keys)
+        assertEquals(WorkoutCard.values().toSet() - WorkoutCard.REP_BARS, byCard.keys)
         byCard.forEach { (card, widgets) ->
             val widget = widgets.single()
             assertEquals(LayoutLevel.Optional, widget.level, widget.id)

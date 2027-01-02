@@ -104,7 +104,7 @@ import {
   modeSupportsModifier,
 } from '../types';
 import { soundEngine } from '../utils/soundEngine';
-import { sidesOf, sidesTag, upNextLabel } from '../utils/sidesLabel';
+import { programSideTag, sidesOf, sidesTag, upNextLabel } from '../utils/sidesLabel';
 import { armsMatchExercise, formatArmTarget } from '../utils/armPositions';
 import { resolveAccessory } from '../utils/accessories';
 import { routineSetLine, switchSidesHint, upNextSideSuffix } from '../utils/perSide';
@@ -121,6 +121,7 @@ import {
   quickWeightFits,
   quickWeights,
 } from '../utils/units';
+import { CM_PER_INCH, formatSpeed } from '../utils/cableSpeed';
 import {
   isBarExerciseId,
   isBarMove,
@@ -657,7 +658,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
           exerciseName: activeExercise?.name,
           currentWeightLb: telemetry.target_weight_lb,
           repCount: telemetry.rep_count,
-          meanVelocity: vbtMetrics.currentVelocity,
+          meanVelocity: vbtMetrics.currentSpeedInS * CM_PER_INCH,
           velocityDropPct: vbtMetrics.velocityDropPct,
           ...(askedBar ? { barTotal: true } : {}),
         }),
@@ -1178,12 +1179,6 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
 
   const stepSmall = activeUnit === 'KG' ? 0.5 : 1;
 
-  const formatVelocity = (cmPerSec: number, unit: 'LB' | 'KG') => {
-    if (unit === 'LB') {
-      return { value: (cmPerSec / 2.54).toFixed(1), unitLabel: 'in/s' };
-    }
-    return { value: cmPerSec.toFixed(1), unitLabel: 'cm/s' };
-  };
   const stepLarge = activeUnit === 'KG' ? 2.5 : 5;
 
   const triggerMockBle = async (action: 'toggle_weight' | 'spotify_next' | 'emergency_stop') => {
@@ -1643,12 +1638,12 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     {activeExercise.muscleGroup}
                   </span>
                 )}
-                {sidesTag(sidesOf(activeExercise)) && (
+                {(programSideTag(currentStep) ?? sidesTag(sidesOf(activeExercise))) && (
                   <span
                     className="px-3 py-1 rounded-full border text-xs font-extrabold uppercase tracking-wider whitespace-nowrap shrink-0"
                     style={{ borderColor: 'var(--accent-primary)', color: 'var(--accent-ink)' }}
                   >
-                    {sidesTag(sidesOf(activeExercise))}
+                    {programSideTag(currentStep) ?? sidesTag(sidesOf(activeExercise))}
                   </span>
                 )}
                 {freeLiftSide !== null && (
@@ -2184,16 +2179,16 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     </button>
                   ) : (
                     <span className="font-mono tabular-nums text-xs font-bold opacity-75">
-                      Peak {formatVelocity(vbtMetrics.peakSetVelocity, activeUnit).value}{' '}
-                      {formatVelocity(vbtMetrics.peakSetVelocity, activeUnit).unitLabel}
+                      Peak {formatSpeed(vbtMetrics.peakSetSpeedInS, activeUnit).value}{' '}
+                      {formatSpeed(vbtMetrics.peakSetSpeedInS, activeUnit).unitLabel}
                     </span>
                   )}
                 </div>
                 <div className="flex items-baseline justify-between font-mono tabular-nums">
                   <span className="text-2xl font-black">
-                    {formatVelocity(vbtMetrics.currentVelocity, activeUnit).value}{' '}
+                    {formatSpeed(vbtMetrics.currentSpeedInS, activeUnit).value}{' '}
                     <span className="text-xs font-bold opacity-70">
-                      {formatVelocity(vbtMetrics.currentVelocity, activeUnit).unitLabel}
+                      {formatSpeed(vbtMetrics.currentSpeedInS, activeUnit).unitLabel}
                     </span>
                   </span>
                   <span
