@@ -692,12 +692,9 @@ export async function applySyncBundle(
           rejectedTemplates.push({ id: tpl.id, name: tpl.name, unknownExerciseIds: [] });
           continue;
         }
-        // A pre-household kiosk sweeps live workouts automatically after seeing a deleted
-        // profile. Never let that echo remove a shared definition on this server.
-        if (tpl.deletedAtMs && !tpl.householdDeletion && existing && !existing.deletedAt &&
-            await tx.user.count({ where: { id: tpl.userId, deletedAt: { not: null } } })) {
-          continue;
-        }
+        // Profile changes arrive independently, sometimes in a different batch. An unmarked
+        // legacy deletion can seed a missing row, never overwrite a workout or its deletion intent.
+        if (tpl.deletedAtMs && !tpl.householdDeletion && existing) continue;
         const scheduleStr = JSON.stringify(tpl.scheduleDays);
         const deletedAt = tpl.deletedAtMs ? new Date(tpl.deletedAtMs) : null;
         const archivedAt =

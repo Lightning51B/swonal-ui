@@ -55,7 +55,8 @@ class LifterDeleteCascadeDbTest {
                 old.exec("UPDATE workout_templates SET deleted_at_ms=20, updated_at_ms=20, dirty_sync=1")
             }
             memoryDb().use { peer ->
-                peer.insertUser("gone", deletedAtMs = 10)
+                peer.insertUser("gone")
+                peer.exec("UPDATE users SET updated_at_ms=30 WHERE id='gone'")
                 peer.insertUser("keep")
                 peer.insertOwnedRows("gone")
                 peer.exec("UPDATE workout_templates SET name='Edited', updated_at_ms=15")
@@ -68,6 +69,9 @@ class LifterDeleteCascadeDbTest {
                         assertTrue(!pending.householdDeletion)
                         val backup = upgraded.exportRestoreBundle().templates.single { it.id == pending.id }
                         assertTrue(!backup.householdDeletion)
+                        val removed = upgraded.exportRestoreBundle().users.single { it.id == "gone" }
+                        peer.applyPulledSync(SyncPullResponse(serverTimeMs = 21, users = listOf(removed)))
+                        assertNull(peer.row("users", "gone")!!.deletedAtMs)
                         peer.applyPulledSync(SyncPullResponse(serverTimeMs = 21, templates = listOf(pending)))
                         peer.applyPulledSync(SyncPullResponse(serverTimeMs = 21, templates = listOf(backup)), fromBackup = true)
                         assertEquals("Edited", peer.getTemplateById(link)?.name)
@@ -79,6 +83,8 @@ class LifterDeleteCascadeDbTest {
                 SwonalDatabase(path).use { it.applyPulledSync(SyncPullResponse(serverTimeMs = 22, templates = listOf(explicit))) }
                 SwonalDatabase(path).use { upgraded ->
                     assertTrue(upgraded.exportRestoreBundle().templates.single { it.id == "t-gone" }.householdDeletion)
+                    val unmarked = explicit.copy(householdDeletion = false, updatedAtMs = explicit.updatedAtMs + 1)
+                    upgraded.applyPulledSync(SyncPullResponse(serverTimeMs = 23, templates = listOf(unmarked)))
                     upgraded.markAllLocalDataDirtyForInitialPush()
                     assertTrue(upgraded.collectSyncPushRequest().templates.single { it.id == "t-gone" }.householdDeletion)
                     upgraded.exec("UPDATE workout_templates SET deleted_at_ms=99 WHERE id='t-gone'")

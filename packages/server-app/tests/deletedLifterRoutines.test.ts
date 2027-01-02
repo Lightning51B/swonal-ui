@@ -75,6 +75,25 @@ describe('removed lifters leave household routines available', () => {
     expect(await pulled(live.templateId)).not.toHaveProperty('householdDeletion');
   });
 
+  it('keeps the edited workout when an older profile removal loses before a separate template push', async () => {
+    const live = await lifterWithRows('split');
+    const stamp = Date.now() + 2000;
+    await prisma.user.update({ where: { id: live.userId }, data: { updatedAt: new Date(stamp + 1000) } });
+    const push = async (rows: object) => {
+      const response = await fetch(baseUrl + '/api/sync/push', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: 'old', pushedAtMs: stamp, ...rows }),
+      });
+      expect(response.status).toBe(200);
+    };
+    await push({ users: [{ id: live.userId, name: 'Old', updatedAtMs: stamp, deletedAtMs: stamp }] });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: live.userId } })).deletedAt).toBeNull();
+    await push({ templates: [{ id: live.templateId, userId: live.userId, name: 'Stale', blocksJson: '[]',
+      updatedAtMs: stamp, deletedAtMs: stamp }] });
+    expect(await prisma.workoutTemplate.findUnique({ where: { id: live.templateId } }))
+      .toMatchObject({ deletedAt: null, name: 'Routine of split' });
+  });
+
   it('ignores repeated legacy cascade echoes but accepts an explicit household deletion', async () => {
     const gone = await lifterWithRows('legacy', true);
     const stamp = Date.now() + 10000;
@@ -92,6 +111,7 @@ describe('removed lifters leave household routines available', () => {
     await send();
     expect(await listedTemplateIds()).toContain(gone.templateId);
     await send(true);
+    await send();
     expect(await listedTemplateIds()).not.toContain(gone.templateId);
     expect((await pullSince(0)).templates.find(t => t.id === gone.templateId))
       .toMatchObject({ householdDeletion: true });
