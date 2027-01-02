@@ -490,6 +490,12 @@ export function useSwonalState() {
   const currentRepPeakVelRef = useRef<number>(0);
   const firstRepPeakVelRef = useRef<number>(0);
   const lastRepPeakVelRef = useRef<number>(0);
+  // Companion needs readings from the command link, even while a paired kiosk supplies the displayed frames.
+  const cutoutListener = useRef<((frame: OwedLoadFrame) => void) | null>(null);
+  const subscribeCutoutReadings = useCallback((listener: (frame: OwedLoadFrame) => void) => {
+    cutoutListener.current = listener;
+    return () => { if (cutoutListener.current === listener) cutoutListener.current = null; };
+  }, []);
   const liveTelemetryListenersRef = useRef<Set<(frame: TelemetryFrame) => void>>(new Set());
 
   const subscribeLiveTelemetry = useCallback((listener: (frame: TelemetryFrame) => void) => {
@@ -1737,6 +1743,14 @@ export function useSwonalState() {
         const messageSeq = ++wsMessageSeqRef.current;
         try {
           const msg = JSON.parse(event.data);
+          if (cutoutListener.current) {
+            if (msg.type === 'daemon_status' || msg.type === 'safety_event' || msg.snapshot) {
+              cutoutListener.current({});
+            } else if (isCommandDaemonReading(msg, daemonLinkIdRef.current) ||
+              (stepLoadsSupportedRef.current && msg.type === 'telemetry' && !msg.source)) {
+              cutoutListener.current(msg);
+            }
+          }
           if (msg.type === 'telemetry') {
             const frame = msg as TelemetryFrame;
             // A frame the server replays from its cache (snapshot) is shown, but never counts reps,
@@ -2085,6 +2099,7 @@ export function useSwonalState() {
         if (wsRef.current !== ws) return;
         reconnecting = true;
         setRestSnapshotReady(false);
+        cutoutListener.current?.({});
         setWsConnected(false);
         declarationLinkUpRef.current = false;
         accessoryDeclaration.linkDropped();
@@ -3562,6 +3577,7 @@ export function useSwonalState() {
     switchMusicProvider,
     refreshBootstrap,
     refreshUserHistory,
+    subscribeCutoutReadings,
     subscribeLiveTelemetry,
     exercisesLoaded,
     serverMode,

@@ -1,3 +1,5 @@
+import { OWED_LOAD_FRESH_MS, type OwedLoadFrame } from './owedStepLoad';
+
 /** Only the Remote dial owns a delayed engagement. A second pointer cannot orphan the first timer. */
 export function createEngageHold(showHolding: (holding: boolean) => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -17,4 +19,35 @@ export function createEngageHold(showHolding: (holding: boolean) => void) {
     }, 450);
   }
   return { begin, cancel };
+}
+
+/** Only a live reading received after this cutout can release the acknowledgment guard. */
+export function watchCutout(
+  subscribe: (listener: (frame: OwedLoadFrame) => void) => () => void,
+  ready: (value: boolean) => void,
+) {
+  let expires = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function invalidate() {
+    clearTimeout(timer);
+    if (expires) ready(false);
+    expires = 0;
+  }
+  const unsubscribe = subscribe(frame => {
+    if (frame.snapshot || frame.link_lost || frame.weight_enabled !== false) {
+      invalidate();
+      return;
+    }
+    clearTimeout(timer);
+    if (!expires) ready(true);
+    expires = performance.now() + OWED_LOAD_FRESH_MS;
+    timer = setTimeout(invalidate, OWED_LOAD_FRESH_MS);
+  });
+  return {
+    canAcknowledge: () => performance.now() < expires,
+    dispose() {
+      unsubscribe();
+      invalidate();
+    },
+  };
 }

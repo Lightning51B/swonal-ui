@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createEngageHold } from '../src/client/src/utils/companionEngageHold';
+import type { OwedLoadFrame } from '../src/client/src/utils/owedStepLoad';
+import { createEngageHold, watchCutout } from '../src/client/src/utils/companionEngageHold';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -42,6 +43,38 @@ it('gates both engage gestures on cutout while keeping stop and acknowledgment s
   expect(view).toContain('const canEngage = !telemetry.weight_enabled && !swonal.safetyEvent;');
   expect(view).toContain('if (canEngage) begin(toggleWeight)');
   expect(view).toMatch(/onDoubleClick=\{\(\) => \{\s*if \(canEngage\) \{\s*cancelHoldEngage\(\);\s*toggleWeight\(\)/);
-  expect(view).toContain('onClick={swonal.clearSafetyEvent}>Acknowledge');
+  expect(view).toContain('if (cutout.current?.canAcknowledge()) swonal.clearSafetyEvent()');
+  expect(view).toMatch(/!isSyncHub && \(swonal.safetyEvent \|\| [^;]+?<footer[^;]+?setWeightEnabled\(false\)\}>WEIGHT OFF/);
+  expect(view).not.toContain('Acknowledging leaves the weight off');
   expect(view).toContain('disabled={!telemetry.weight_enabled && !!swonal.safetyEvent}');
+});
+
+it('requires a fresh off reading for each cutout and invalidates stale or disconnected readings', () => {
+  vi.useFakeTimers();
+  const ready = vi.fn();
+  const unsubscribe = vi.fn();
+  let receive!: (frame: OwedLoadFrame) => void;
+  const start = () => watchCutout(cb => { receive = cb; return unsubscribe; }, ready);
+  const guard = start();
+  const off = { weight_enabled: false };
+  expect(guard.canAcknowledge()).toBe(false);
+  for (const invalid of [{ link_lost: true }, { snapshot: true }, { weight_enabled: true }, {}]) {
+    receive(off);
+    expect(guard.canAcknowledge()).toBe(true);
+    receive({ ...off, ...invalid });
+    expect(guard.canAcknowledge()).toBe(false);
+    expect(ready).toHaveBeenLastCalledWith(false);
+  }
+  receive(off);
+  vi.advanceTimersByTime(501);
+  expect(guard.canAcknowledge()).toBe(false);
+  receive(off);
+  guard.dispose();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(guard.canAcknowledge()).toBe(false);
+  const next = start();
+  expect(next.canAcknowledge()).toBe(false);
+  receive(off);
+  expect(next.canAcknowledge()).toBe(true);
+  next.dispose();
 });

@@ -1,6 +1,6 @@
 import { TrainingProfiles } from './TrainingProfiles';
 import { createPortal } from 'react-dom';
-import { createEngageHold } from '../utils/companionEngageHold';
+import { createEngageHold, watchCutout } from '../utils/companionEngageHold';
 import { CompanionHome, type HomeDestination } from './CompanionHome';
 import { isTimedOnly } from '../utils/setPlan';
 import { shouldQueueAfterStart } from '../utils/workoutStart';
@@ -243,7 +243,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     favoritePlaylistIds,
     setWeight,
     setCoachWeight,
-    toggleWeight,
+    toggleWeight: sendToggleWeight,
     setWeightEnabled: sendWeightEnabled,
     setWeightMode,
     tapModePill,
@@ -261,6 +261,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     confirmRepCount,
     cancelRepConfirm,
     setRepCount,
+    subscribeCutoutReadings,
     subscribeLiveTelemetry,
     setGeneration,
     skipRestTimer,
@@ -633,6 +634,20 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     showInitialBootstrapState, telemetry.weight_enabled, swonal.safetyEvent,
   ]);
 
+  const [offConfirmed, setOffConfirmed] = useState(false);
+  const cutout = useRef<ReturnType<typeof watchCutout> | null>(null);
+  useLayoutEffect(() => {
+    if (!swonal.safetyEvent || isSyncHub || !wsConnected || !daemonConnected) return;
+    const guard = watchCutout(subscribeCutoutReadings, setOffConfirmed);
+    cutout.current = guard;
+    return () => {
+      cutout.current = null;
+      guard.dispose();
+    };
+  }, [swonal.safetyEvent, isSyncHub, wsConnected, daemonConnected, subscribeCutoutReadings]);
+
+  const toggleWeight = useCallback(() => swonal.safetyEvent ? false : sendToggleWeight(),
+    [swonal.safetyEvent, sendToggleWeight]);
   const canEngage = !telemetry.weight_enabled && !swonal.safetyEvent;
   const beginHoldEngage = () => {
     if (canEngage) begin(toggleWeight);
@@ -2327,7 +2342,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                   <span className={`text-xs uppercase tracking-widest font-extrabold ${cameraEnabled ? 'text-right' : 'mt-2'}`}>
                     {telemetry.weight_enabled
                       ? cameraEnabled ? 'Weight off' : 'WEIGHT ON • TAP TO STOP'
-                      : swonal.safetyEvent ? 'Safety cutout • Acknowledge below'
+                      : swonal.safetyEvent ? 'Safety cutout • Check below'
                       : holdingEngage
                         ? 'HOLDING TO ENGAGE...'
                         : cameraEnabled ? 'Hold or double-tap to start' : 'WEIGHT OFF • HOLD OR DOUBLE-TAP TO ENGAGE'}
@@ -2338,12 +2353,16 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
               {swonal.safetyEvent && (
                 <div role="alert" className="rounded-2xl border border-red-400 p-4 space-y-3">
                   <p className="font-bold break-words">Safety cutout · {swonal.safetyEvent.reason}</p>
-                  {telemetry.weight_enabled ? <p>Turn the weight off.</p> : (
+                  {offConfirmed ? (
                     <>
-                      <p>Check your setup before engaging again. Acknowledging leaves the weight off.</p>
+                      <p>Check your setup before engaging again.</p>
                       <button type="button" className="elevated-pill rounded-full px-5 py-3 font-bold"
-                        onClick={swonal.clearSafetyEvent}>Acknowledge</button>
+                        onClick={() => { if (cutout.current?.canAcknowledge()) swonal.clearSafetyEvent(); }}>
+                        Acknowledge
+                      </button>
                     </>
+                  ) : (
+                    <p>Weight off is unconfirmed. Use WEIGHT OFF and check the trainer.</p>
                   )}
                 </div>
               )}
@@ -3880,7 +3899,9 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
         </main>
       </div>
 
-      {!showInitialBootstrapState && activeUser && !isSyncHub && (tab === 'profiles' || tab === 'home' || destination) && (
+      {!isSyncHub && (swonal.safetyEvent || (
+        !showInitialBootstrapState && activeUser && (tab === 'profiles' || tab === 'home' || destination)
+      )) && (
         <footer className="relative shrink-0 z-10 px-4 py-2 border-t border-[var(--border-subtle)]">
           <div className="max-w-lg lg:max-w-6xl mx-auto flex justify-end">
             <button type="button" className="min-h-12 px-6 rounded-xl border border-rose-500 bg-rose-600/15 text-[var(--text-primary)] font-bold"
