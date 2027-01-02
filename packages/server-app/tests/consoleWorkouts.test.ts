@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { matchesDuration, previewSets, previewTarget, workoutCard } from '../src/client/src/components/ConsoleWorkouts';
 
@@ -48,4 +49,9 @@ it('counts each paired set once and respects catalog defaults, overrides and pro
   expect(sets.map(previewTarget)).toEqual([
     '8 reps per side', '8 reps per side', '8 reps per side', '20 sec per side', '8 reps', '8 reps',
   ]);
+});
+
+it('keeps the selected program mounted behind a workout preview until Back', () => {
+  const source = readFileSync('src/client/src/components/TrainingPrograms.tsx', 'utf8');
+  expect(source).toMatch(/: browsing && <div hidden=\{!!preview\}>\s*<ConsoleCatalog/);
 });

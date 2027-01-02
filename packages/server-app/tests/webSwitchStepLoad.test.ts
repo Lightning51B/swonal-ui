@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createLifterHistory, emptyHistory } from '../src/client/src/utils/lifterHistory';
+import { createLifterHistory, emptyHistory, readRows } from '../src/client/src/utils/lifterHistory';
 import {
   routineStepLoad,
   stepChangeClearsStepLoadRefusal,
@@ -22,7 +22,7 @@ const hook = fs
   .replace(/\r\n/g, '\n');
 
 /** switchUser's read of the lifter's records, which the switch's weight follows. */
-const READ = 'await refreshUserHistory(userId).catch(() => undefined);';
+const READ = 'await readRows<PersonalRecord>(`/api/prs/${encodeURIComponent(userId)}`, userId);';
 
 /** The body of the hook's `const name = useCallback(` callback, up to its dependency list. */
 function callback(name: string): string {
@@ -61,8 +61,8 @@ describe('a lifter switch during a routine', () => {
   it("loads the step's own load for the lifter picked, without reading their best again", () => {
     const body = callback('switchUser');
     expect(body).toMatch(/if \(currentStep\) \{\s*load = routineStepLoad\(currentStep\);\s*\} else \{/);
-    // The best is read only in a free lift (the else branch).
-    expect(body.indexOf('/api/prs/')).toBeGreaterThan(body.indexOf('load = routineStepLoad(currentStep);'));
+    // The best is retried only in a free lift (the else branch).
+    expect(body.indexOf('const prs = records ?? await readRows')).toBeGreaterThan(body.indexOf('load = routineStepLoad(currentStep);'));
     expect(body).toMatch(/sendStepIntent\(null, load, userId, lifterSeq, undefined, records\)/);
     // The switch's step load joins the step's earlier loads, counted at the step's own count.
     expect(body).toMatch(
@@ -326,9 +326,22 @@ describe('profile selection before choosing a Free Lift exercise', () => {
     expect(visible().userId).toBe('bea');
   });
 
+  it('keeps active history refreshable when a switch receives no confirmation', async () => {
+    expect(callback('lifterChosen')).not.toContain('historyReader');
+    expect(callback('switchUser')).not.toContain('refreshUserHistory');
+    const { reader, visible, fetchRows } = setup();
+    await reader.refresh('alex');
+    fetchRows.mockResolvedValueOnce(Response.json([record('bea', 20)]));
+    expect(await readRows('/api/prs/bea', 'bea')).toEqual([record('bea', 20)]);
+    expect(visible().sessions[0].id).toBe('first');
+    fetchRows.mockResolvedValueOnce(Response.json([record('alex', 105)]));
+    await reader.refresh('alex');
+    expect(visible().records).toEqual([record('alex', 105)]);
+  });
+
   it('refreshes the returning profile even if both server changes arrive before a render', async () => {
     expect(callback('sessionLifterSeen')).toMatch(
-      /const changed = next !== chosenLifterRef.current;\s+lifterChosen\(next\);[^;]+if \(changed && next\) void refreshUserHistory\(next\);/
+      /if \(next === sessionLifterRef.current\) return;[^]*historyReader.current\?\.choose\(next\);\s+if \(next\) void refreshUserHistory\(next\);/
     );
     const { reader, visible, fetchRows } = setup();
     await reader.refresh('alex');

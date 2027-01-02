@@ -804,7 +804,7 @@ export function TrainingPrograms({
           queue={action === 'Queue next'} beginSelection={beginSelection} onStart={template=>showPreview({template})}
           navigation={{saved:routines,origin:initialWorkouts?'Home':'Program library',back:initialWorkouts?back:()=>{
             beginSelection();setWorkouts(false);setBrowsing(true);
-          }}}/></div> : !preview && browsing &&
+          }}}/></div> : browsing && <div hidden={!!preview}>
         <ConsoleCatalog status={catalogStatus} retry={()=>retryCatalog(n=>n+1)} library={library} programs={visibleLibrary} filtersValue={saved.filters}
           update={update} stars={saved.stars} shelf={shelf} order={order} setOrder={setOrder}
           notice={offline || error} detail={renderReference} backHome={back} exit={to=>{
@@ -814,7 +814,7 @@ export function TrainingPrograms({
             clearFilters();
             setWorkouts(to==='workouts');
             if(to==='create'){setEditing(true);setWeeks([[]]);setReference(undefined);setPreferred([]);setError('');}
-          }}/>}
+          }}/></div>}
       {!library.length && browsing && !preview && <CatalogImport server={server} disabled={pending || busy} onImported={()=>refresh(n=>n+1)}/>}
     </div>;
   }

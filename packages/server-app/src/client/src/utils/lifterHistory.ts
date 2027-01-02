@@ -8,7 +8,7 @@ export interface LifterHistory {
 
 export const emptyHistory: LifterHistory = { userId: '', records: [], sessions: [] };
 
-// The local picker can lead the server's active profile. Clear on selection and
+// Only server-confirmed changes transfer ownership. Clear on confirmation and
 // make every in-flight read obsolete, even on a quick A → B → A round trip.
 export function createLifterHistory(publish: (history: LifterHistory) => void) {
   let owner = '';
@@ -37,8 +37,6 @@ export function createLifterHistory(publish: (history: LifterHistory) => void) {
         current = { userId, records: records ?? previous.records, sessions: sessions ?? previous.sessions };
         publish(current);
       }
-      // The initiating switch also needs its own result for a legacy AUTO
-      // step, even if a second read for that same profile started meanwhile.
       return records;
     },
   };

@@ -377,7 +377,7 @@ describe('the web client owes a step load refused while the weight is on (server
     expect(start.replace(/\s+/g, ' ')).toContain('loadForExercise(ex, routineStepLoad(firstStep, steps.length)), targetUserId, lifterSeq, // The workout this reply started: its session_state may not be here yet. session?.id ?? null );');
     expect(switchUser.indexOf(takenPlain)).toBeGreaterThan(switchUser.indexOf('lifterChosen(userId);'));
     expect(switchUser.indexOf(takenPlain)).toBeLessThan(switchUser.indexOf('await '));
-    expect(switchUser).toContain('const records = await refreshUserHistory(userId)');
+    expect(switchUser).toContain('const records = await readRows<PersonalRecord>');
     expect(callback('sendStepIntent')).toContain('records.find(r => r.userId === lifter && r.exerciseId === exerciseId)');
     expect(switchUser.replace(/\s+/g, ' ')).toContain('const asked = sendStepIntent(null, load, userId, lifterSeq, undefined, records);');
     // On server-app the weight is left out of both the record and the send (weightForChosenLifter).

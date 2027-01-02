@@ -976,7 +976,6 @@ export function useSwonalState() {
       // that the weight is off, not whose load it is). The owed attachment stays; a switch's own suggested weight
       // for this lifter goes out after this.
       owedLoadEmptied(owedStepLoad.lifterChanged());
-      historyReader.current?.choose(next);
     },
     [owedStepLoad, owedLoadEmptied]
   );
@@ -997,12 +996,13 @@ export function useSwonalState() {
       if (typeof next !== 'string') return;
       // Chosen again even when the server names the lifter it last named: a switch made here that never reached it
       // (the socket dropped, say) leaves this lifter the chosen one, so their own set logs' weights still load.
-      const changed = next !== chosenLifterRef.current;
       lifterChosen(next);
-      // React can batch A → B → A, so the active profile effect may never see a change.
-      if (changed && next) void refreshUserHistory(next);
       if (next === sessionLifterRef.current) return;
       sessionLifterRef.current = next;
+      // A rejected local choice may never receive a reply. Transfer history only
+      // on a server change, even when React batches A → B → A into one render.
+      historyReader.current?.choose(next);
+      if (next) void refreshUserHistory(next);
       owedLoadEmptied(owedStepLoad.lifterChanged());
     },
     [owedStepLoad, owedLoadEmptied, lifterChosen, refreshUserHistory]
@@ -2287,7 +2287,7 @@ export function useSwonalState() {
       const sessionChangesAtSwitch = sharedSessionChangesRef.current;
       // A records read that fails doesn't stop the switch's weight: a routine step's load needs none of it.
       // A legacy host computes AUTO here, before React necessarily renders the new records.
-      const records = await refreshUserHistory(userId).catch(() => undefined);
+      const records = await readRows<PersonalRecord>(`/api/prs/${encodeURIComponent(userId)}`, userId);
       const target = users.find((u) => u.id === userId);
       // Never substitute a Free Lift suggestion while the installed routine is hidden.
       if (installedSession.current && (!currentStep || installedSession.current !== sharedSessionIdRef.current)) return;
@@ -2302,7 +2302,7 @@ export function useSwonalState() {
         if (currentStep) {
           load = routineStepLoad(currentStep);
         } else {
-          const prs = await readRows<PersonalRecord>(`/api/prs/${encodeURIComponent(userId)}`, userId);
+          const prs = records ?? await readRows<PersonalRecord>(`/api/prs/${encodeURIComponent(userId)}`, userId);
           const matchedPr = prs?.find((p) => p.exerciseId === activeExercise.id);
           if (matchedPr) {
             const suggested = Math.max(
@@ -2352,7 +2352,6 @@ export function useSwonalState() {
     },
     [
       sendWs,
-      refreshUserHistory,
       users,
       activeExercise,
       currentStep,
