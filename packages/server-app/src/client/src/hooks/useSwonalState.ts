@@ -1743,16 +1743,12 @@ export function useSwonalState() {
         const messageSeq = ++wsMessageSeqRef.current;
         try {
           const msg = JSON.parse(event.data);
-          if (cutoutListener.current) {
-            if (msg.type === 'daemon_status' || msg.type === 'safety_event' || msg.snapshot) {
-              cutoutListener.current({});
-            } else if (isCommandDaemonReading(msg, daemonLinkIdRef.current) ||
-              (stepLoadsSupportedRef.current && msg.type === 'telemetry' && !msg.source)) {
-              cutoutListener.current(msg);
-            }
-          }
           if (msg.type === 'telemetry') {
             const frame = msg as TelemetryFrame;
+            if (cutoutListener.current && (frame.snapshot || isCommandDaemonReading(frame, daemonLinkIdRef.current) ||
+              (stepLoadsSupportedRef.current && !frame.source))) {
+              cutoutListener.current(frame);
+            }
             // A frame the server replays from its cache (snapshot) is shown, but never counts reps,
             // plays cues or triggers the weight-off auto-log: it can be the startup default or out
             // of date (the kiosk treats it the same way).
@@ -1871,7 +1867,9 @@ export function useSwonalState() {
           } else if (msg.type === 'daemon_decision') {
             // The command daemon's own reading while a paired kiosk's frames are shown (server-app's daemonDecision).
             if (isCommandDaemonReading(msg, daemonLinkIdRef.current)) owedLoadReading(msg, messageSeq);
+            if (cutoutListener.current && isCommandDaemonReading(msg, daemonLinkIdRef.current)) cutoutListener.current(msg);
           } else if (msg.type === 'daemon_status') {
+            cutoutListener.current?.({});
             setDaemonConnected(Boolean(msg.connected));
             stepLoadsSupportedRef.current = msg.stepLoads === true;
             if (msg.connected && msg.stepLoads !== true) {
@@ -2028,6 +2026,7 @@ export function useSwonalState() {
               showMotorNotice(held);
               return;
             }
+            cutoutListener.current?.({});
             setSafetyEvent({
               reason: String(msg.reason || 'SAFETY_CUTOUT'),
               delta: typeof msg.delta === 'number' ? msg.delta : undefined,

@@ -58,10 +58,10 @@ it('requires a fresh off reading for each cutout and invalidates stale or discon
   const guard = start();
   const off = { weight_enabled: false };
   expect(guard.canAcknowledge()).toBe(false);
-  for (const invalid of [{ link_lost: true }, { snapshot: true }, { weight_enabled: true }, {}]) {
+  for (const invalid of [{ ...off, link_lost: true }, { ...off, snapshot: true }, { weight_enabled: true }, {}]) {
     receive(off);
     expect(guard.canAcknowledge()).toBe(true);
-    receive({ ...off, ...invalid });
+    receive(invalid);
     expect(guard.canAcknowledge()).toBe(false);
     expect(ready).toHaveBeenLastCalledWith(false);
   }
