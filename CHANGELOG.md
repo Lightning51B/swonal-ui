@@ -2,6 +2,21 @@
 
 Short, human-readable release notes for Swonal UI. Each version section below is automatically published to GitHub Releases and displayed inside the Android Kiosk **App Update** dialog.
 
+## [2.66.0](https://github.com/brombomb/swonal-ui/compare/v2.65.1...v2.66.0) (2027-01-02)
+
+
+### New Features
+
+* **kiosk:** left and right range and speed graphs as a layout piece ([#503](https://github.com/brombomb/swonal-ui/issues/503)) ([666fc13](https://github.com/brombomb/swonal-ui/commit/666fc13c886f5153a125bae8c35714ba61890502))
+* **kiosk:** save unlogged Free Lift reps when lifting starts at another weight ([#491](https://github.com/brombomb/swonal-ui/issues/491)) ([0513d8c](https://github.com/brombomb/swonal-ui/commit/0513d8c4915004b8ce160fc7a5082a9a41d84efd))
+* **kiosk:** show heart rate as a row, a top-bar button, or not at all ([#474](https://github.com/brombomb/swonal-ui/issues/474)) ([a7f7fe3](https://github.com/brombomb/swonal-ui/commit/a7f7fe3feb194e052cfe0f43ec06a0eec5340805))
+* **kiosk:** show which side comes now on the log button and the dial ([#513](https://github.com/brombomb/swonal-ui/issues/513)) ([323b837](https://github.com/brombomb/swonal-ui/commit/323b83702bb15bb17cd1801305ee379b31282145))
+
+
+### Bug Fixes
+
+* **kiosk,server-app:** say which side a program's left or right row is for ([#521](https://github.com/brombomb/swonal-ui/issues/521)) ([ed16d6b](https://github.com/brombomb/swonal-ui/commit/ed16d6bbfcc045ede099d538f1b9e4777188659d))
+
 ## [2.65.1](https://github.com/brombomb/swonal-ui/compare/v2.65.0...v2.65.1) (2027-01-02)
 
 
